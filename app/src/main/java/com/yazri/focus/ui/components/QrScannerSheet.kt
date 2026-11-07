@@ -207,13 +207,31 @@ fun QrScannerSheet(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Desktop IP Address",
-                        fontFamily = ClashDisplayFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        color = MossSecondary
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Desktop IP Address",
+                            fontFamily = ClashDisplayFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = MossSecondary
+                        )
+                        Text(
+                            text = "USE USB (127.0.0.1)",
+                            fontFamily = ClashDisplayFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = ActivityGreen,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(SurfaceSubtle)
+                                .clickable { manualIp = "127.0.0.1" }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                     TextField(
                         value = manualIp,
                         onValueChange = { manualIp = it },
@@ -313,13 +331,25 @@ fun QrScannerSheet(
                     )
                 }
                 is SyncState.Error -> {
-                    Text(
-                        text = "⚠️ ${state.error}",
-                        fontFamily = ClashDisplayFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        color = ErrorRed
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "⚠️ ${state.error}",
+                            fontFamily = ClashDisplayFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = ErrorRed
+                        )
+                        if (state.error.contains("timeout", ignoreCase = true) || state.error.contains("refused", ignoreCase = true) || state.error.contains("connect", ignoreCase = true)) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Ubuntu firewall may be blocking Wi-Fi port 54321. Run: sudo ufw allow 54321/tcp. Or tap 'USE USB (127.0.0.1)'.",
+                                fontFamily = ClashDisplayFontFamily,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 10.sp,
+                                color = MossSecondary
+                            )
+                        }
+                    }
                 }
                 is SyncState.Idle -> {}
             }

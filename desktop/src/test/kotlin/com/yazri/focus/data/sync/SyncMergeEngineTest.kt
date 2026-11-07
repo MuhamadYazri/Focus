@@ -94,4 +94,16 @@ class SyncMergeEngineTest {
         val ids = result.mergedSessions.map { it.id }.toSet()
         assertTrue(ids.containsAll(listOf("s1", "s2", "s3")))
     }
+
+    @Test
+    fun testQrEncoding() {
+        val payload = "focus://pair?ip=192.168.18.112&port=54321&token=382910&name=Host&id=123"
+        val hints = mapOf(
+            com.google.zxing.EncodeHintType.ERROR_CORRECTION to com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M,
+            com.google.zxing.EncodeHintType.MARGIN to 1
+        )
+        val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(payload, com.google.zxing.BarcodeFormat.QR_CODE, 256, 256, hints)
+        assertNotNull(matrix)
+        assertTrue(matrix.width > 0)
+    }
 }

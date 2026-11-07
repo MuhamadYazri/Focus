@@ -3,6 +3,7 @@ package com.yazri.focus.ui.profile
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -42,12 +43,13 @@ fun DesktopProfileScreen(
     val connectedDevice = syncServer?.connectedDeviceName?.collectAsState()?.value
     val lastSync = syncServer?.lastSyncTimestamp?.collectAsState()?.value
 
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
         item {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
@@ -313,98 +315,6 @@ fun DesktopProfileScreen(
                     }
                 }
             }
-
-            // QR Code Modal Dialog
-            if (showQrDialog && syncServer != null) {
-                androidx.compose.ui.window.Dialog(
-                    onDismissRequest = { showQrDialog = false }
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .width(360.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(SurfaceWhite)
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "PAIR DEVICE",
-                            fontFamily = StyroFontFamily,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 20.sp,
-                            color = InkDark,
-                            letterSpacing = (-0.5).sp
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Scan with Focus Mobile on the same Wi-Fi",
-                            fontFamily = ClashDisplayFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.sp,
-                            color = MossSecondary
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // QR Code View
-                        QrCodeView(
-                            content = syncServer.getPairingQrPayload(),
-                            size = 200.dp,
-                            backgroundColor = CanvasBg
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // 6-digit PIN code
-                        Text(
-                            text = "PAIRING CODE",
-                            fontFamily = ClashDisplayFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            color = MossSecondary,
-                            letterSpacing = 1.sp
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = syncServer.pairingToken.chunked(3).joinToString(" "),
-                            fontFamily = ClashDisplayFontFamily,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 24.sp,
-                            color = InkDark,
-                            letterSpacing = 2.sp
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "IP: ${syncServer.getLanIpAddress()}:${syncServer.port}",
-                            fontFamily = ClashDisplayFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.sp,
-                            color = MossSecondary
-                        )
-
-                        Spacer(modifier = Modifier.height(20.dp))
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(SurfaceSubtle)
-                                .clickable { showQrDialog = false }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "CLOSE",
-                                fontFamily = ClashDisplayFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = InkDark
-                            )
-                        }
-                    }
-                }
-            }
         }
 
         // 5. Stylized 3D FOCUS Banner
@@ -429,7 +339,119 @@ fun DesktopProfileScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
+
+    // In-window QR Modal Overlay (Cross-platform Skia modal, immune to AWT dialog bugs)
+    if (showQrDialog && syncServer != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.65f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { showQrDialog = false },
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(420.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(SurfaceWhite)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { /* prevent click propagation */ }
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "PAIR DEVICE",
+                    fontFamily = StyroFontFamily,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 20.sp,
+                    color = InkDark,
+                    letterSpacing = (-0.5).sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Scan with Focus Mobile on the same Wi-Fi",
+                    fontFamily = ClashDisplayFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.sp,
+                    color = MossSecondary
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // QR Code View
+                QrCodeView(
+                    content = syncServer.getPairingQrPayload(),
+                    size = 200.dp,
+                    backgroundColor = CanvasBg
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // 6-digit PIN code
+                Text(
+                    text = "PAIRING CODE",
+                    fontFamily = ClashDisplayFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    color = MossSecondary,
+                    letterSpacing = 1.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = syncServer.pairingToken.chunked(3).joinToString(" "),
+                    fontFamily = ClashDisplayFontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 26.sp,
+                    color = InkDark,
+                    letterSpacing = 2.sp
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Wi-Fi: ${syncServer.getLanIpAddress()}:${syncServer.port}",
+                    fontFamily = ClashDisplayFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    color = InkDark
+                )
+                Text(
+                    text = "USB / ADB: 127.0.0.1:${syncServer.port}",
+                    fontFamily = ClashDisplayFontFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 10.sp,
+                    color = MossSecondary
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(SurfaceSubtle)
+                        .clickable { showQrDialog = false }
+                        .padding(vertical = 11.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "CLOSE",
+                        fontFamily = ClashDisplayFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = InkDark
+                    )
+                }
+            }
+        }
+    }
 }
+}
+
 
 @Composable
 private fun DurationSettingCard(

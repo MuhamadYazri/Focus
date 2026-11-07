@@ -745,48 +745,54 @@ fun TimerScreen(
                                         Modifier
                                             .fillMaxWidth()
                                             .weight(145f),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    RollingTwoDigits(
-                                        value = m,
-                                        height = secondsSlotHeight,
-                                        clipHeight = minutesSlotHeight,
-                                        fontSize = digitFontSize,
-                                        lineHeight = digitLineHeight,
-                                        letterSpacing = digitLetterSpacing,
-                                        color = timerMinColor,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = ClashDisplayFontFamily,
-                                        verticalShift = verticalShiftMin,
-                                        strokeColor = canvasBg,
-                                        strokeWidth = strokeWidth,
-                                        digitSpacing = digitSpacing,
-                                        modifier =
-                                            Modifier
-                                                .padding(start = leftPad)
-                                                .sharedBounds(
-                                                    rememberSharedContentState(key = "timer_digits_minutes"),
-                                                    animatedVisibilityScope = this@AnimatedContent,
-                                                    boundsTransform = timerBoundsTransform,
-                                                    resizeMode = timerScaleResizeMode,
-                                                ),
-                                    )
-                                    Text(
-                                        text = "min",
-                                        fontFamily = ClashDisplayFontFamily,
-                                        fontSize = unitFontSize,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = timerMinColor,
-                                        modifier =
-                                            Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(top = unitTopPad, end = unitEndPad)
-                                                .sharedBounds(
-                                                    rememberSharedContentState(key = "timer_unit_min"),
-                                                    animatedVisibilityScope = this@AnimatedContent,
-                                                    boundsTransform = timerBoundsTransform,
-                                                    resizeMode = timerScaleResizeMode,
-                                                ),
-                                    )
+                                    Box(
+                                        modifier = Modifier.width(IntrinsicSize.Min),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        RollingTwoDigits(
+                                            value = m,
+                                            height = secondsSlotHeight,
+                                            clipHeight = minutesSlotHeight,
+                                            fontSize = digitFontSize,
+                                            lineHeight = digitLineHeight,
+                                            letterSpacing = digitLetterSpacing,
+                                            color = timerMinColor,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = ClashDisplayFontFamily,
+                                            verticalShift = verticalShiftMin,
+                                            strokeColor = canvasBg,
+                                            strokeWidth = strokeWidth,
+                                            digitSpacing = digitSpacing,
+                                            modifier =
+                                                Modifier
+                                                    .padding(end = (28 * scale).dp)
+                                                    .sharedBounds(
+                                                        rememberSharedContentState(key = "timer_digits_minutes"),
+                                                        animatedVisibilityScope = this@AnimatedContent,
+                                                        boundsTransform = timerBoundsTransform,
+                                                        resizeMode = timerScaleResizeMode,
+                                                    ),
+                                        )
+                                        Text(
+                                            text = "min",
+                                            fontFamily = ClashDisplayFontFamily,
+                                            fontSize = unitFontSize,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = timerMinColor,
+                                            modifier =
+                                                Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(top = unitTopPad)
+                                                    .sharedBounds(
+                                                        rememberSharedContentState(key = "timer_unit_min"),
+                                                        animatedVisibilityScope = this@AnimatedContent,
+                                                        boundsTransform = timerBoundsTransform,
+                                                        resizeMode = timerScaleResizeMode,
+                                                    ),
+                                        )
+                                    }
                                 }
 
                                 // Middle line full width edge-to-edge (slices off bottom 30% of Minutes)
@@ -802,7 +808,7 @@ fun TimerScreen(
                                                 boundsTransform = timerBoundsTransform,
                                                 resizeMode = timerScaleResizeMode,
                                             ),
-                                )
+                                        )
 
                                 // TIER 2: Seconds (Clash Display Bold #050505 with "sec" tag)
                                 Box(
@@ -810,48 +816,54 @@ fun TimerScreen(
                                         Modifier
                                             .fillMaxWidth()
                                             .weight(210f),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    RollingTwoDigits(
-                                        value = s,
-                                        height = secondsSlotHeight,
-                                        clipHeight = secondsSlotHeight,
-                                        fontSize = digitFontSize,
-                                        lineHeight = digitLineHeight,
-                                        letterSpacing = digitLetterSpacing,
-                                        color = timerSecColor,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = ClashDisplayFontFamily,
-                                        verticalShift = verticalShiftSec,
-                                        strokeColor = canvasBg,
-                                        strokeWidth = strokeWidth,
-                                        digitSpacing = digitSpacing,
-                                        modifier =
-                                            Modifier
-                                                .padding(start = leftPad)
-                                                .sharedBounds(
-                                                    rememberSharedContentState(key = "timer_digits_seconds"),
-                                                    animatedVisibilityScope = this@AnimatedContent,
-                                                    boundsTransform = timerBoundsTransform,
-                                                    resizeMode = timerScaleResizeMode,
-                                                ),
-                                    )
-                                    Text(
-                                        text = "sec",
-                                        fontFamily = ClashDisplayFontFamily,
-                                        fontSize = unitFontSize,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = timerSecColor,
-                                        modifier =
-                                            Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(top = unitTopPad, end = unitEndPad)
-                                                .sharedBounds(
-                                                    rememberSharedContentState(key = "timer_unit_sec"),
-                                                    animatedVisibilityScope = this@AnimatedContent,
-                                                    boundsTransform = timerBoundsTransform,
-                                                    resizeMode = timerScaleResizeMode,
-                                                ),
-                                    )
+                                    Box(
+                                        modifier = Modifier.width(IntrinsicSize.Min),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        RollingTwoDigits(
+                                            value = s,
+                                            height = secondsSlotHeight,
+                                            clipHeight = secondsSlotHeight,
+                                            fontSize = digitFontSize,
+                                            lineHeight = digitLineHeight,
+                                            letterSpacing = digitLetterSpacing,
+                                            color = timerSecColor,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = ClashDisplayFontFamily,
+                                            verticalShift = verticalShiftSec,
+                                            strokeColor = canvasBg,
+                                            strokeWidth = strokeWidth,
+                                            digitSpacing = digitSpacing,
+                                            modifier =
+                                                Modifier
+                                                    .padding(end = (28 * scale).dp)
+                                                    .sharedBounds(
+                                                        rememberSharedContentState(key = "timer_digits_seconds"),
+                                                        animatedVisibilityScope = this@AnimatedContent,
+                                                        boundsTransform = timerBoundsTransform,
+                                                        resizeMode = timerScaleResizeMode,
+                                                    ),
+                                        )
+                                        Text(
+                                            text = "sec",
+                                            fontFamily = ClashDisplayFontFamily,
+                                            fontSize = unitFontSize,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = timerSecColor,
+                                            modifier =
+                                                Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(top = unitTopPad)
+                                                    .sharedBounds(
+                                                        rememberSharedContentState(key = "timer_unit_sec"),
+                                                        animatedVisibilityScope = this@AnimatedContent,
+                                                        boundsTransform = timerBoundsTransform,
+                                                        resizeMode = timerScaleResizeMode,
+                                                    ),
+                                        )
+                                    }
                                 }
 
                                 // Bottom line full width edge-to-edge

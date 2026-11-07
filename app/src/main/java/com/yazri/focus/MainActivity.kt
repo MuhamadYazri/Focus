@@ -235,9 +235,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Lifecycle observer for backgrounding (Strict Mode) & foreground resume sync
+                // Lifecycle observer: Strict Mode, foreground resume, and SSE desktop sync
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner, settings.strictMode) {
+                    val focusApp = application as FocusApp
+                    val syncClient = focusApp.syncClient
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
                             Lifecycle.Event.ON_RESUME -> {
@@ -246,14 +248,24 @@ class MainActivity : ComponentActivity() {
                                     strictEnabled = settings.strictMode,
                                     promptIfNoPermission = false
                                 )
+                                if (syncClient.pairedHost.value != null) {
+                                    syncClient.startEventListener(focusApp.appScope)
+                                    focusApp.appScope.launch {
+                                        syncClient.syncWithPairedDesktop()
+                                    }
+                                }
                             }
-                            Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
+                            Lifecycle.Event.ON_STOP -> {
+                                viewModel.onAppBackgrounded()
+                                syncClient.stopEventListener()
+                            }
                             else -> {}
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose {
                         lifecycleOwner.lifecycle.removeObserver(observer)
+                        syncClient.stopEventListener()
                     }
                 }
 
@@ -521,7 +533,8 @@ class MainActivity : ComponentActivity() {
                                     onImportBackup = {
                                         restoreLauncher.launch("application/json")
                                     },
-                                    onResetAllData = { viewModel.resetAllData() }
+                                    onResetAllData = { viewModel.resetAllData() },
+                                    syncClient = (application as FocusApp).syncClient
                                 )
                             }
                         }

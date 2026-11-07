@@ -174,15 +174,29 @@ class FocusRepository(
         return true
     }
 
-    suspend fun saveTask(task: TaskEntity) = taskDao.insertTask(task)
-    suspend fun deleteTask(id: String) = taskDao.deleteTaskById(id)
+    var onDataChanged: (() -> Unit)? = null
 
-    suspend fun saveProject(project: ProjectEntity) = projectDao.insertProject(project)
+    suspend fun saveTask(task: TaskEntity) {
+        taskDao.insertTask(task.copy(updatedAt = System.currentTimeMillis()))
+        onDataChanged?.invoke()
+    }
+
+    suspend fun deleteTask(id: String) {
+        taskDao.markTaskDeleted(id)
+        onDataChanged?.invoke()
+    }
+
+    suspend fun saveProject(project: ProjectEntity) {
+        projectDao.insertProject(project.copy(updatedAt = System.currentTimeMillis()))
+        onDataChanged?.invoke()
+    }
+
     suspend fun deleteProject(id: String) {
         val remaining = projectDao.getAllProjectsOnce().filterNot { it.id == id }
         val fallbackId = remaining.firstOrNull()?.id ?: "proj-1"
         taskDao.reassignTasksProject(deletedProjectId = id, fallbackProjectId = fallbackId)
-        projectDao.deleteProjectById(id)
+        projectDao.markProjectDeleted(id)
+        onDataChanged?.invoke()
     }
 
     suspend fun recordSessions(
@@ -208,14 +222,19 @@ class FocusRepository(
                         completedPomos = updatedPomos,
                         completed = isDone,
                         completedDateStr = if (isDone) todayStr else target.completedDateStr,
-                        completedAt = if (isDone) Instant.now().toString() else target.completedAt
+                        completedAt = if (isDone) Instant.now().toString() else target.completedAt,
+                        updatedAt = System.currentTimeMillis()
                     )
                 )
             }
         }
+        onDataChanged?.invoke()
     }
 
-    suspend fun updateSettings(settings: AppSettings) = settingsDataStore.saveSettings(settings)
+    suspend fun updateSettings(settings: AppSettings) {
+        settingsDataStore.saveSettings(settings)
+        onDataChanged?.invoke()
+    }
 
     suspend fun resetAllData() {
         taskDao.deleteAllTasks()

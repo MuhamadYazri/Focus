@@ -9,7 +9,9 @@ data class ProjectEntity(
     val name: String,
     val color: String,
     val icon: String = "folder",
-    val pomodoros: Int = 0
+    val pomodoros: Int = 0,
+    val updatedAt: Long = System.currentTimeMillis(),
+    val isDeleted: Boolean = false
 ) {
     val displayName: String
         get() = name

@@ -6,11 +6,14 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ProjectDao {
-    @Query("SELECT * FROM projects")
+    @Query("SELECT * FROM projects WHERE isDeleted = 0")
     fun getAllProjects(): Flow<List<ProjectEntity>>
 
-    @Query("SELECT * FROM projects")
+    @Query("SELECT * FROM projects WHERE isDeleted = 0")
     suspend fun getAllProjectsOnce(): List<ProjectEntity>
+
+    @Query("SELECT * FROM projects")
+    suspend fun getAllProjectsIncludingDeleted(): List<ProjectEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProject(project: ProjectEntity)
@@ -21,8 +24,11 @@ interface ProjectDao {
     @Update
     suspend fun updateProject(project: ProjectEntity)
 
-    @Query("UPDATE projects SET pomodoros = pomodoros + :earned WHERE id = :id")
-    suspend fun incrementPomodoros(id: String, earned: Int)
+    @Query("UPDATE projects SET pomodoros = pomodoros + :earned, updatedAt = :timestamp WHERE id = :id")
+    suspend fun incrementPomodoros(id: String, earned: Int, timestamp: Long = System.currentTimeMillis())
+
+    @Query("UPDATE projects SET isDeleted = 1, updatedAt = :timestamp WHERE id = :id")
+    suspend fun markProjectDeleted(id: String, timestamp: Long = System.currentTimeMillis())
 
     @Query("DELETE FROM projects WHERE id = :id")
     suspend fun deleteProjectById(id: String)

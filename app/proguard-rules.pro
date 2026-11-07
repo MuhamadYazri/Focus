@@ -18,3 +18,11 @@
 
 # MediaSession / Notification compat
 -keep class androidx.media.** { *; }
+
+# ZXing Barcode Scanning
+-keep class com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**
+
+# CameraX
+-keep class androidx.camera.** { *; }
+-dontwarn androidx.camera.**

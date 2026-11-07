@@ -78,12 +78,12 @@ class MobileSyncClient(
     fun startEventListener(scope: CoroutineScope) {
         eventScope = scope
         stopEventListener()
-        val host = _pairedHost.value ?: return
-        val port = _pairedPort.value
 
         sseJob = scope.launch(Dispatchers.IO) {
             var retryDelay = 1500L
             while (isActive) {
+                val host = _pairedHost.value ?: break
+                val port = _pairedPort.value
                 var conn: HttpURLConnection? = null
                 try {
                     val url = URL("http://$host:$port/api/sync/events")

@@ -69,7 +69,7 @@ class DesktopSyncServer(
         if (_isServerRunning.value) return
         try {
             val s = HttpServer.create(InetSocketAddress(port), 0)
-            s.executor = Executors.newFixedThreadPool(4)
+            s.executor = Executors.newCachedThreadPool()
 
             // 1. GET /api/sync/status
             s.createContext("/api/sync/status", HttpHandler { exchange ->
@@ -205,14 +205,18 @@ class DesktopSyncServer(
                     sseClients.add(out)
                     try {
                         val initEvent = "event: ready\ndata: {}\n\n".toByteArray(Charsets.UTF_8)
-                        out.write(initEvent)
-                        out.flush()
+                        synchronized(out) {
+                            out.write(initEvent)
+                            out.flush()
+                        }
 
                         while (_isServerRunning.value) {
                             Thread.sleep(15000)
                             try {
-                                out.write("event: ping\ndata: {}\n\n".toByteArray(Charsets.UTF_8))
-                                out.flush()
+                                synchronized(out) {
+                                    out.write("event: ping\ndata: {}\n\n".toByteArray(Charsets.UTF_8))
+                                    out.flush()
+                                }
                             } catch (_: Exception) {
                                 break
                             }
@@ -220,7 +224,11 @@ class DesktopSyncServer(
                     } catch (_: Exception) {
                     } finally {
                         sseClients.remove(out)
-                        try { out.close() } catch (_: Exception) {}
+                        try {
+                            synchronized(out) {
+                                out.close()
+                            }
+                        } catch (_: Exception) {}
                     }
                 } else {
                     sendJsonResponse(exchange, 405, JSONObject().put("error", "Method Not Allowed"))
@@ -240,9 +248,14 @@ class DesktopSyncServer(
         try {
             _isServerRunning.value = false
             for (client in sseClients) {
-                try { client.close() } catch (_: Exception) {}
+                try {
+                    synchronized(client) {
+                        client.close()
+                    }
+                } catch (_: Exception) {}
             }
             sseClients.clear()
+            (server?.executor as? java.util.concurrent.ExecutorService)?.shutdownNow()
             server?.stop(0)
             server = null
         } catch (_: Exception) {}
@@ -286,8 +299,10 @@ class DesktopSyncServer(
         val deadClients = mutableListOf<java.io.OutputStream>()
         for (client in sseClients) {
             try {
-                client.write(payload)
-                client.flush()
+                synchronized(client) {
+                    client.write(payload)
+                    client.flush()
+                }
             } catch (_: Exception) {
                 deadClients.add(client)
             }

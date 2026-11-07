@@ -23,6 +23,9 @@ import androidx.compose.ui.unit.sp
 import com.yazri.focus.data.DesktopStorage
 import com.yazri.focus.data.sync.DesktopSyncServer
 import com.yazri.focus.service.DesktopSoundEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.yazri.focus.ui.components.FOCUS_VECTOR_HEIGHT
 import com.yazri.focus.ui.components.FOCUS_VECTOR_WIDTH
 import com.yazri.focus.ui.components.FocusVectorPath
@@ -38,6 +41,9 @@ fun DesktopProfileScreen(
 ) {
     val settings by storage.settingsFlow.collectAsState()
     var showQrDialog by remember { mutableStateOf(false) }
+    var syncMessage by remember { mutableStateOf<String?>(null) }
+    var isSyncingNow by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
 
     val isServerRunning = syncServer?.isServerRunning?.collectAsState()?.value ?: false
     val connectedDevice = syncServer?.connectedDeviceName?.collectAsState()?.value
@@ -280,25 +286,134 @@ fun DesktopProfileScreen(
                 )
 
                 if (connectedDevice != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "PAIRED: $connectedDevice",
-                        fontFamily = ClashDisplayFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        color = ActivityGreen
-                    )
-                }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFE8F5E9))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = "PAIRED DEVICE",
+                                fontFamily = ClashDisplayFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                color = MossSecondary
+                            )
+                            Text(
+                                text = connectedDevice,
+                                fontFamily = ClashDisplayFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                color = Color(0xFF1F5E3B)
+                            )
+                        }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                        if (lastSync != null) {
+                            Text(
+                                text = "Last synced: " + java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(lastSync)),
+                                fontFamily = ClashDisplayFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 10.sp,
+                                color = MossSecondary
+                            )
+                        }
+                    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                    if (syncMessage != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = syncMessage!!,
+                            fontFamily = ClashDisplayFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            color = if (syncMessage!!.startsWith("✓") || syncMessage!!.contains("Synced")) ActivityGreen else InkDark
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // SYNC NOW Button
+                        Box(
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(InkDark)
+                                .clickable(enabled = !isSyncingNow) {
+                                    isSyncingNow = true
+                                    coroutineScope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            val res = syncServer?.triggerSyncWithMobile() ?: Pair(false, "Server inactive")
+                                            syncMessage = if (res.first) "✓ ${res.second}" else res.second
+                                            isSyncingNow = false
+                                        }
+                                    }
+                                }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isSyncingNow) "SYNCING..." else "SYNC NOW",
+                                fontFamily = ClashDisplayFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = TextOnDark
+                            )
+                        }
+
+                        // RE-PAIR / SHOW QR
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(SurfaceSubtle)
+                                .clickable { showQrDialog = true }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "PAIRING QR",
+                                fontFamily = ClashDisplayFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = InkDark
+                            )
+                        }
+
+                        // UNPAIR
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFFFFEBEE))
+                                .clickable {
+                                    syncServer?.unpair()
+                                    syncMessage = null
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "UNPAIR",
+                                fontFamily = ClashDisplayFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = ErrorRed
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(modifier = Modifier.height(14.dp))
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(InkDark)
                             .clickable { showQrDialog = true }

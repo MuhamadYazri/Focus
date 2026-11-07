@@ -822,6 +822,22 @@ fun ProfileScreen(
                                 Text("Sync Now", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = InkDark)
                             }
                         }
+
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(SurfaceSubtle)
+                                .clickable { syncClient?.unpair() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "Unpair",
+                                tint = ErrorRed,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
 

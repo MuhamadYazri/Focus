@@ -51,3 +51,11 @@ data class DesktopSettings(
     val isDarkTheme: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis()
 )
+
+data class SyncStateItem(
+    val pairedDeviceName: String? = null,
+    val pairedDeviceId: String? = null,
+    val pairedClientIp: String? = null,
+    val lastSyncTime: Long? = null
+)
+

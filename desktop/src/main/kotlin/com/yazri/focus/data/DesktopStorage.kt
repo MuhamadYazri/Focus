@@ -35,6 +35,7 @@ class DesktopStorage {
     private val projectsFile by lazy { File(dataDir, "projects.json") }
     private val sessionsFile by lazy { File(dataDir, "sessions.json") }
     private val settingsFile by lazy { File(dataDir, "settings.json") }
+    private val syncStateFile by lazy { File(dataDir, "sync_state.json") }
 
     private val _tasksFlow = MutableStateFlow<List<TaskItem>>(emptyList())
     val tasksFlow: StateFlow<List<TaskItem>> = _tasksFlow.asStateFlow()
@@ -48,6 +49,9 @@ class DesktopStorage {
     private val _settingsFlow = MutableStateFlow(DesktopSettings())
     val settingsFlow: StateFlow<DesktopSettings> = _settingsFlow.asStateFlow()
 
+    private val _syncStateFlow = MutableStateFlow(SyncStateItem())
+    val syncStateFlow: StateFlow<SyncStateItem> = _syncStateFlow.asStateFlow()
+
     init {
         loadAll()
     }
@@ -58,6 +62,7 @@ class DesktopStorage {
         _projectsFlow.value = loadProjects()
         _sessionsFlow.value = loadSessions()
         _settingsFlow.value = loadSettings()
+        _syncStateFlow.value = loadSyncState()
     }
 
     private fun loadTasks(): List<TaskItem> {
@@ -251,6 +256,38 @@ class DesktopStorage {
         obj.put("isDarkTheme", settings.isDarkTheme)
         obj.put("updatedAt", settings.updatedAt)
         atomicWrite(settingsFile, obj.toString(2))
+    }
+
+    private fun loadSyncState(): SyncStateItem {
+        if (!syncStateFile.exists()) return SyncStateItem()
+        return try {
+            val content = syncStateFile.readText()
+            val obj = JSONObject(content)
+            SyncStateItem(
+                pairedDeviceName = if (obj.has("pairedDeviceName") && !obj.isNull("pairedDeviceName")) obj.getString("pairedDeviceName") else null,
+                pairedDeviceId = if (obj.has("pairedDeviceId") && !obj.isNull("pairedDeviceId")) obj.getString("pairedDeviceId") else null,
+                pairedClientIp = if (obj.has("pairedClientIp") && !obj.isNull("pairedClientIp")) obj.getString("pairedClientIp") else null,
+                lastSyncTime = if (obj.has("lastSyncTime") && !obj.isNull("lastSyncTime")) obj.getLong("lastSyncTime").takeIf { it > 0 } else null
+            )
+        } catch (_: Exception) {
+            SyncStateItem()
+        }
+    }
+
+    @Synchronized
+    fun saveSyncState(state: SyncStateItem) {
+        _syncStateFlow.value = state
+        val obj = JSONObject()
+        obj.put("pairedDeviceName", state.pairedDeviceName)
+        obj.put("pairedDeviceId", state.pairedDeviceId)
+        obj.put("pairedClientIp", state.pairedClientIp)
+        obj.put("lastSyncTime", state.lastSyncTime ?: 0L)
+        atomicWrite(syncStateFile, obj.toString(2))
+    }
+
+    @Synchronized
+    fun clearSyncState() {
+        saveSyncState(SyncStateItem())
     }
 
     private fun atomicWrite(target: File, text: String) {

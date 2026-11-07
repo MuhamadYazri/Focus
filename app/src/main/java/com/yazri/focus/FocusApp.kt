@@ -23,6 +23,8 @@ class FocusApp : Application() {
         private set
     lateinit var syncClient: com.yazri.focus.data.sync.MobileSyncClient
         private set
+    lateinit var syncServer: com.yazri.focus.data.sync.MobileSyncServer
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -33,5 +35,7 @@ class FocusApp : Application() {
         hapticManager = HapticManager(this)
         timerEngine = TimerEngine(this, repository, soundEngine, hapticManager)
         syncClient = com.yazri.focus.data.sync.MobileSyncClient(this, database, settingsDataStore)
+        syncServer = com.yazri.focus.data.sync.MobileSyncServer(syncClient)
+        syncServer.start(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO))
     }
 }

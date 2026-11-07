@@ -366,6 +366,13 @@ private fun CameraQrScannerView(
     val cameraProviderFuture = remember { ProcessCameraProvider.getInstance(context) }
     var isScanned by remember { mutableStateOf(false) }
 
+    LaunchedEffect(isScanned) {
+        if (isScanned) {
+            kotlinx.coroutines.delay(3500)
+            isScanned = false
+        }
+    }
+
     AndroidView(
         factory = { ctx ->
             val previewView = PreviewView(ctx)
@@ -379,7 +386,13 @@ private fun CameraQrScannerView(
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
 
-                val reader = MultiFormatReader()
+                val reader = MultiFormatReader().apply {
+                    val hints = mapOf(
+                        DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                        DecodeHintType.TRY_HARDER to true
+                    )
+                    setHints(hints)
+                }
 
                 imageAnalysis.setAnalyzer(ContextCompat.getMainExecutor(ctx)) { imageProxy ->
                     if (!isScanned) {

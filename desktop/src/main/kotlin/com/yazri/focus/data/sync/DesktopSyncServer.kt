@@ -32,10 +32,10 @@ class DesktopSyncServer(
     private val _isServerRunning = MutableStateFlow(false)
     val isServerRunning: StateFlow<Boolean> = _isServerRunning.asStateFlow()
 
-    private val _lastSyncTimestamp = MutableStateFlow<Long?>(null)
+    private val _lastSyncTimestamp = MutableStateFlow<Long?>(storage.syncStateFlow.value.lastSyncTime)
     val lastSyncTimestamp: StateFlow<Long?> = _lastSyncTimestamp.asStateFlow()
 
-    private val _connectedDeviceName = MutableStateFlow<String?>(null)
+    private val _connectedDeviceName = MutableStateFlow<String?>(storage.syncStateFlow.value.pairedDeviceName)
     val connectedDeviceName: StateFlow<String?> = _connectedDeviceName.asStateFlow()
 
     fun getLanIpAddress(): String {
@@ -93,9 +93,20 @@ class DesktopSyncServer(
                     val remoteDevId = json.optString("deviceId")
                     val remoteDevName = json.optString("deviceName", "Mobile Device")
 
-                    if (token == pairingToken || pairedDevices.contains(remoteDevId)) {
+                    if (token == pairingToken || pairedDevices.contains(remoteDevId) || storage.syncStateFlow.value.pairedDeviceId == remoteDevId) {
                         pairedDevices.add(remoteDevId)
+                        val clientIp = exchange.remoteAddress?.address?.hostAddress
+                        val now = System.currentTimeMillis()
                         _connectedDeviceName.value = remoteDevName
+                        _lastSyncTimestamp.value = now
+                        storage.saveSyncState(
+                            com.yazri.focus.data.model.SyncStateItem(
+                                pairedDeviceName = remoteDevName,
+                                pairedDeviceId = remoteDevId,
+                                pairedClientIp = clientIp,
+                                lastSyncTime = now
+                            )
+                        )
                         val resp = JSONObject()
                         resp.put("paired", true)
                         resp.put("desktopId", deviceId)
@@ -139,7 +150,18 @@ class DesktopSyncServer(
                         storage.saveSessions(mergeResult.mergedSessions)
                         storage.saveSettings(mergeResult.mergedSettings)
 
-                        _lastSyncTimestamp.value = System.currentTimeMillis()
+                        val clientIp = exchange.remoteAddress?.address?.hostAddress
+                        val now = System.currentTimeMillis()
+                        _connectedDeviceName.value = incomingPacket.deviceName
+                        _lastSyncTimestamp.value = now
+                        storage.saveSyncState(
+                            com.yazri.focus.data.model.SyncStateItem(
+                                pairedDeviceName = incomingPacket.deviceName,
+                                pairedDeviceId = incomingPacket.deviceId,
+                                pairedClientIp = clientIp ?: storage.syncStateFlow.value.pairedClientIp,
+                                lastSyncTime = now
+                            )
+                        )
 
                         // Prepare outgoing packet with identical merged state
                         val outgoingPacket = SyncPacket(
@@ -202,6 +224,67 @@ class DesktopSyncServer(
             "$host ($os)"
         } catch (_: Exception) {
             "Focus Desktop"
+        }
+    }
+
+    fun unpair() {
+        pairedDevices.clear()
+        storage.clearSyncState()
+        _connectedDeviceName.value = null
+        _lastSyncTimestamp.value = null
+    }
+
+    fun triggerSyncWithMobile(): Pair<Boolean, String> {
+        val clientIp = storage.syncStateFlow.value.pairedClientIp ?: "127.0.0.1"
+        return try {
+            val url = java.net.URL("http://$clientIp:54322/api/sync/exchange")
+            val conn = url.openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 3000
+            conn.readTimeout = 4000
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+
+            val outgoing = SyncPacket(
+                deviceId = deviceId,
+                deviceName = deviceName,
+                timestamp = System.currentTimeMillis(),
+                tasks = storage.tasksFlow.value,
+                projects = storage.projectsFlow.value,
+                sessions = storage.sessionsFlow.value,
+                settings = storage.settingsFlow.value
+            )
+
+            java.io.OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                it.write(outgoing.toJson().toString())
+            }
+
+            if (conn.responseCode == 200) {
+                val respText = java.io.InputStreamReader(conn.inputStream, Charsets.UTF_8).use { it.readText() }
+                val incomingPacket = SyncPacket.fromJson(JSONObject(respText))
+                val mergeResult = SyncMergeEngine.merge(
+                    localTasks = storage.tasksFlow.value,
+                    localProjects = storage.projectsFlow.value,
+                    localSessions = storage.sessionsFlow.value,
+                    localSettings = storage.settingsFlow.value,
+                    incoming = incomingPacket
+                )
+                storage.saveTasks(mergeResult.mergedTasks)
+                storage.saveProjects(mergeResult.mergedProjects)
+                storage.saveSessions(mergeResult.mergedSessions)
+                storage.saveSettings(mergeResult.mergedSettings)
+
+                val now = System.currentTimeMillis()
+                _lastSyncTimestamp.value = now
+                storage.saveSyncState(
+                    storage.syncStateFlow.value.copy(lastSyncTime = now)
+                )
+                Pair(true, "Synced with ${storage.syncStateFlow.value.pairedDeviceName ?: "Mobile"}!")
+            } else {
+                Pair(false, "Mobile response error (${conn.responseCode})")
+            }
+        } catch (_: Exception) {
+            Pair(false, "Mobile is offline or backgrounded. Open Focus on phone to sync.")
         }
     }
 }

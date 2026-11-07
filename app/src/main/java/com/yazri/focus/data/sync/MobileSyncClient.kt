@@ -114,6 +114,10 @@ class MobileSyncClient(
                 .putString("paired_device_name", name)
                 .apply()
 
+            if (ip != "127.0.0.1") {
+                prefs.edit().putString("cached_lan_ip", ip).apply()
+            }
+
             _pairedHost.value = ip
             _pairedPort.value = port
             _pairedDeviceName.value = name
@@ -129,7 +133,193 @@ class MobileSyncClient(
     suspend fun syncWithPairedDesktop(): Boolean = withContext(Dispatchers.IO) {
         val host = _pairedHost.value ?: return@withContext false
         val port = _pairedPort.value
-        performExchange(host, port)
+
+        // 1. Try saved primary host
+        if (performExchange(host, port)) {
+            return@withContext true
+        }
+
+        // 2. Try alternative connection routes (e.g. Wi-Fi <-> USB 127.0.0.1)
+        val candidates = mutableListOf<String>()
+        val cachedLan = prefs.getString("cached_lan_ip", null)
+        if (cachedLan != null && cachedLan != host) {
+            candidates.add(cachedLan)
+        }
+        if (host != "127.0.0.1") {
+            candidates.add("127.0.0.1")
+        }
+
+        for (alt in candidates) {
+            if (performExchange(alt, port)) {
+                _pairedHost.value = alt
+                prefs.edit().putString("paired_host", alt).apply()
+                return@withContext true
+            }
+        }
+
+        false
+    }
+
+    suspend fun buildLocalPacketJson(): JSONObject {
+        val localTasks = taskDao.getAllTasksIncludingDeleted()
+        val localProjects = projectDao.getAllProjectsIncludingDeleted()
+        val localSessions = sessionDao.getAllSessionsOnce()
+        val localSettings = settingsDataStore.getSettingsOnce()
+
+        val packetJson = JSONObject()
+        packetJson.put("deviceId", myDeviceId)
+        packetJson.put("deviceName", android.os.Build.MODEL)
+        packetJson.put("timestamp", System.currentTimeMillis())
+
+        val tasksArr = JSONArray()
+        for (t in localTasks) {
+            val obj = JSONObject()
+            obj.put("id", t.id)
+            obj.put("title", t.title)
+            obj.put("projectId", t.projectId)
+            obj.put("completed", t.completed)
+            obj.put("estimatedPomos", t.estimatedPomos)
+            obj.put("completedPomos", t.completedPomos)
+            obj.put("priority", t.priority)
+            obj.put("scheduleType", t.scheduleType)
+            obj.put("scheduledDate", t.scheduledDate)
+            obj.put("weeklyDaysCsv", t.weeklyDaysCsv)
+            obj.put("subtasksJson", t.subtasksJson)
+            obj.put("createdAt", t.createdAt)
+            obj.put("durationMinutes", t.durationMinutes)
+            obj.put("updatedAt", t.updatedAt)
+            obj.put("isDeleted", t.isDeleted)
+            tasksArr.put(obj)
+        }
+        packetJson.put("tasks", tasksArr)
+
+        val projectsArr = JSONArray()
+        for (p in localProjects) {
+            val obj = JSONObject()
+            obj.put("id", p.id)
+            obj.put("name", p.name)
+            obj.put("color", p.color)
+            obj.put("icon", p.icon)
+            obj.put("pomodoros", p.pomodoros)
+            obj.put("updatedAt", p.updatedAt)
+            obj.put("isDeleted", p.isDeleted)
+            projectsArr.put(obj)
+        }
+        packetJson.put("projects", projectsArr)
+
+        val sessionsArr = JSONArray()
+        for (s in localSessions) {
+            val obj = JSONObject()
+            obj.put("id", s.id)
+            obj.put("duration", s.duration)
+            obj.put("dateStr", s.dateStr)
+            obj.put("completedAt", System.currentTimeMillis())
+            obj.put("projectId", s.projectId)
+            sessionsArr.put(obj)
+        }
+        packetJson.put("sessions", sessionsArr)
+
+        val settingsObj = JSONObject()
+        settingsObj.put("workDuration", localSettings.workDuration)
+        settingsObj.put("shortBreakDuration", localSettings.shortBreakDuration)
+        settingsObj.put("longBreakDuration", localSettings.longBreakDuration)
+        settingsObj.put("autoStartBreaks", localSettings.autoStartBreaks)
+        settingsObj.put("autoStartPomodoros", localSettings.autoStartPomodoros)
+        settingsObj.put("longBreakInterval", localSettings.longBreakInterval)
+        settingsObj.put("strictMode", localSettings.strictMode)
+        settingsObj.put("soundscape", localSettings.soundscape)
+        settingsObj.put("soundVolume", localSettings.soundVolume.toDouble())
+        settingsObj.put("updatedAt", System.currentTimeMillis())
+        packetJson.put("settings", settingsObj)
+
+        return packetJson
+    }
+
+    suspend fun mergeRemotePacket(respJson: JSONObject) {
+        if (respJson.has("tasks")) {
+            val arr = respJson.getJSONArray("tasks")
+            val mergedTasks = mutableListOf<TaskEntity>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                mergedTasks.add(
+                    TaskEntity(
+                        id = obj.getString("id"),
+                        title = obj.getString("title"),
+                        projectId = if (obj.has("projectId") && !obj.isNull("projectId")) obj.getString("projectId") else "proj-1",
+                        completed = obj.optBoolean("completed", false),
+                        estimatedPomos = obj.optInt("estimatedPomos", 1),
+                        completedPomos = obj.optInt("completedPomos", 0),
+                        priority = obj.optString("priority", "medium"),
+                        scheduleType = obj.optString("scheduleType", "today"),
+                        scheduledDate = if (obj.has("scheduledDate") && !obj.isNull("scheduledDate")) obj.getString("scheduledDate") else null,
+                        weeklyDaysCsv = obj.optString("weeklyDaysCsv", ""),
+                        subtasksJson = obj.optString("subtasksJson", "[]"),
+                        createdAt = obj.optString("createdAt", Instant.now().toString()),
+                        durationMinutes = if (obj.has("durationMinutes") && !obj.isNull("durationMinutes")) obj.getInt("durationMinutes") else null,
+                        updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
+                        isDeleted = obj.optBoolean("isDeleted", false)
+                    )
+                )
+            }
+            taskDao.insertAll(mergedTasks)
+        }
+
+        if (respJson.has("projects")) {
+            val arr = respJson.getJSONArray("projects")
+            val mergedProjects = mutableListOf<ProjectEntity>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                mergedProjects.add(
+                    ProjectEntity(
+                        id = obj.getString("id"),
+                        name = obj.getString("name"),
+                        color = obj.optString("color", "#111111"),
+                        icon = obj.optString("icon", "folder"),
+                        pomodoros = obj.optInt("pomodoros", 0),
+                        updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
+                        isDeleted = obj.optBoolean("isDeleted", false)
+                    )
+                )
+            }
+            projectDao.insertAll(mergedProjects)
+        }
+
+        if (respJson.has("sessions")) {
+            val arr = respJson.getJSONArray("sessions")
+            val mergedSessions = mutableListOf<SessionEntity>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val date = obj.optString("dateStr", "2026-11-07")
+                mergedSessions.add(
+                    SessionEntity(
+                        id = obj.getString("id"),
+                        projectId = if (obj.has("projectId") && !obj.isNull("projectId")) obj.getString("projectId") else "proj-1",
+                        duration = obj.getInt("duration"),
+                        completedAt = Instant.now().toString(),
+                        dateStr = date
+                    )
+                )
+            }
+            sessionDao.insertAll(mergedSessions)
+        }
+
+        val now = System.currentTimeMillis()
+        prefs.edit().putLong("last_sync_time", now).apply()
+        _lastSyncTime.value = now
+    }
+
+    fun unpair() {
+        prefs.edit()
+            .remove("paired_host")
+            .remove("paired_port")
+            .remove("paired_device_name")
+            .remove("last_sync_time")
+            .remove("cached_lan_ip")
+            .apply()
+        _pairedHost.value = null
+        _pairedDeviceName.value = null
+        _lastSyncTime.value = null
+        _syncState.value = SyncState.Idle
     }
 
     private suspend fun performExchange(ip: String, port: Int): Boolean = withContext(Dispatchers.IO) {
@@ -137,84 +327,13 @@ class MobileSyncClient(
         try {
             val exchangeUrl = URL("http://$ip:$port/api/sync/exchange")
             val conn = exchangeUrl.openConnection() as HttpURLConnection
-            conn.connectTimeout = 6000
-            conn.readTimeout = 6000
+            conn.connectTimeout = 4000
+            conn.readTimeout = 5000
             conn.requestMethod = "POST"
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
 
-            // Assemble local data into SyncPacket
-            val localTasks = taskDao.getAllTasksIncludingDeleted()
-            val localProjects = projectDao.getAllProjectsIncludingDeleted()
-            val localSessions = sessionDao.getAllSessionsOnce()
-            val localSettings = settingsDataStore.getSettingsOnce()
-
-            val packetJson = JSONObject()
-            packetJson.put("deviceId", myDeviceId)
-            packetJson.put("deviceName", android.os.Build.MODEL)
-            packetJson.put("timestamp", System.currentTimeMillis())
-
-            val tasksArr = JSONArray()
-            for (t in localTasks) {
-                val obj = JSONObject()
-                obj.put("id", t.id)
-                obj.put("title", t.title)
-                obj.put("projectId", t.projectId)
-                obj.put("completed", t.completed)
-                obj.put("estimatedPomos", t.estimatedPomos)
-                obj.put("completedPomos", t.completedPomos)
-                obj.put("priority", t.priority)
-                obj.put("scheduleType", t.scheduleType)
-                obj.put("scheduledDate", t.scheduledDate)
-                obj.put("weeklyDaysCsv", t.weeklyDaysCsv)
-                obj.put("subtasksJson", t.subtasksJson)
-                obj.put("createdAt", t.createdAt)
-                obj.put("durationMinutes", t.durationMinutes)
-                obj.put("updatedAt", t.updatedAt)
-                obj.put("isDeleted", t.isDeleted)
-                tasksArr.put(obj)
-            }
-            packetJson.put("tasks", tasksArr)
-
-            val projectsArr = JSONArray()
-            for (p in localProjects) {
-                val obj = JSONObject()
-                obj.put("id", p.id)
-                obj.put("name", p.name)
-                obj.put("color", p.color)
-                obj.put("icon", p.icon)
-                obj.put("pomodoros", p.pomodoros)
-                obj.put("updatedAt", p.updatedAt)
-                obj.put("isDeleted", p.isDeleted)
-                projectsArr.put(obj)
-            }
-            packetJson.put("projects", projectsArr)
-
-            val sessionsArr = JSONArray()
-            for (s in localSessions) {
-                val obj = JSONObject()
-                obj.put("id", s.id)
-                obj.put("duration", s.duration)
-                obj.put("dateStr", s.dateStr)
-                obj.put("completedAt", System.currentTimeMillis())
-                obj.put("projectId", s.projectId)
-                sessionsArr.put(obj)
-            }
-            packetJson.put("sessions", sessionsArr)
-
-            val settingsObj = JSONObject()
-            settingsObj.put("workDuration", localSettings.workDuration)
-            settingsObj.put("shortBreakDuration", localSettings.shortBreakDuration)
-            settingsObj.put("longBreakDuration", localSettings.longBreakDuration)
-            settingsObj.put("autoStartBreaks", localSettings.autoStartBreaks)
-            settingsObj.put("autoStartPomodoros", localSettings.autoStartPomodoros)
-            settingsObj.put("longBreakInterval", localSettings.longBreakInterval)
-            settingsObj.put("strictMode", localSettings.strictMode)
-            settingsObj.put("soundscape", localSettings.soundscape)
-            settingsObj.put("soundVolume", localSettings.soundVolume.toDouble())
-            settingsObj.put("updatedAt", System.currentTimeMillis())
-            packetJson.put("settings", settingsObj)
-
+            val packetJson = buildLocalPacketJson()
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(packetJson.toString()) }
 
             if (conn.responseCode != 200) {
@@ -225,77 +344,7 @@ class MobileSyncClient(
             val respBody = InputStreamReader(conn.inputStream, Charsets.UTF_8).use { it.readText() }
             val respJson = JSONObject(respBody)
 
-            // Commit merged state to Room DB
-            if (respJson.has("tasks")) {
-                val arr = respJson.getJSONArray("tasks")
-                val mergedTasks = mutableListOf<TaskEntity>()
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    mergedTasks.add(
-                        TaskEntity(
-                            id = obj.getString("id"),
-                            title = obj.getString("title"),
-                            projectId = if (obj.has("projectId") && !obj.isNull("projectId")) obj.getString("projectId") else "proj-1",
-                            completed = obj.optBoolean("completed", false),
-                            estimatedPomos = obj.optInt("estimatedPomos", 1),
-                            completedPomos = obj.optInt("completedPomos", 0),
-                            priority = obj.optString("priority", "medium"),
-                            scheduleType = obj.optString("scheduleType", "today"),
-                            scheduledDate = if (obj.has("scheduledDate") && !obj.isNull("scheduledDate")) obj.getString("scheduledDate") else null,
-                            weeklyDaysCsv = obj.optString("weeklyDaysCsv", ""),
-                            subtasksJson = obj.optString("subtasksJson", "[]"),
-                            createdAt = obj.optString("createdAt", Instant.now().toString()),
-                            durationMinutes = if (obj.has("durationMinutes") && !obj.isNull("durationMinutes")) obj.getInt("durationMinutes") else null,
-                            updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
-                            isDeleted = obj.optBoolean("isDeleted", false)
-                        )
-                    )
-                }
-                taskDao.insertAll(mergedTasks)
-            }
-
-            if (respJson.has("projects")) {
-                val arr = respJson.getJSONArray("projects")
-                val mergedProjects = mutableListOf<ProjectEntity>()
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    mergedProjects.add(
-                        ProjectEntity(
-                            id = obj.getString("id"),
-                            name = obj.getString("name"),
-                            color = obj.optString("color", "#111111"),
-                            icon = obj.optString("icon", "folder"),
-                            pomodoros = obj.optInt("pomodoros", 0),
-                            updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
-                            isDeleted = obj.optBoolean("isDeleted", false)
-                        )
-                    )
-                }
-                projectDao.insertAll(mergedProjects)
-            }
-
-            if (respJson.has("sessions")) {
-                val arr = respJson.getJSONArray("sessions")
-                val mergedSessions = mutableListOf<SessionEntity>()
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    val date = obj.optString("dateStr", "2026-11-07")
-                    mergedSessions.add(
-                        SessionEntity(
-                            id = obj.getString("id"),
-                            projectId = if (obj.has("projectId") && !obj.isNull("projectId")) obj.getString("projectId") else "proj-1",
-                            duration = obj.getInt("duration"),
-                            completedAt = Instant.now().toString(),
-                            dateStr = date
-                        )
-                    )
-                }
-                sessionDao.insertAll(mergedSessions)
-            }
-
-            val now = System.currentTimeMillis()
-            prefs.edit().putLong("last_sync_time", now).apply()
-            _lastSyncTime.value = now
+            mergeRemotePacket(respJson)
 
             _syncState.value = SyncState.Success("Synced with Desktop!")
             true

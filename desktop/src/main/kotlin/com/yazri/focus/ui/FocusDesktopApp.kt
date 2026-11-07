@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yazri.focus.data.DesktopStorage
+import com.yazri.focus.data.sync.DesktopSyncServer
 import com.yazri.focus.service.DesktopSoundEngine
 import com.yazri.focus.service.DesktopTimerEngine
 import com.yazri.focus.ui.analytics.DesktopAnalyticsScreen
@@ -35,6 +36,7 @@ fun FocusDesktopApp(
     storage: DesktopStorage,
     soundEngine: DesktopSoundEngine,
     timerEngine: DesktopTimerEngine,
+    syncServer: DesktopSyncServer? = null,
     onTitleChange: (String) -> Unit = {}
 ) {
     val settings by storage.settingsFlow.collectAsState()
@@ -136,7 +138,8 @@ fun FocusDesktopApp(
                         )
                         "settings" -> DesktopProfileScreen(
                             storage = storage,
-                            soundEngine = soundEngine
+                            soundEngine = soundEngine,
+                            syncServer = syncServer
                         )
                     }
                 }

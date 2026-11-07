@@ -1,14 +1,12 @@
 package com.yazri.focus.desktop
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.yazri.focus.data.DesktopStorage
+import com.yazri.focus.data.sync.DesktopSyncServer
 import com.yazri.focus.service.DesktopSoundEngine
 import com.yazri.focus.service.DesktopTimerEngine
 import com.yazri.focus.ui.FocusDesktopApp
@@ -17,6 +15,14 @@ fun main() = application {
     val storage = remember { DesktopStorage() }
     val soundEngine = remember { DesktopSoundEngine() }
     val timerEngine = remember { DesktopTimerEngine(storage, soundEngine) }
+    val syncServer = remember { DesktopSyncServer(storage) }
+
+    DisposableEffect(Unit) {
+        syncServer.start()
+        onDispose {
+            syncServer.stop()
+        }
+    }
 
     var windowTitle by remember { mutableStateOf("Focus") }
 
@@ -27,6 +33,7 @@ fun main() = application {
 
     Window(
         onCloseRequest = {
+            syncServer.stop()
             soundEngine.stop()
             timerEngine.pause()
             exitApplication()
@@ -38,6 +45,7 @@ fun main() = application {
             storage = storage,
             soundEngine = soundEngine,
             timerEngine = timerEngine,
+            syncServer = syncServer,
             onTitleChange = { newTitle ->
                 windowTitle = newTitle
             }

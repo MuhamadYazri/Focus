@@ -20,19 +20,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yazri.focus.data.DesktopStorage
+import com.yazri.focus.data.sync.DesktopSyncServer
 import com.yazri.focus.service.DesktopSoundEngine
 import com.yazri.focus.ui.components.FOCUS_VECTOR_HEIGHT
 import com.yazri.focus.ui.components.FOCUS_VECTOR_WIDTH
 import com.yazri.focus.ui.components.FocusVectorPath
+import com.yazri.focus.ui.components.QrCodeView
 import com.yazri.focus.ui.theme.*
 
 @Composable
 fun DesktopProfileScreen(
     storage: DesktopStorage,
     soundEngine: DesktopSoundEngine,
+    syncServer: DesktopSyncServer? = null,
     modifier: Modifier = Modifier
 ) {
     val settings by storage.settingsFlow.collectAsState()
+    var showQrDialog by remember { mutableStateOf(false) }
+
+    val isServerRunning = syncServer?.isServerRunning?.collectAsState()?.value ?: false
+    val connectedDevice = syncServer?.connectedDeviceName?.collectAsState()?.value
+    val lastSync = syncServer?.lastSyncTimestamp?.collectAsState()?.value
 
     LazyColumn(
         modifier = modifier
@@ -230,13 +238,35 @@ fun DesktopProfileScreen(
                     .background(SurfaceWhite)
                     .padding(16.dp)
             ) {
-                Text(
-                    text = "Pair with Mobile",
-                    fontFamily = ClashDisplayFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    color = InkDark
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Pair with Mobile",
+                        fontFamily = ClashDisplayFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = InkDark
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isServerRunning) Color(0xFFE8F5E9) else SurfaceSubtle)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = if (isServerRunning) "ONLINE" else "OFFLINE",
+                            fontFamily = ClashDisplayFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            color = if (isServerRunning) Color(0xFF1F5E3B) else MossSecondary
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "Sync tasks and focus stats seamlessly over your local Wi-Fi network without any cloud or internet dependency.",
@@ -246,20 +276,133 @@ fun DesktopProfileScreen(
                     color = MossSecondary,
                     lineHeight = 16.sp
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(SurfaceSubtle)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
+
+                if (connectedDevice != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "STATUS: READY FOR PAIRING",
+                        text = "PAIRED: $connectedDevice",
                         fontFamily = ClashDisplayFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
                         color = ActivityGreen
                     )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(InkDark)
+                            .clickable { showQrDialog = true }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "SHOW PAIRING QR CODE",
+                            fontFamily = ClashDisplayFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = TextOnDark
+                        )
+                    }
+                }
+            }
+
+            // QR Code Modal Dialog
+            if (showQrDialog && syncServer != null) {
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { showQrDialog = false }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .width(360.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(SurfaceWhite)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "PAIR DEVICE",
+                            fontFamily = StyroFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 20.sp,
+                            color = InkDark,
+                            letterSpacing = (-0.5).sp
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Scan with Focus Mobile on the same Wi-Fi",
+                            fontFamily = ClashDisplayFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                            color = MossSecondary
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        // QR Code View
+                        QrCodeView(
+                            content = syncServer.getPairingQrPayload(),
+                            size = 200.dp,
+                            backgroundColor = CanvasBg
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        // 6-digit PIN code
+                        Text(
+                            text = "PAIRING CODE",
+                            fontFamily = ClashDisplayFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = MossSecondary,
+                            letterSpacing = 1.sp
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = syncServer.pairingToken.chunked(3).joinToString(" "),
+                            fontFamily = ClashDisplayFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 24.sp,
+                            color = InkDark,
+                            letterSpacing = 2.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "IP: ${syncServer.getLanIpAddress()}:${syncServer.port}",
+                            fontFamily = ClashDisplayFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                            color = MossSecondary
+                        )
+
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(SurfaceSubtle)
+                                .clickable { showQrDialog = false }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "CLOSE",
+                                fontFamily = ClashDisplayFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = InkDark
+                            )
+                        }
+                    }
                 }
             }
         }

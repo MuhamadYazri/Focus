@@ -10,11 +10,13 @@ import com.yazri.focus.service.TimerEngine
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class FocusApp : Application() {
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     lateinit var database: FocusDatabase
         private set
     lateinit var settingsDataStore: SettingsDataStore
@@ -29,8 +31,6 @@ class FocusApp : Application() {
         private set
     lateinit var syncClient: com.yazri.focus.data.sync.MobileSyncClient
         private set
-    lateinit var syncServer: com.yazri.focus.data.sync.MobileSyncServer
-        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -41,12 +41,18 @@ class FocusApp : Application() {
         hapticManager = HapticManager(this)
         timerEngine = TimerEngine(this, repository, soundEngine, hapticManager)
         syncClient = com.yazri.focus.data.sync.MobileSyncClient(this, database, settingsDataStore)
-        syncServer = com.yazri.focus.data.sync.MobileSyncServer(syncClient)
-        syncServer.start(appScope)
 
+        // Start SSE event listener stream if already paired with desktop
+        if (syncClient.pairedHost.value != null) {
+            syncClient.startEventListener(appScope)
+        }
+
+        var debounceJob: Job? = null
         repository.onDataChanged = {
             if (syncClient.pairedHost.value != null) {
-                appScope.launch {
+                debounceJob?.cancel()
+                debounceJob = appScope.launch {
+                    delay(150)
                     syncClient.syncWithPairedDesktop()
                 }
             }

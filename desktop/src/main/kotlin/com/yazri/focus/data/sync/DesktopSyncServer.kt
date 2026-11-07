@@ -28,6 +28,7 @@ class DesktopSyncServer(
     val pairingToken: String = "%06d".format((100000..999999).random())
 
     private val pairedDevices = mutableSetOf<String>()
+    private val sseClients = java.util.concurrent.CopyOnWriteArrayList<java.io.OutputStream>()
 
     private val _isServerRunning = MutableStateFlow(false)
     val isServerRunning: StateFlow<Boolean> = _isServerRunning.asStateFlow()
@@ -144,11 +145,13 @@ class DesktopSyncServer(
                             incoming = incomingPacket
                         )
 
-                        // Commit merged state
-                        storage.saveTasks(mergeResult.mergedTasks)
-                        storage.saveProjects(mergeResult.mergedProjects)
-                        storage.saveSessions(mergeResult.mergedSessions)
-                        storage.saveSettings(mergeResult.mergedSettings)
+                        // Commit merged state without triggering outgoing sync notifications (loop breaker)
+                        storage.saveMergedState(
+                            tasks = mergeResult.mergedTasks,
+                            projects = mergeResult.mergedProjects,
+                            sessions = mergeResult.mergedSessions,
+                            settings = mergeResult.mergedSettings
+                        )
 
                         val clientIp = exchange.remoteAddress?.address?.hostAddress
                         val now = System.currentTimeMillis()
@@ -184,6 +187,46 @@ class DesktopSyncServer(
                 }
             })
 
+            // 4. GET /api/sync/events (Server-Sent Events)
+            s.createContext("/api/sync/events", HttpHandler { exchange ->
+                if ("GET".equals(exchange.requestMethod, ignoreCase = true)) {
+                    exchange.responseHeaders.set("Content-Type", "text/event-stream; charset=utf-8")
+                    exchange.responseHeaders.set("Cache-Control", "no-cache")
+                    exchange.responseHeaders.set("Connection", "keep-alive")
+                    exchange.responseHeaders.set("Access-Control-Allow-Origin", "*")
+                    exchange.sendResponseHeaders(200, 0)
+
+                    val clientIp = exchange.remoteAddress?.address?.hostAddress
+                    if (clientIp != null && storage.syncStateFlow.value.pairedClientIp != clientIp) {
+                        storage.saveSyncState(storage.syncStateFlow.value.copy(pairedClientIp = clientIp))
+                    }
+
+                    val out = exchange.responseBody
+                    sseClients.add(out)
+                    try {
+                        val initEvent = "event: ready\ndata: {}\n\n".toByteArray(Charsets.UTF_8)
+                        out.write(initEvent)
+                        out.flush()
+
+                        while (_isServerRunning.value) {
+                            Thread.sleep(15000)
+                            try {
+                                out.write("event: ping\ndata: {}\n\n".toByteArray(Charsets.UTF_8))
+                                out.flush()
+                            } catch (_: Exception) {
+                                break
+                            }
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        sseClients.remove(out)
+                        try { out.close() } catch (_: Exception) {}
+                    }
+                } else {
+                    sendJsonResponse(exchange, 405, JSONObject().put("error", "Method Not Allowed"))
+                }
+            })
+
             s.start()
             server = s
             _isServerRunning.value = true
@@ -195,9 +238,13 @@ class DesktopSyncServer(
 
     fun stop() {
         try {
+            _isServerRunning.value = false
+            for (client in sseClients) {
+                try { client.close() } catch (_: Exception) {}
+            }
+            sseClients.clear()
             server?.stop(0)
             server = null
-            _isServerRunning.value = false
         } catch (_: Exception) {}
     }
 
@@ -234,57 +281,26 @@ class DesktopSyncServer(
         _lastSyncTimestamp.value = null
     }
 
+    fun broadcastChange() {
+        val payload = "event: change\ndata: {\"timestamp\":${System.currentTimeMillis()}}\n\n".toByteArray(Charsets.UTF_8)
+        val deadClients = mutableListOf<java.io.OutputStream>()
+        for (client in sseClients) {
+            try {
+                client.write(payload)
+                client.flush()
+            } catch (_: Exception) {
+                deadClients.add(client)
+            }
+        }
+        sseClients.removeAll(deadClients)
+    }
+
     fun triggerSyncWithMobile(): Pair<Boolean, String> {
-        val clientIp = storage.syncStateFlow.value.pairedClientIp ?: "127.0.0.1"
-        return try {
-            val url = java.net.URL("http://$clientIp:54322/api/sync/exchange")
-            val conn = url.openConnection() as java.net.HttpURLConnection
-            conn.connectTimeout = 3000
-            conn.readTimeout = 4000
-            conn.requestMethod = "POST"
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-
-            val outgoing = SyncPacket(
-                deviceId = deviceId,
-                deviceName = deviceName,
-                timestamp = System.currentTimeMillis(),
-                tasks = storage.tasksFlow.value,
-                projects = storage.projectsFlow.value,
-                sessions = storage.sessionsFlow.value,
-                settings = storage.settingsFlow.value
-            )
-
-            java.io.OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
-                it.write(outgoing.toJson().toString())
-            }
-
-            if (conn.responseCode == 200) {
-                val respText = java.io.InputStreamReader(conn.inputStream, Charsets.UTF_8).use { it.readText() }
-                val incomingPacket = SyncPacket.fromJson(JSONObject(respText))
-                val mergeResult = SyncMergeEngine.merge(
-                    localTasks = storage.tasksFlow.value,
-                    localProjects = storage.projectsFlow.value,
-                    localSessions = storage.sessionsFlow.value,
-                    localSettings = storage.settingsFlow.value,
-                    incoming = incomingPacket
-                )
-                storage.saveTasks(mergeResult.mergedTasks)
-                storage.saveProjects(mergeResult.mergedProjects)
-                storage.saveSessions(mergeResult.mergedSessions)
-                storage.saveSettings(mergeResult.mergedSettings)
-
-                val now = System.currentTimeMillis()
-                _lastSyncTimestamp.value = now
-                storage.saveSyncState(
-                    storage.syncStateFlow.value.copy(lastSyncTime = now)
-                )
-                Pair(true, "Synced with ${storage.syncStateFlow.value.pairedDeviceName ?: "Mobile"}!")
-            } else {
-                Pair(false, "Mobile response error (${conn.responseCode})")
-            }
-        } catch (_: Exception) {
-            Pair(false, "Mobile is offline or backgrounded. Open Focus on phone to sync.")
+        broadcastChange()
+        return if (sseClients.isNotEmpty()) {
+            Pair(true, "Sync signal pushed to mobile")
+        } else {
+            Pair(true, "Signal broadcasted. Mobile will sync when connected.")
         }
     }
 }

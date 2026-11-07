@@ -7,13 +7,21 @@ import com.yazri.focus.data.local.entities.ProjectEntity
 import com.yazri.focus.data.local.entities.SessionEntity
 import com.yazri.focus.data.local.entities.TaskEntity
 import com.yazri.focus.data.preferences.SettingsDataStore
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -39,6 +47,10 @@ class MobileSyncClient(
 
     private val prefs = context.getSharedPreferences("focus_sync_prefs", Context.MODE_PRIVATE)
 
+    private val syncMutex = Mutex()
+    private var sseJob: Job? = null
+    private var eventScope: CoroutineScope? = null
+
     private val _syncState = MutableStateFlow<SyncState>(SyncState.Idle)
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
 
@@ -61,6 +73,51 @@ class MobileSyncClient(
             prefs.edit().putString("my_device_id", id).apply()
         }
         id
+    }
+
+    fun startEventListener(scope: CoroutineScope) {
+        eventScope = scope
+        stopEventListener()
+        val host = _pairedHost.value ?: return
+        val port = _pairedPort.value
+
+        sseJob = scope.launch(Dispatchers.IO) {
+            var retryDelay = 1500L
+            while (isActive) {
+                var conn: HttpURLConnection? = null
+                try {
+                    val url = URL("http://$host:$port/api/sync/events")
+                    conn = url.openConnection() as HttpURLConnection
+                    conn.connectTimeout = 3000
+                    conn.readTimeout = 0 // Keep stream open
+                    conn.requestMethod = "GET"
+                    conn.setRequestProperty("Accept", "text/event-stream")
+
+                    if (conn.responseCode == 200) {
+                        retryDelay = 1500L
+                        val reader = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8))
+                        var line: String? = reader.readLine()
+                        while (isActive && line != null) {
+                            if (line.startsWith("event: change")) {
+                                syncWithPairedDesktop()
+                            }
+                            line = reader.readLine()
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Disconnected or socket error; will retry
+                } finally {
+                    try { conn?.disconnect() } catch (_: Exception) {}
+                }
+                delay(retryDelay)
+                retryDelay = (retryDelay * 1.5).toLong().coerceAtMost(10000L)
+            }
+        }
+    }
+
+    fun stopEventListener() {
+        sseJob?.cancel()
+        sseJob = null
     }
 
     suspend fun pairWithQrUri(uriString: String): Boolean = withContext(Dispatchers.IO) {
@@ -123,7 +180,11 @@ class MobileSyncClient(
             _pairedDeviceName.value = name
 
             // 2. Perform initial exchange
-            performExchange(ip, port)
+            val success = performExchange(ip, port)
+            if (success) {
+                eventScope?.let { startEventListener(it) }
+            }
+            success
         } catch (e: Exception) {
             _syncState.value = SyncState.Error(e.message ?: "Connection failed")
             false
@@ -134,8 +195,8 @@ class MobileSyncClient(
         val host = _pairedHost.value ?: return@withContext false
         val port = _pairedPort.value
 
-        // 1. Try saved primary host
-        if (performExchange(host, port)) {
+        // 1. Try saved primary host with fast timeout
+        if (performExchange(host, port, timeoutMs = 800)) {
             return@withContext true
         }
 
@@ -150,9 +211,11 @@ class MobileSyncClient(
         }
 
         for (alt in candidates) {
-            if (performExchange(alt, port)) {
+            if (performExchange(alt, port, timeoutMs = 800)) {
                 _pairedHost.value = alt
                 prefs.edit().putString("paired_host", alt).apply()
+                // Reconnect SSE listener to the active candidate host
+                eventScope?.let { startEventListener(it) }
                 return@withContext true
             }
         }
@@ -238,69 +301,113 @@ class MobileSyncClient(
     suspend fun mergeRemotePacket(respJson: JSONObject) {
         if (respJson.has("tasks")) {
             val arr = respJson.getJSONArray("tasks")
-            val mergedTasks = mutableListOf<TaskEntity>()
+            val localTasksMap = taskDao.getAllTasksIncludingDeleted().associateBy { it.id }
+            val tasksToUpsert = mutableListOf<TaskEntity>()
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
-                mergedTasks.add(
-                    TaskEntity(
-                        id = obj.getString("id"),
-                        title = obj.getString("title"),
-                        projectId = if (obj.has("projectId") && !obj.isNull("projectId")) obj.getString("projectId") else "proj-1",
-                        completed = obj.optBoolean("completed", false),
-                        estimatedPomos = obj.optInt("estimatedPomos", 1),
-                        completedPomos = obj.optInt("completedPomos", 0),
-                        priority = obj.optString("priority", "medium"),
-                        scheduleType = obj.optString("scheduleType", "today"),
-                        scheduledDate = if (obj.has("scheduledDate") && !obj.isNull("scheduledDate")) obj.getString("scheduledDate") else null,
-                        weeklyDaysCsv = obj.optString("weeklyDaysCsv", ""),
-                        subtasksJson = obj.optString("subtasksJson", "[]"),
-                        createdAt = obj.optString("createdAt", Instant.now().toString()),
-                        durationMinutes = if (obj.has("durationMinutes") && !obj.isNull("durationMinutes")) obj.getInt("durationMinutes") else null,
-                        updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
-                        isDeleted = obj.optBoolean("isDeleted", false)
+                val id = obj.getString("id")
+                val remoteUpdatedAt = obj.optLong("updatedAt", 0L)
+                val local = localTasksMap[id]
+
+                // True LWW: only apply remote if local does not exist or remote is newer/equal
+                if (local == null || remoteUpdatedAt >= local.updatedAt) {
+                    tasksToUpsert.add(
+                        TaskEntity(
+                            id = id,
+                            title = obj.getString("title"),
+                            projectId = if (obj.has("projectId") && !obj.isNull("projectId")) obj.getString("projectId") else "proj-1",
+                            completed = obj.optBoolean("completed", false),
+                            estimatedPomos = obj.optInt("estimatedPomos", 1),
+                            completedPomos = obj.optInt("completedPomos", 0),
+                            priority = obj.optString("priority", "medium"),
+                            scheduleType = obj.optString("scheduleType", "today"),
+                            scheduledDate = if (obj.has("scheduledDate") && !obj.isNull("scheduledDate")) obj.getString("scheduledDate") else null,
+                            weeklyDaysCsv = obj.optString("weeklyDaysCsv", ""),
+                            subtasksJson = obj.optString("subtasksJson", "[]"),
+                            createdAt = obj.optString("createdAt", Instant.now().toString()),
+                            durationMinutes = if (obj.has("durationMinutes") && !obj.isNull("durationMinutes")) obj.getInt("durationMinutes") else null,
+                            updatedAt = remoteUpdatedAt,
+                            isDeleted = obj.optBoolean("isDeleted", false)
+                        )
                     )
-                )
+                }
             }
-            taskDao.insertAll(mergedTasks)
+            if (tasksToUpsert.isNotEmpty()) {
+                taskDao.insertAll(tasksToUpsert)
+            }
         }
 
         if (respJson.has("projects")) {
             val arr = respJson.getJSONArray("projects")
-            val mergedProjects = mutableListOf<ProjectEntity>()
+            val localProjectsMap = projectDao.getAllProjectsIncludingDeleted().associateBy { it.id }
+            val projectsToUpsert = mutableListOf<ProjectEntity>()
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
-                mergedProjects.add(
-                    ProjectEntity(
-                        id = obj.getString("id"),
-                        name = obj.getString("name"),
-                        color = obj.optString("color", "#111111"),
-                        icon = obj.optString("icon", "folder"),
-                        pomodoros = obj.optInt("pomodoros", 0),
-                        updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
-                        isDeleted = obj.optBoolean("isDeleted", false)
+                val id = obj.getString("id")
+                val remoteUpdatedAt = obj.optLong("updatedAt", 0L)
+                val local = localProjectsMap[id]
+
+                // True LWW: only apply remote if local does not exist or remote is newer/equal
+                if (local == null || remoteUpdatedAt >= local.updatedAt) {
+                    projectsToUpsert.add(
+                        ProjectEntity(
+                            id = id,
+                            name = obj.getString("name"),
+                            color = obj.optString("color", "#111111"),
+                            icon = obj.optString("icon", "folder"),
+                            pomodoros = obj.optInt("pomodoros", 0),
+                            updatedAt = remoteUpdatedAt,
+                            isDeleted = obj.optBoolean("isDeleted", false)
+                        )
                     )
-                )
+                }
             }
-            projectDao.insertAll(mergedProjects)
+            if (projectsToUpsert.isNotEmpty()) {
+                projectDao.insertAll(projectsToUpsert)
+            }
         }
 
         if (respJson.has("sessions")) {
             val arr = respJson.getJSONArray("sessions")
-            val mergedSessions = mutableListOf<SessionEntity>()
+            val localSessionIds = sessionDao.getAllSessionsOnce().map { it.id }.toSet()
+            val newSessions = mutableListOf<SessionEntity>()
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
-                val date = obj.optString("dateStr", "2026-11-07")
-                mergedSessions.add(
-                    SessionEntity(
-                        id = obj.getString("id"),
-                        projectId = if (obj.has("projectId") && !obj.isNull("projectId")) obj.getString("projectId") else "proj-1",
-                        duration = obj.getInt("duration"),
-                        completedAt = Instant.now().toString(),
-                        dateStr = date
+                val id = obj.getString("id")
+                if (!localSessionIds.contains(id)) {
+                    val date = obj.optString("dateStr", "2026-11-07")
+                    newSessions.add(
+                        SessionEntity(
+                            id = id,
+                            projectId = if (obj.has("projectId") && !obj.isNull("projectId")) obj.getString("projectId") else "proj-1",
+                            duration = obj.getInt("duration"),
+                            completedAt = Instant.now().toString(),
+                            dateStr = date
+                        )
                     )
-                )
+                }
             }
-            sessionDao.insertAll(mergedSessions)
+            if (newSessions.isNotEmpty()) {
+                sessionDao.insertAll(newSessions)
+            }
+        }
+
+        if (respJson.has("settings")) {
+            val obj = respJson.getJSONObject("settings")
+            val localSettings = settingsDataStore.getSettingsOnce()
+            settingsDataStore.saveSettings(
+                localSettings.copy(
+                    workDuration = obj.optInt("workDuration", localSettings.workDuration),
+                    shortBreakDuration = obj.optInt("shortBreakDuration", localSettings.shortBreakDuration),
+                    longBreakDuration = obj.optInt("longBreakDuration", localSettings.longBreakDuration),
+                    autoStartBreaks = obj.optBoolean("autoStartBreaks", localSettings.autoStartBreaks),
+                    autoStartPomodoros = obj.optBoolean("autoStartPomodoros", localSettings.autoStartPomodoros),
+                    longBreakInterval = obj.optInt("longBreakInterval", localSettings.longBreakInterval),
+                    strictMode = obj.optBoolean("strictMode", localSettings.strictMode),
+                    soundscape = obj.optString("soundscape", localSettings.soundscape),
+                    soundVolume = obj.optDouble("soundVolume", localSettings.soundVolume.toDouble()).toFloat()
+                )
+            )
         }
 
         val now = System.currentTimeMillis()
@@ -309,6 +416,7 @@ class MobileSyncClient(
     }
 
     fun unpair() {
+        stopEventListener()
         prefs.edit()
             .remove("paired_host")
             .remove("paired_port")
@@ -322,35 +430,37 @@ class MobileSyncClient(
         _syncState.value = SyncState.Idle
     }
 
-    private suspend fun performExchange(ip: String, port: Int): Boolean = withContext(Dispatchers.IO) {
-        _syncState.value = SyncState.Syncing
-        try {
-            val exchangeUrl = URL("http://$ip:$port/api/sync/exchange")
-            val conn = exchangeUrl.openConnection() as HttpURLConnection
-            conn.connectTimeout = 4000
-            conn.readTimeout = 5000
-            conn.requestMethod = "POST"
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
+    private suspend fun performExchange(ip: String, port: Int, timeoutMs: Int = 1200): Boolean = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            _syncState.value = SyncState.Syncing
+            try {
+                val exchangeUrl = URL("http://$ip:$port/api/sync/exchange")
+                val conn = exchangeUrl.openConnection() as HttpURLConnection
+                conn.connectTimeout = timeoutMs
+                conn.readTimeout = 4000
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
 
-            val packetJson = buildLocalPacketJson()
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(packetJson.toString()) }
+                val packetJson = buildLocalPacketJson()
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(packetJson.toString()) }
 
-            if (conn.responseCode != 200) {
-                _syncState.value = SyncState.Error("Sync failed (HTTP ${conn.responseCode})")
-                return@withContext false
+                if (conn.responseCode != 200) {
+                    _syncState.value = SyncState.Error("Sync failed (HTTP ${conn.responseCode})")
+                    return@withContext false
+                }
+
+                val respBody = InputStreamReader(conn.inputStream, Charsets.UTF_8).use { it.readText() }
+                val respJson = JSONObject(respBody)
+
+                mergeRemotePacket(respJson)
+
+                _syncState.value = SyncState.Success("Synced with Desktop!")
+                true
+            } catch (e: Exception) {
+                _syncState.value = SyncState.Error(e.message ?: "Sync connection failed")
+                false
             }
-
-            val respBody = InputStreamReader(conn.inputStream, Charsets.UTF_8).use { it.readText() }
-            val respJson = JSONObject(respBody)
-
-            mergeRemotePacket(respJson)
-
-            _syncState.value = SyncState.Success("Synced with Desktop!")
-            true
-        } catch (e: Exception) {
-            _syncState.value = SyncState.Error(e.message ?: "Sync connection failed")
-            false
         }
     }
 }

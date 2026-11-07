@@ -102,7 +102,7 @@ class DesktopStorage {
     }
 
     @Synchronized
-    fun saveTasks(tasks: List<TaskItem>) {
+    fun saveTasks(tasks: List<TaskItem>, notifyChange: Boolean = true) {
         _tasksFlow.value = tasks
         val array = JSONArray()
         for (t in tasks) {
@@ -125,7 +125,9 @@ class DesktopStorage {
             array.put(obj)
         }
         atomicWrite(tasksFile, array.toString(2))
-        onDataChanged?.invoke()
+        if (notifyChange) {
+            onDataChanged?.invoke()
+        }
     }
 
     private fun loadProjects(): List<ProjectItem> {
@@ -163,7 +165,7 @@ class DesktopStorage {
     }
 
     @Synchronized
-    fun saveProjects(projects: List<ProjectItem>) {
+    fun saveProjects(projects: List<ProjectItem>, notifyChange: Boolean = true) {
         _projectsFlow.value = projects
         val array = JSONArray()
         for (p in projects) {
@@ -178,7 +180,9 @@ class DesktopStorage {
             array.put(obj)
         }
         atomicWrite(projectsFile, array.toString(2))
-        onDataChanged?.invoke()
+        if (notifyChange) {
+            onDataChanged?.invoke()
+        }
     }
 
     private fun loadSessions(): List<SessionItem> {
@@ -206,7 +210,7 @@ class DesktopStorage {
     }
 
     @Synchronized
-    fun saveSessions(sessions: List<SessionItem>) {
+    fun saveSessions(sessions: List<SessionItem>, notifyChange: Boolean = true) {
         _sessionsFlow.value = sessions
         val array = JSONArray()
         for (s in sessions) {
@@ -219,7 +223,9 @@ class DesktopStorage {
             array.put(obj)
         }
         atomicWrite(sessionsFile, array.toString(2))
-        onDataChanged?.invoke()
+        if (notifyChange) {
+            onDataChanged?.invoke()
+        }
     }
 
     private fun loadSettings(): DesktopSettings {
@@ -246,7 +252,7 @@ class DesktopStorage {
     }
 
     @Synchronized
-    fun saveSettings(settings: DesktopSettings) {
+    fun saveSettings(settings: DesktopSettings, notifyChange: Boolean = true) {
         _settingsFlow.value = settings
         val obj = JSONObject()
         obj.put("workDuration", settings.workDuration)
@@ -261,7 +267,25 @@ class DesktopStorage {
         obj.put("isDarkTheme", settings.isDarkTheme)
         obj.put("updatedAt", settings.updatedAt)
         atomicWrite(settingsFile, obj.toString(2))
-        onDataChanged?.invoke()
+        if (notifyChange) {
+            onDataChanged?.invoke()
+        }
+    }
+
+    /**
+     * Atomically saves incoming sync merge without triggering outgoing auto-sync notifications.
+     */
+    @Synchronized
+    fun saveMergedState(
+        tasks: List<TaskItem>,
+        projects: List<ProjectItem>,
+        sessions: List<SessionItem>,
+        settings: DesktopSettings
+    ) {
+        saveTasks(tasks, notifyChange = false)
+        saveProjects(projects, notifyChange = false)
+        saveSessions(sessions, notifyChange = false)
+        saveSettings(settings, notifyChange = false)
     }
 
     private fun loadSyncState(): SyncStateItem {

@@ -42,12 +42,16 @@ fun main() = application {
         }
     }
 
-    // Auto-sync event: when data changes on Desktop, silently trigger mobile sync
+    // Auto-sync event: when data changes on Desktop, silently trigger mobile sync with 150ms debounce
     LaunchedEffect(Unit) {
+        var debounceJob: kotlinx.coroutines.Job? = null
+        val syncScope = CoroutineScope(Dispatchers.IO)
         storage.onDataChanged = {
             if (syncServer.connectedDeviceName.value != null) {
-                CoroutineScope(Dispatchers.IO).launch {
-                    syncServer.triggerSyncWithMobile()
+                debounceJob?.cancel()
+                debounceJob = syncScope.launch {
+                    kotlinx.coroutines.delay(150)
+                    syncServer.broadcastChange()
                 }
             }
         }

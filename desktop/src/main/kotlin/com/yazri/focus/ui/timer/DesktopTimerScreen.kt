@@ -44,6 +44,25 @@ fun DesktopTimerScreen(
     val minutes = timeLeft / 60
     val seconds = timeLeft % 60
 
+    val today = remember { java.time.LocalDate.now() }
+    val dateFormatted = remember(today) {
+        today.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM", java.util.Locale.US)).uppercase()
+    }
+
+    val editorialTitle = remember(activeTask, timerMode) {
+        if (activeTask != null && activeTask?.title?.isNotBlank() == true) {
+            val words = activeTask!!.title.trim().split(Regex("\\s+"))
+            if (words.size <= 2) words.joinToString(" ")
+            else "${words.take(2).joinToString(" ")}\n${words.drop(2).take(2).joinToString(" ")}"
+        } else {
+            when (timerMode) {
+                "work" -> "Focus\nSession"
+                "short_break" -> "Short\nBreak"
+                else -> "Long\nBreak"
+            }
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -51,14 +70,64 @@ fun DesktopTimerScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // 1. Mode Pill Selector: FOCUS | SHORT | LONG
+        // 1. Editorial Header matching Mobile
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column {
+                Text(
+                    text = dateFormatted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.2.sp,
+                    color = MossSecondary
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = editorialTitle,
+                    fontSize = 28.sp,
+                    lineHeight = 32.sp,
+                    fontWeight = FontWeight.Normal,
+                    fontFamily = ClashDisplayFontFamily,
+                    letterSpacing = (-0.8).sp,
+                    color = InkDark
+                )
+            }
+
+            // Active Cycle Pill
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(SurfaceSubtle)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = if (activeTask != null) {
+                        "${activeTask?.completedPomos}/${activeTask?.estimatedPomos} POMO"
+                    } else {
+                        "CYCLE $cycleCount/4"
+                    },
+                    fontFamily = ClashDisplayFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    color = MossSecondary
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // 2. Mode Pill Selector: FOCUS | SHORT BREAK | LONG BREAK
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(20.dp))
+                .clip(CircleShape)
                 .background(SurfaceSubtle)
-                .padding(4.dp),
+                .inset(CircleShape, SurfaceSubtle, depth = 3.dp)
+                .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             ModePillItem(
@@ -67,63 +136,18 @@ fun DesktopTimerScreen(
                 onClick = { timerEngine.setMode("work") }
             )
             ModePillItem(
-                label = "SHORT",
+                label = "SHORT BREAK",
                 selected = timerMode == "short_break",
                 onClick = { timerEngine.setMode("short_break") }
             )
             ModePillItem(
-                label = "LONG",
+                label = "LONG BREAK",
                 selected = timerMode == "long_break",
                 onClick = { timerEngine.setMode("long_break") }
             )
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // 2. Active Task or Cycle Indicator
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(SurfaceSubtle)
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val taskTitle = activeTask?.title
-            if (taskTitle != null) {
-                Text(
-                    text = "TASK: ",
-                    fontFamily = ClashDisplayFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    color = MossSecondary
-                )
-                Text(
-                    text = taskTitle.take(24) + if (taskTitle.length > 24) "..." else "",
-                    fontFamily = ClashDisplayFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp,
-                    color = InkDark
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "(${activeTask?.completedPomos}/${activeTask?.estimatedPomos})",
-                    fontFamily = ClashDisplayFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    color = MossSecondary
-                )
-            } else {
-                Text(
-                    text = "CYCLE $cycleCount / 4",
-                    fontFamily = ClashDisplayFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    color = MossSecondary
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         // 3. Swiss 2-Tier Clash Display Rolling Digits Hero
         Column(
@@ -141,14 +165,14 @@ fun DesktopTimerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(105.dp),
+                    .height(115.dp),
                 contentAlignment = Alignment.Center
             ) {
                 RollingTwoDigits(
                     value = minutes,
-                    fontSize = 128.sp,
+                    fontSize = 124.sp,
                     color = MossSecondary,
-                    height = 105.dp,
+                    height = 115.dp,
                     fontFamily = ClashDisplayFontFamily,
                     verticalShift = (-6).dp
                 )
@@ -176,14 +200,14 @@ fun DesktopTimerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(140.dp),
+                    .height(135.dp),
                 contentAlignment = Alignment.Center
             ) {
                 RollingTwoDigits(
                     value = seconds,
-                    fontSize = 128.sp,
+                    fontSize = 124.sp,
                     color = InkDark,
-                    height = 140.dp,
+                    height = 135.dp,
                     fontFamily = ClashDisplayFontFamily,
                     verticalShift = (-4).dp
                 )
@@ -208,7 +232,7 @@ fun DesktopTimerScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         // 4. Control Bar: Restart | Play/Pause | Skip
         Row(
@@ -219,9 +243,12 @@ fun DesktopTimerScreen(
             // Restart button
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(SurfaceSubtle)
+                    .size(46.dp)
+                    .raised(
+                        shape = CircleShape,
+                        color = SurfaceWhite,
+                        elevation = 4.dp
+                    )
                     .clickable { timerEngine.restart() },
                 contentAlignment = Alignment.Center
             ) {
@@ -229,7 +256,7 @@ fun DesktopTimerScreen(
                     imageVector = Icons.Default.Refresh,
                     contentDescription = "Restart",
                     tint = InkDark,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
@@ -251,7 +278,7 @@ fun DesktopTimerScreen(
                     imageVector = if (isRunning) Icons.Outlined.Pause else Icons.Default.PlayArrow,
                     contentDescription = if (isRunning) "Pause" else "Play",
                     tint = TextOnDark,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 )
             }
 
@@ -260,9 +287,12 @@ fun DesktopTimerScreen(
             // Skip button
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(SurfaceSubtle)
+                    .size(46.dp)
+                    .raised(
+                        shape = CircleShape,
+                        color = SurfaceWhite,
+                        elevation = 4.dp
+                    )
                     .clickable { timerEngine.skip() },
                 contentAlignment = Alignment.Center
             ) {
@@ -270,12 +300,12 @@ fun DesktopTimerScreen(
                     imageVector = Icons.Default.SkipNext,
                     contentDescription = "Skip",
                     tint = InkDark,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(36.dp))
+        Spacer(modifier = Modifier.height(20.dp))
     }
 }
 
@@ -285,22 +315,24 @@ private fun ModePillItem(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val bgColor = if (selected) InkDark else Color.Transparent
     val textColor = if (selected) TextOnDark else MossSecondary
 
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(bgColor)
+            .clip(CircleShape)
+            .then(
+                if (selected) Modifier.raisedDark(CircleShape, InkDark, elevation = 3.dp)
+                else Modifier.background(Color.Transparent)
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             fontFamily = ClashDisplayFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontSize = 10.5.sp,
             color = textColor
         )
     }

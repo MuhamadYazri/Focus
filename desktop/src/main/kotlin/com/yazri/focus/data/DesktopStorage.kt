@@ -52,6 +52,8 @@ class DesktopStorage {
     private val _syncStateFlow = MutableStateFlow(SyncStateItem())
     val syncStateFlow: StateFlow<SyncStateItem> = _syncStateFlow.asStateFlow()
 
+    var onDataChanged: (() -> Unit)? = null
+
     init {
         loadAll()
     }
@@ -123,6 +125,7 @@ class DesktopStorage {
             array.put(obj)
         }
         atomicWrite(tasksFile, array.toString(2))
+        onDataChanged?.invoke()
     }
 
     private fun loadProjects(): List<ProjectItem> {
@@ -175,6 +178,7 @@ class DesktopStorage {
             array.put(obj)
         }
         atomicWrite(projectsFile, array.toString(2))
+        onDataChanged?.invoke()
     }
 
     private fun loadSessions(): List<SessionItem> {
@@ -215,6 +219,7 @@ class DesktopStorage {
             array.put(obj)
         }
         atomicWrite(sessionsFile, array.toString(2))
+        onDataChanged?.invoke()
     }
 
     private fun loadSettings(): DesktopSettings {
@@ -256,6 +261,7 @@ class DesktopStorage {
         obj.put("isDarkTheme", settings.isDarkTheme)
         obj.put("updatedAt", settings.updatedAt)
         atomicWrite(settingsFile, obj.toString(2))
+        onDataChanged?.invoke()
     }
 
     private fun loadSyncState(): SyncStateItem {

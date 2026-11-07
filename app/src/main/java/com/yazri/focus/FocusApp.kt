@@ -8,7 +8,13 @@ import com.yazri.focus.service.HapticManager
 import com.yazri.focus.service.SoundEngine
 import com.yazri.focus.service.TimerEngine
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
 class FocusApp : Application() {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     lateinit var database: FocusDatabase
         private set
     lateinit var settingsDataStore: SettingsDataStore
@@ -36,6 +42,14 @@ class FocusApp : Application() {
         timerEngine = TimerEngine(this, repository, soundEngine, hapticManager)
         syncClient = com.yazri.focus.data.sync.MobileSyncClient(this, database, settingsDataStore)
         syncServer = com.yazri.focus.data.sync.MobileSyncServer(syncClient)
-        syncServer.start(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO))
+        syncServer.start(appScope)
+
+        repository.onDataChanged = {
+            if (syncClient.pairedHost.value != null) {
+                appScope.launch {
+                    syncClient.syncWithPairedDesktop()
+                }
+            }
+        }
     }
 }

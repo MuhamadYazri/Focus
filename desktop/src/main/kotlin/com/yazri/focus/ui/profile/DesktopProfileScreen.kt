@@ -58,14 +58,25 @@ fun DesktopProfileScreen(
         ) {
         item {
             Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "SETTINGS",
-                fontFamily = StyroFontFamily,
-                fontWeight = FontWeight.Black,
-                fontSize = 32.sp,
-                color = InkDark,
-                letterSpacing = (-1).sp
-            )
+            Column {
+                Text(
+                    text = "PREFERENCES",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.2.sp,
+                    color = MossSecondary
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Settings & Sync",
+                    fontSize = 32.sp,
+                    lineHeight = 36.sp,
+                    fontWeight = FontWeight.Normal,
+                    fontFamily = ClashDisplayFontFamily,
+                    letterSpacing = (-0.8).sp,
+                    color = InkDark
+                )
+            }
         }
 
         // 1. Timer Durations (3-Column Strip)

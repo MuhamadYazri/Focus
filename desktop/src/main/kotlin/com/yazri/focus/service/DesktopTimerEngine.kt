@@ -34,6 +34,8 @@ class DesktopTimerEngine(
 
     private var targetEndWallMs: Long = 0L
 
+    var onSessionCompletedNotification: ((title: String, message: String) -> Unit)? = null
+
     init {
         val settings = storage.settingsFlow.value
         _timeLeft.value = getTotalSecondsForMode("work")
@@ -127,6 +129,9 @@ class DesktopTimerEngine(
         val finishedMode = _timerMode.value
         if (finishedMode == "work") {
             recordCompletedSession()
+            onSessionCompletedNotification?.invoke("Focus Complete!", "Great job! Time for a well-earned break.")
+        } else {
+            onSessionCompletedNotification?.invoke("Break Finished!", "Ready to dive back into deep focus?")
         }
         advanceToNextMode()
     }

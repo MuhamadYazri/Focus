@@ -73,14 +73,27 @@ fun FocusDesktopApp(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "FOCUS",
-                        fontFamily = StyroFontFamily,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 20.sp,
-                        color = InkDark,
-                        letterSpacing = (-0.5).sp
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "FOCUS",
+                            fontFamily = StyroFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 20.sp,
+                            color = InkDark,
+                            letterSpacing = (-0.5).sp
+                        )
+                        if (isRunning) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(ActivityGreen)
+                            )
+                        }
+                    }
 
                     // Navigation Pill Dock
                     Row(
@@ -90,31 +103,31 @@ fun FocusDesktopApp(
                             .raised(
                                 shape = RoundedCornerShape(24.dp),
                                 color = SurfaceWhite,
-                                elevation = 2.dp
+                                elevation = 3.dp
                             )
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        NavTabItem(
-                            icon = Icons.Default.CheckCircle,
-                            label = "Tasks",
+                        DesktopNavTabItem(
+                            tabKey = "tasks",
+                            label = "Today",
                             selected = activeTab == "tasks",
                             onClick = { activeTab = "tasks" }
                         )
-                        NavTabItem(
-                            icon = Icons.Default.Timer,
+                        DesktopNavTabItem(
+                            tabKey = "timer",
                             label = "Timer",
                             selected = activeTab == "timer",
                             onClick = { activeTab = "timer" }
                         )
-                        NavTabItem(
-                            icon = Icons.Default.BarChart,
+                        DesktopNavTabItem(
+                            tabKey = "analytics",
                             label = "Reports",
                             selected = activeTab == "analytics",
                             onClick = { activeTab = "analytics" }
                         )
-                        NavTabItem(
-                            icon = Icons.Default.Settings,
+                        DesktopNavTabItem(
+                            tabKey = "settings",
                             label = "Settings",
                             selected = activeTab == "settings",
                             onClick = { activeTab = "settings" }
@@ -149,8 +162,8 @@ fun FocusDesktopApp(
 }
 
 @Composable
-private fun NavTabItem(
-    icon: ImageVector,
+private fun DesktopNavTabItem(
+    tabKey: String,
     label: String,
     selected: Boolean,
     onClick: () -> Unit
@@ -166,11 +179,10 @@ private fun NavTabItem(
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
+        DesktopNavSvgIcon(
+            tabKey = tabKey,
             tint = fg,
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier.size(15.dp)
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
@@ -180,5 +192,114 @@ private fun NavTabItem(
             fontSize = 11.sp,
             color = fg
         )
+    }
+}
+
+@Composable
+private fun DesktopNavSvgIcon(
+    tabKey: String,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val scaleX = size.width / 24f
+        val scaleY = size.height / 24f
+        val strokeWidth = 1.8f * scaleX
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = strokeWidth,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round
+        )
+
+        when (tabKey) {
+            "tasks" -> {
+                // Calendar / Task outline
+                drawRoundRect(
+                    color = tint,
+                    topLeft = androidx.compose.ui.geometry.Offset(3.5f * scaleX, 4.5f * scaleY),
+                    size = androidx.compose.ui.geometry.Size(17f * scaleX, 16f * scaleY),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.5f * scaleX, 3.5f * scaleY),
+                    style = stroke
+                )
+                drawLine(
+                    color = tint,
+                    start = androidx.compose.ui.geometry.Offset(16f * scaleX, 2.5f * scaleY),
+                    end = androidx.compose.ui.geometry.Offset(16f * scaleX, 6f * scaleY),
+                    strokeWidth = strokeWidth,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+                drawLine(
+                    color = tint,
+                    start = androidx.compose.ui.geometry.Offset(8f * scaleX, 2.5f * scaleY),
+                    end = androidx.compose.ui.geometry.Offset(8f * scaleX, 6f * scaleY),
+                    strokeWidth = strokeWidth,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+                drawLine(
+                    color = tint,
+                    start = androidx.compose.ui.geometry.Offset(3.5f * scaleX, 9.5f * scaleY),
+                    end = androidx.compose.ui.geometry.Offset(20.5f * scaleX, 9.5f * scaleY),
+                    strokeWidth = strokeWidth,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+            }
+            "timer" -> {
+                // Clock outline
+                drawCircle(
+                    color = tint,
+                    radius = 8.5f * scaleX,
+                    center = androidx.compose.ui.geometry.Offset(12f * scaleX, 12f * scaleY),
+                    style = stroke
+                )
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(12f * scaleX, 7.5f * scaleY)
+                    lineTo(12f * scaleX, 12f * scaleY)
+                    lineTo(15f * scaleX, 13.8f * scaleY)
+                }
+                drawPath(path = path, color = tint, style = stroke)
+            }
+            "analytics" -> {
+                // 3 Bar charts
+                drawLine(
+                    color = tint,
+                    start = androidx.compose.ui.geometry.Offset(6.5f * scaleX, 19f * scaleY),
+                    end = androidx.compose.ui.geometry.Offset(6.5f * scaleX, 13.5f * scaleY),
+                    strokeWidth = strokeWidth,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+                drawLine(
+                    color = tint,
+                    start = androidx.compose.ui.geometry.Offset(12f * scaleX, 19f * scaleY),
+                    end = androidx.compose.ui.geometry.Offset(12f * scaleX, 5.5f * scaleY),
+                    strokeWidth = strokeWidth,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+                drawLine(
+                    color = tint,
+                    start = androidx.compose.ui.geometry.Offset(17.5f * scaleX, 19f * scaleY),
+                    end = androidx.compose.ui.geometry.Offset(17.5f * scaleX, 10f * scaleY),
+                    strokeWidth = strokeWidth,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+            }
+            "settings" -> {
+                // User / Settings silhouette
+                drawCircle(
+                    color = tint,
+                    radius = 3.8f * scaleX,
+                    center = androidx.compose.ui.geometry.Offset(12f * scaleX, 8.2f * scaleY),
+                    style = stroke
+                )
+                drawArc(
+                    color = tint,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(5.5f * scaleX, 13.2f * scaleY),
+                    size = androidx.compose.ui.geometry.Size(13f * scaleX, 11f * scaleY),
+                    style = stroke
+                )
+            }
+        }
     }
 }

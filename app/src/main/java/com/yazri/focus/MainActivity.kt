@@ -276,6 +276,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Auto-sync with paired Desktop on Wi-Fi if previously paired
+                LaunchedEffect(Unit) {
+                    val syncClient = (application as FocusApp).syncClient
+                    if (syncClient.pairedHost.value != null) {
+                        syncClient.syncWithPairedDesktop()
+                    }
+                }
+
                 val isFullscreenTimer = isNavHidden && activeTab == "timer"
                 val configuration = androidx.compose.ui.platform.LocalConfiguration.current
                 val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -521,7 +529,8 @@ class MainActivity : ComponentActivity() {
                                     onImportBackup = {
                                         restoreLauncher.launch("application/json")
                                     },
-                                    onResetAllData = { viewModel.resetAllData() }
+                                    onResetAllData = { viewModel.resetAllData() },
+                                    syncClient = (application as FocusApp).syncClient
                                 )
                             }
                         }

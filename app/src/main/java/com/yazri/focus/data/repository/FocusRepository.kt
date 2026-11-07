@@ -174,15 +174,15 @@ class FocusRepository(
         return true
     }
 
-    suspend fun saveTask(task: TaskEntity) = taskDao.insertTask(task)
-    suspend fun deleteTask(id: String) = taskDao.deleteTaskById(id)
+    suspend fun saveTask(task: TaskEntity) = taskDao.insertTask(task.copy(updatedAt = System.currentTimeMillis()))
+    suspend fun deleteTask(id: String) = taskDao.markTaskDeleted(id)
 
-    suspend fun saveProject(project: ProjectEntity) = projectDao.insertProject(project)
+    suspend fun saveProject(project: ProjectEntity) = projectDao.insertProject(project.copy(updatedAt = System.currentTimeMillis()))
     suspend fun deleteProject(id: String) {
         val remaining = projectDao.getAllProjectsOnce().filterNot { it.id == id }
         val fallbackId = remaining.firstOrNull()?.id ?: "proj-1"
         taskDao.reassignTasksProject(deletedProjectId = id, fallbackProjectId = fallbackId)
-        projectDao.deleteProjectById(id)
+        projectDao.markProjectDeleted(id)
     }
 
     suspend fun recordSessions(

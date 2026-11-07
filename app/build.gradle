@@ -90,5 +90,12 @@ dependencies {
     // Lottie Animation
     implementation("com.airbnb.android:lottie-compose:6.4.0")
 
+    // QR Code & CameraX for Local P2P Sync
+    implementation("com.google.zxing:core:3.5.3")
+    def cameraxVersion = "1.4.0"
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
+
     testImplementation("junit:junit:4.13.2")
 }

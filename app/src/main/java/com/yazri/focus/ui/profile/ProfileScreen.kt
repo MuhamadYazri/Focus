@@ -23,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
@@ -55,9 +56,12 @@ import com.yazri.focus.data.local.entities.ProjectEntity
 import com.yazri.focus.data.preferences.AppSettings
 import com.yazri.focus.data.remote.AppUpdateInfo
 import com.yazri.focus.data.remote.UpdateCheckState
+import com.yazri.focus.data.sync.MobileSyncClient
+import com.yazri.focus.data.sync.SyncState
 import com.yazri.focus.ui.components.FOCUS_VECTOR_HEIGHT
 import com.yazri.focus.ui.components.FOCUS_VECTOR_WIDTH
 import com.yazri.focus.ui.components.FocusVectorPath
+import com.yazri.focus.ui.components.QrScannerSheet
 import com.yazri.focus.ui.theme.*
 import com.yazri.focus.ui.timer.SOUNDSCAPE_OPTIONS
 import java.util.Locale
@@ -118,8 +122,15 @@ fun ProfileScreen(
     onDeleteProject: (String) -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
-    onResetAllData: () -> Unit
+    onResetAllData: () -> Unit,
+    syncClient: MobileSyncClient? = null
 ) {
+    var showScannerSheet by remember { mutableStateOf(false) }
+    val syncScope = rememberCoroutineScope()
+    val pairedHost = syncClient?.pairedHost?.collectAsState()?.value
+    val pairedDeviceName = syncClient?.pairedDeviceName?.collectAsState()?.value
+    val syncState = syncClient?.syncState?.collectAsState()?.value ?: SyncState.Idle
+
     var showProjectDialog by remember { mutableStateOf(false) }
     var projectToEdit by remember { mutableStateOf<ProjectEntity?>(null) }
     var projectToDelete by remember { mutableStateOf<ProjectEntity?>(null) }
@@ -703,6 +714,135 @@ fun ProfileScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // ── 4.5. DESKTOP SYNC (P2P) ──
+        SectionCard(title = "DESKTOP SYNC (P2P)", icon = Icons.Outlined.Devices) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (pairedHost != null) "PAIRED: ${pairedDeviceName ?: "Desktop"}" else "NOT PAIRED",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = InkDark
+                        )
+                        Text(
+                            text = if (pairedHost != null) "Host: $pairedHost" else "Sync over local Wi-Fi without cloud",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MossSecondary
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (pairedHost != null) Color(0xFFE8F5E9) else SurfaceSubtle)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = if (pairedHost != null) "PAIRED" else "OFFLINE",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (pairedHost != null) Color(0xFF1F5E3B) else MossSecondary
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Pair / Scan QR Button
+                    Button(
+                        onClick = { showScannerSheet = true },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = InkDark),
+                        modifier = Modifier.weight(1f).height(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.QrCodeScanner,
+                            contentDescription = null,
+                            tint = TextOnDark,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (pairedHost == null) "Scan QR" else "Re-Pair",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextOnDark
+                        )
+                    }
+
+                    // Sync Now Button
+                    if (pairedHost != null) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CanvasBg)
+                                .border(1.dp, BorderHairline.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+                                .clickable(enabled = syncState !is SyncState.Syncing) {
+                                    syncScope.launch {
+                                        syncClient?.syncWithPairedDesktop()
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (syncState is SyncState.Syncing) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(14.dp),
+                                        color = InkDark
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Sync,
+                                        contentDescription = null,
+                                        tint = InkDark,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                Text("Sync Now", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = InkDark)
+                            }
+                        }
+                    }
+                }
+
+                when (syncState) {
+                    is SyncState.Success -> {
+                        Text(
+                            text = "✓ ${(syncState as SyncState.Success).message}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ActivityGreen
+                        )
+                    }
+                    is SyncState.Error -> {
+                        Text(
+                            text = "⚠️ ${(syncState as SyncState.Error).error}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = ErrorRed
+                        )
+                    }
+                    else -> {}
                 }
             }
         }
@@ -1504,6 +1644,13 @@ fun ProfileScreen(
 
     if (showAudioCreditsModal) {
         AudioCreditsDialog(onDismiss = { showAudioCreditsModal = false })
+    }
+
+    if (showScannerSheet && syncClient != null) {
+        QrScannerSheet(
+            syncClient = syncClient,
+            onDismiss = { showScannerSheet = false }
+        )
     }
 }
 

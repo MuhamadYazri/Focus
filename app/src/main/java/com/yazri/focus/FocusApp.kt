@@ -21,6 +21,8 @@ class FocusApp : Application() {
         private set
     lateinit var timerEngine: TimerEngine
         private set
+    lateinit var syncClient: com.yazri.focus.data.sync.MobileSyncClient
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -30,5 +32,6 @@ class FocusApp : Application() {
         soundEngine = SoundEngine(this)
         hapticManager = HapticManager(this)
         timerEngine = TimerEngine(this, repository, soundEngine, hapticManager)
+        syncClient = com.yazri.focus.data.sync.MobileSyncClient(this, database, settingsDataStore)
     }
 }

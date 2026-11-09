@@ -1,0 +1,37 @@
+[package]
+name = "focus-desktop"
+version = "1.0.2"
+edition = "2021"
+
+[dependencies]
+# Async Runtime & HTTP / SSE Sync Server (Port 54321)
+tokio = { version = "1.40", features = ["full"] }
+axum = { version = "0.7", features = ["macros"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tower-http = { version = "0.5", features = ["cors"] }
+local-ip-address = "0.6"
+hostname = "0.4"
+
+# Serialization & Wire-format Models
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1.10", features = ["v4"] }
+rand = "0.8"
+chrono = "0.4"
+futures = "0.3"
+
+# Storage, Paths & QR Code
+dirs = "5.0"
+qrcode = "0.14"
+
+# Notification & Audio
+notify-rust = "4.11"
+hound = "3.5"
+
+# Graphical UI Framework (Pure Rust Native GPU GUI)
+eframe = { version = "0.29", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+tokio-test = "0.4"
+tower = { version = "0.5", features = ["util"] }

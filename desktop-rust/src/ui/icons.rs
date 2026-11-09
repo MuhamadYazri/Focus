@@ -3,21 +3,24 @@ use eframe::egui::{self, Color32, Frame, Margin, Pos2, Rect, Rounding, Sense, St
 pub struct Icons;
 
 impl Icons {
-    /// Draw a custom vector checkbox (18x18 hit target, 16x16 box)
+    /// Draw a custom vector checkbox (18x18 hit target, 16x16 box) with pointer cursor & hover glow
     pub fn checkbox(ui: &mut egui::Ui, checked: bool) -> egui::Response {
         let desired_size = Vec2::new(18.0, 18.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
 
         if ui.is_rect_visible(rect) {
+            let hover_t = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.14);
             let painter = ui.painter();
-            let box_rect = Rect::from_center_size(rect.center(), Vec2::new(15.0, 15.0));
+            let scale = 1.0 + hover_t * 0.06;
+            let box_rect = Rect::from_center_size(rect.center(), Vec2::splat(15.0 * scale));
 
             if checked {
-                let fill_color = if response.hovered() {
-                    Color32::from_rgb(40, 40, 40)
-                } else {
-                    Color32::from_rgb(17, 17, 17)
-                };
+                let fill_color = Color32::from_rgb(
+                    (17.0 + hover_t * 25.0) as u8,
+                    (17.0 + hover_t * 25.0) as u8,
+                    (17.0 + hover_t * 28.0) as u8,
+                );
                 painter.rect_filled(box_rect, Rounding::same(3.5), fill_color);
 
                 // Crisp vector checkmark (white)
@@ -30,8 +33,8 @@ impl Icons {
                 painter.line_segment([p1, p2], check_stroke);
                 painter.line_segment([p2, p3], check_stroke);
             } else {
-                let stroke_color = if response.hovered() {
-                    Color32::from_rgb(140, 140, 145)
+                let stroke_color = if hover_t > 0.01 {
+                    Color32::from_rgb(120, 120, 128)
                 } else {
                     Color32::from_rgb(199, 199, 204)
                 };
@@ -43,32 +46,43 @@ impl Icons {
         response
     }
 
-    /// Primary circular Play/Pause button
+    /// Primary circular Play/Pause button with smooth spring scale, glow ring & pointer cursor
     pub fn play_pause_button(ui: &mut egui::Ui, is_running: bool, size: f32) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
 
         if ui.is_rect_visible(rect) {
+            let hover_t = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.14);
+            let down_t = ui.ctx().animate_bool_with_time(response.id.with("down"), response.is_pointer_button_down_on(), 0.08);
+            let scale = 1.0 + hover_t * 0.05 - down_t * 0.08;
+
             let painter = ui.painter();
             let center = rect.center();
-            let radius = size / 2.0;
+            let radius = (size / 2.0) * scale;
 
-            let bg_color = if response.is_pointer_button_down_on() {
+            let bg_color = if down_t > 0.5 {
                 Color32::from_rgb(9, 9, 11)
-            } else if response.hovered() {
-                Color32::from_rgb(39, 39, 42)
             } else {
-                Color32::from_rgb(24, 24, 27)
+                let v = (24.0 + hover_t * 20.0) as u8;
+                Color32::from_rgb(v, v, (v + 3).min(255))
             };
 
-            // Subtle drop shadow ring + crisp circle
-            painter.circle_filled(Pos2::new(center.x, center.y + 1.0), radius, Color32::from_rgba_unmultiplied(0, 0, 0, 28));
+            // Outer hover halo + subtle drop shadow ring
+            if hover_t > 0.01 {
+                painter.circle_stroke(
+                    center,
+                    radius + 2.5 * hover_t,
+                    Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(24, 24, 27, (45.0 * hover_t) as u8)),
+                );
+            }
+            painter.circle_filled(Pos2::new(center.x, center.y + 1.5), radius, Color32::from_rgba_unmultiplied(0, 0, 0, 32));
             painter.circle_filled(center, radius, bg_color);
 
             if is_running {
                 // Two vertical white pause bars with rounded caps
-                let bar_w = (size * 0.085).max(2.5);
-                let bar_h = size * 0.34;
-                let gap = size * 0.095;
+                let bar_w = (size * 0.085 * scale).max(2.5);
+                let bar_h = size * 0.34 * scale;
+                let gap = size * 0.095 * scale;
 
                 let left_bar = Rect::from_min_size(
                     Pos2::new(center.x - gap / 2.0 - bar_w, center.y - bar_h / 2.0),
@@ -83,9 +97,9 @@ impl Icons {
                 painter.rect_filled(right_bar, Rounding::same(bar_w / 2.0), Color32::WHITE);
             } else {
                 // Right-pointing play triangle (optically centered)
-                let tri_h = size * 0.36;
-                let tri_w = size * 0.31;
-                let offset_x = size * 0.035;
+                let tri_h = size * 0.36 * scale;
+                let tri_w = size * 0.31 * scale;
+                let offset_x = size * 0.035 * scale;
 
                 let p1 = Pos2::new(center.x - tri_w / 2.0 + offset_x, center.y - tri_h / 2.0);
                 let p2 = Pos2::new(center.x + tri_w / 2.0 + offset_x, center.y);
@@ -102,27 +116,36 @@ impl Icons {
         response
     }
 
-    /// Subtle small play button (24x24) for task table row actions
+    /// Subtle small play button (24x24) for task table row actions with hover scale & cursor
     pub fn small_play_button(ui: &mut egui::Ui) -> egui::Response {
         let size = 24.0;
         let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
 
         if ui.is_rect_visible(rect) {
+            let hover_t = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.14);
+            let scale = 1.0 + hover_t * 0.08;
             let painter = ui.painter();
             let center = rect.center();
+            let radius = (size / 2.0) * scale;
 
-            let bg_color = if response.hovered() {
-                Color32::from_rgb(228, 228, 231)
+            let bg_color = if hover_t > 0.5 {
+                Color32::from_rgb(24, 24, 27)
             } else {
                 Color32::from_rgb(244, 244, 245)
             };
+            let fg_color = if hover_t > 0.5 {
+                Color32::WHITE
+            } else {
+                Color32::from_rgb(24, 24, 27)
+            };
 
-            painter.circle_filled(center, size / 2.0, bg_color);
-            painter.circle_stroke(center, size / 2.0, Stroke::new(1.0_f32, Color32::from_rgb(228, 228, 231)));
+            painter.circle_filled(center, radius, bg_color);
+            painter.circle_stroke(center, radius, Stroke::new(1.0_f32, Color32::from_rgb(228, 228, 231)));
 
-            let tri_h = 9.0;
-            let tri_w = 8.0;
-            let offset_x = 0.8;
+            let tri_h = 9.0 * scale;
+            let tri_w = 8.0 * scale;
+            let offset_x = 0.8 * scale;
 
             let p1 = Pos2::new(center.x - tri_w / 2.0 + offset_x, center.y - tri_h / 2.0);
             let p2 = Pos2::new(center.x + tri_w / 2.0 + offset_x, center.y);
@@ -130,7 +153,7 @@ impl Icons {
 
             painter.add(egui::Shape::convex_polygon(
                 vec![p1, p2, p3],
-                Color32::from_rgb(24, 24, 27),
+                fg_color,
                 Stroke::NONE,
             ));
         }
@@ -138,34 +161,39 @@ impl Icons {
         response
     }
 
-    /// Circular Restart / Reset button (Smooth 28-segment circular arc + crisp filled triangle arrowhead)
+    /// Circular Restart / Reset button (Smooth 28-segment circular arc + crisp filled triangle arrowhead + hover scale)
     pub fn restart_button(ui: &mut egui::Ui, size: f32) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
 
         if ui.is_rect_visible(rect) {
+            let hover_t = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.14);
+            let down_t = ui.ctx().animate_bool_with_time(response.id.with("down"), response.is_pointer_button_down_on(), 0.08);
+            let scale = 1.0 + hover_t * 0.05 - down_t * 0.07;
+
             let painter = ui.painter();
             let center = rect.center();
-            let radius = size / 2.0;
+            let radius = (size / 2.0) * scale;
 
-            let bg_color = if response.is_pointer_button_down_on() {
-                Color32::from_rgb(228, 228, 231)
-            } else if response.hovered() {
-                Color32::from_rgb(236, 236, 240)
+            let bg_v = (244.0 - hover_t * 14.0 - down_t * 10.0) as u8;
+            let bg_color = Color32::from_rgb(bg_v, bg_v, (bg_v + 1).min(255));
+            let stroke_col = if hover_t > 0.1 {
+                Color32::from_rgb(161, 161, 170)
             } else {
-                Color32::from_rgb(244, 244, 245)
+                Color32::from_rgb(228, 228, 231)
             };
 
             painter.circle_filled(center, radius, bg_color);
-            painter.circle_stroke(center, radius, Stroke::new(1.0_f32, Color32::from_rgb(228, 228, 231)));
+            painter.circle_stroke(center, radius, Stroke::new(1.0_f32, stroke_col));
 
             let icon_color = Color32::from_rgb(24, 24, 27);
-            let icon_r = size * 0.21;
-            let stroke_w = (size * 0.048).clamp(1.5, 2.2);
+            let icon_r = size * 0.21 * scale;
+            let stroke_w = (size * 0.048 * scale).clamp(1.5, 2.2);
             let stroke = Stroke::new(stroke_w, icon_color);
 
-            // Counter-clockwise 285-degree smooth arc starting from top-right (-55 deg) around to top (-115 deg)
-            let start_angle = -0.35_f32; // ~ -20 deg (right-upper)
-            let sweep = std::f32::consts::PI * 1.55; // ~ 280 deg clockwise to top-left
+            // Counter-clockwise 285-degree smooth arc
+            let start_angle = -0.35_f32 - hover_t * 0.18; // subtle rotation on hover!
+            let sweep = std::f32::consts::PI * 1.55;
             let steps = 28;
             let mut pts = Vec::with_capacity(steps + 1);
             for i in 0..=steps {
@@ -178,7 +206,7 @@ impl Icons {
             }
             painter.add(egui::Shape::line(pts, stroke));
 
-            // Filled triangle arrowhead at start_angle pointing counter-clockwise (tangent direction: start_angle - PI/2)
+            // Filled triangle arrowhead
             let tip_angle = start_angle - 0.12;
             let tip = Pos2::new(
                 center.x + icon_r * tip_angle.cos(),
@@ -190,7 +218,7 @@ impl Icons {
                 center.y + icon_r * back_angle.sin(),
             );
             let radial = Vec2::new(back_angle.cos(), back_angle.sin());
-            let wing = (size * 0.085).clamp(2.4, 3.8);
+            let wing = (size * 0.085 * scale).clamp(2.4, 3.8);
             let p_outer = base_center + radial * wing;
             let p_inner = base_center - radial * wing;
 
@@ -204,30 +232,35 @@ impl Icons {
         response
     }
 
-    /// Circular Skip button (>|) with crisp geometry and 1px border
+    /// Circular Skip button (>|) with crisp geometry, 1px border, and hover animation
     pub fn skip_button(ui: &mut egui::Ui, size: f32) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
 
         if ui.is_rect_visible(rect) {
+            let hover_t = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.14);
+            let down_t = ui.ctx().animate_bool_with_time(response.id.with("down"), response.is_pointer_button_down_on(), 0.08);
+            let scale = 1.0 + hover_t * 0.05 - down_t * 0.07;
+
             let painter = ui.painter();
             let center = rect.center();
-            let radius = size / 2.0;
+            let radius = (size / 2.0) * scale;
 
-            let bg_color = if response.is_pointer_button_down_on() {
-                Color32::from_rgb(228, 228, 231)
-            } else if response.hovered() {
-                Color32::from_rgb(236, 236, 240)
+            let bg_v = (244.0 - hover_t * 14.0 - down_t * 10.0) as u8;
+            let bg_color = Color32::from_rgb(bg_v, bg_v, (bg_v + 1).min(255));
+            let stroke_col = if hover_t > 0.1 {
+                Color32::from_rgb(161, 161, 170)
             } else {
-                Color32::from_rgb(244, 244, 245)
+                Color32::from_rgb(228, 228, 231)
             };
 
             painter.circle_filled(center, radius, bg_color);
-            painter.circle_stroke(center, radius, Stroke::new(1.0_f32, Color32::from_rgb(228, 228, 231)));
+            painter.circle_stroke(center, radius, Stroke::new(1.0_f32, stroke_col));
 
             let color = Color32::from_rgb(24, 24, 27);
-            let tri_w = size * 0.20;
-            let tri_h = size * 0.28;
-            let offset_x = -size * 0.03;
+            let tri_w = size * 0.20 * scale;
+            let tri_h = size * 0.28 * scale;
+            let offset_x = (-size * 0.03 + hover_t * 1.2) * scale;
 
             let p1 = Pos2::new(center.x - tri_w * 0.5 + offset_x, center.y - tri_h / 2.0);
             let p2 = Pos2::new(center.x + tri_w * 0.5 + offset_x, center.y);
@@ -240,8 +273,8 @@ impl Icons {
             ));
 
             // Rounded vertical bar |
-            let bar_w = (size * 0.05).clamp(1.8, 2.4);
-            let bar_x = center.x + tri_w * 0.5 + offset_x + (size * 0.04);
+            let bar_w = (size * 0.05 * scale).clamp(1.8, 2.4);
+            let bar_x = center.x + tri_w * 0.5 + offset_x + (size * 0.04 * scale);
             let bar_rect = Rect::from_center_size(
                 Pos2::new(bar_x + bar_w / 2.0, center.y),
                 Vec2::new(bar_w, tri_h),

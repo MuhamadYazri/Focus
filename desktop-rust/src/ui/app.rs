@@ -104,6 +104,14 @@ impl FocusDesktopApp {
 
         let timer_rx = timer_engine.subscribe();
         let selected_task_id = cached_tasks.first().map(|t| t.id.clone());
+        let has_today_tasks = cached_tasks
+            .iter()
+            .any(|t| !t.completed && (t.schedule_type == "today" || t.schedule_type.is_empty()));
+        let initial_filter = if has_today_tasks || cached_tasks.is_empty() {
+            TaskViewFilter::Today
+        } else {
+            TaskViewFilter::All
+        };
 
         Self {
             storage,
@@ -116,7 +124,7 @@ impl FocusDesktopApp {
             current_tab: DesktopTab::Timer,
             is_mini_mode: false,
             timer_state: initial_timer_state,
-            task_view_filter: TaskViewFilter::Today,
+            task_view_filter: initial_filter,
             new_task_input: String::new(),
             new_project_name: String::new(),
             new_project_color: "#1F5E3B".to_string(),
@@ -573,41 +581,61 @@ impl FocusDesktopApp {
 
                     ui.add_space(20.0);
 
-                    // Transport Controls: Restart(40.0), Play/Pause(56.0), Skip(40.0)
-                    ui.horizontal(|ui| {
-                        let total_ctrls_w = 40.0 + 12.0 + 56.0 + 12.0 + 40.0;
-                        let pad = (ui.available_width() - total_ctrls_w).max(0.0) / 2.0;
-                        ui.add_space(pad);
+                    // Transport Controls: Restart(40.0), Play/Pause(56.0), Skip(40.0) centered horizontally & vertically
+                    let ctrls_row_h = 56.0_f32;
+                    let total_ctrls_w = 40.0 + 16.0 + 56.0 + 16.0 + 40.0;
+                    let avail_row_w = ui.available_width();
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(avail_row_w, ctrls_row_h),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            let pad = ((avail_row_w - total_ctrls_w) / 2.0).max(0.0);
+                            ui.add_space(pad);
 
-                        if Icons::restart_button(ui, 40.0).clicked() {
-                            let engine = self.timer_engine.clone();
-                            self.rt_handle.spawn(async move {
-                                engine.restart().await;
-                            });
-                            ui.ctx().request_repaint();
-                        }
+                            if Icons::restart_button(ui, 40.0)
+                                .on_hover_text("Restart Timer")
+                                .clicked()
+                            {
+                                let engine = self.timer_engine.clone();
+                                self.rt_handle.spawn(async move {
+                                    engine.restart().await;
+                                });
+                                ui.ctx().request_repaint();
+                            }
 
-                        ui.add_space(12.0);
+                            ui.add_space(16.0);
 
-                        if Icons::play_pause_button(ui, self.timer_state.is_running, 56.0).clicked() {
-                            self.timer_state.is_running = !self.timer_state.is_running;
-                            let engine = self.timer_engine.clone();
-                            self.rt_handle.spawn(async move {
-                                engine.toggle_play().await;
-                            });
-                            ui.ctx().request_repaint();
-                        }
+                            if Icons::play_pause_button(ui, self.timer_state.is_running, 56.0)
+                                .on_hover_text(if self.timer_state.is_running {
+                                    "Pause Session"
+                                } else {
+                                    "Start Session"
+                                })
+                                .clicked()
+                            {
+                                self.timer_state.is_running = !self.timer_state.is_running;
+                                let engine = self.timer_engine.clone();
+                                self.rt_handle.spawn(async move {
+                                    engine.toggle_play().await;
+                                });
+                                ui.ctx().request_repaint();
+                            }
 
-                        ui.add_space(12.0);
+                            ui.add_space(16.0);
 
-                        if Icons::skip_button(ui, 40.0).clicked() {
-                            let engine = self.timer_engine.clone();
-                            self.rt_handle.spawn(async move {
-                                engine.skip().await;
-                            });
-                            ui.ctx().request_repaint();
-                        }
-                    });
+                            if Icons::skip_button(ui, 40.0)
+                                .on_hover_text("Skip to Next Phase")
+                                .clicked()
+                            {
+                                let engine = self.timer_engine.clone();
+                                self.rt_handle.spawn(async move {
+                                    engine.skip().await;
+                                });
+                                ui.ctx().request_repaint();
+                            }
+                        },
+                    );
                 });
             });
 
@@ -873,10 +901,12 @@ impl FocusDesktopApp {
         let avail_w = ui.available_width();
         let gap = 14.0;
         let col1_w = ((avail_w - gap * 2.0) * 0.22).floor();
-        let col2_w = ((avail_w - gap * 2.0) * 0.44).floor();
-        let col3_w = avail_w - gap * 2.0 - col1_w - col2_w;
+        let col2_w = ((avail_w - gap * 2.0) * 0.43).floor();
+        let col3_w = (avail_w - gap * 2.0 - col1_w - col2_w - 4.0).max(220.0);
 
         ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+
             // PANE 1: LEFT SIDEBAR (22% width)
             ui.allocate_ui_with_layout(Vec2::new(col1_w, ui.available_height()), Layout::top_down(Align::Min), |ui| {
                 ui.set_max_width(col1_w);
@@ -920,7 +950,18 @@ impl FocusDesktopApp {
                                 });
                             });
 
-                        if row_resp.response.interact(Sense::click()).clicked() {
+                        let interact = row_resp
+                            .response
+                            .interact(Sense::click())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if interact.hovered() && !is_active {
+                            ui.painter().rect_stroke(
+                                interact.rect,
+                                Rounding::same(6.0),
+                                Stroke::new(1.0_f32, theme.border),
+                            );
+                        }
+                        if interact.clicked() {
                             self.task_view_filter = filter;
                         }
                         ui.add_space(2.0);
@@ -970,7 +1011,18 @@ impl FocusDesktopApp {
                             });
 
                         let pid = p.id.clone();
-                        if row_resp.response.interact(Sense::click()).clicked() {
+                        let interact = row_resp
+                            .response
+                            .interact(Sense::click())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if interact.hovered() && !is_active {
+                            ui.painter().rect_stroke(
+                                interact.rect,
+                                Rounding::same(6.0),
+                                Stroke::new(1.0_f32, theme.border),
+                            );
+                        }
+                        if interact.clicked() {
                             self.task_view_filter = TaskViewFilter::Project(pid);
                         }
                         ui.add_space(2.0);
@@ -986,9 +1038,10 @@ impl FocusDesktopApp {
                                 let swatches = ["#1F5E3B", "#2F6FEB", "#E37400", "#8A8680", "#D9381E"];
                                 for hex in swatches {
                                     let (swatch_rect, swatch_resp) = ui.allocate_exact_size(Vec2::new(14.0, 14.0), Sense::click());
+                                    let swatch_resp = swatch_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                                     let col = Self::hex_to_color32(hex);
                                     ui.painter().circle_filled(swatch_rect.center(), 6.0, col);
-                                    if self.new_project_color == hex {
+                                    if self.new_project_color == hex || swatch_resp.hovered() {
                                         ui.painter().circle_stroke(swatch_rect.center(), 7.0, Stroke::new(1.5_f32, theme.fg_primary));
                                     }
                                     if swatch_resp.clicked() {
@@ -1030,7 +1083,7 @@ impl FocusDesktopApp {
 
             ui.add_space(gap);
 
-            // PANE 2: CENTER TASKS LIST (44% width)
+            // PANE 2: CENTER TASKS LIST (43% width)
             ui.allocate_ui_with_layout(Vec2::new(col2_w, ui.available_height()), Layout::top_down(Align::Min), |ui| {
                 ui.set_max_width(col2_w);
 
@@ -1120,10 +1173,10 @@ impl FocusDesktopApp {
                                 let border_color = if is_active { theme.border_focus } else { theme.border };
                                 let bg = if is_active { theme.bg_muted } else { theme.bg_card };
 
-                                Frame::none()
+                                let card_frame = Frame::none()
                                     .fill(bg)
                                     .rounding(Rounding::same(8.0))
-                                    .stroke(Stroke::new(1.0_f32, border_color))
+                                    .stroke(Stroke::new(if is_active { 1.5_f32 } else { 1.0_f32 }, border_color))
                                     .inner_margin(Margin::same(12.0))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
@@ -1171,12 +1224,19 @@ impl FocusDesktopApp {
                                                 });
                                             });
 
-                                            if text_resp.response.interact(Sense::click()).clicked() {
+                                            let text_interact = text_resp
+                                                .response
+                                                .interact(Sense::click())
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                            if text_interact.clicked() {
                                                 self.selected_task_id = Some(task.id.clone());
                                             }
 
                                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                if Icons::small_play_button(ui).clicked() {
+                                                if Icons::small_play_button(ui)
+                                                    .on_hover_text("Start Focus on Task")
+                                                    .clicked()
+                                                {
                                                     self.selected_task_id = Some(task.id.clone());
                                                     let engine = self.timer_engine.clone();
                                                     let task_clone = task.clone();
@@ -1190,6 +1250,14 @@ impl FocusDesktopApp {
                                             });
                                         });
                                     });
+
+                                if card_frame.response.hovered() && !is_active {
+                                    ui.painter().rect_stroke(
+                                        card_frame.response.rect,
+                                        Rounding::same(8.0),
+                                        Stroke::new(1.2_f32, theme.fg_muted),
+                                    );
+                                }
                                 ui.add_space(6.0);
                             }
                         }
@@ -1199,7 +1267,7 @@ impl FocusDesktopApp {
 
             ui.add_space(gap);
 
-            // PANE 3: RIGHT TASK INSPECTOR (34% width, wrapped in ScrollArea)
+            // PANE 3: RIGHT TASK INSPECTOR (35% width with right breathing room)
             ui.allocate_ui_with_layout(Vec2::new(col3_w, ui.available_height()), Layout::top_down(Align::Min), |ui| {
                 ui.set_max_width(col3_w);
 
@@ -1207,96 +1275,36 @@ impl FocusDesktopApp {
 
                 RustUi::card(ui, theme, |ui| {
                     egui::ScrollArea::vertical().id_salt("tasks_inspector_scroll").show(ui, |ui| {
-                        RustUi::card_header(ui, theme, "TASK INSPECTOR", Some("Details & properties"), None::<fn(&mut egui::Ui)>);
+                        Frame::none()
+                            .inner_margin(Margin {
+                                left: 0.0,
+                                right: 6.0,
+                                top: 0.0,
+                                bottom: 0.0,
+                            })
+                            .show(ui, |ui| {
+                                RustUi::card_header(ui, theme, "TASK INSPECTOR", Some("Details & properties"), None::<fn(&mut egui::Ui)>);
 
-                        RustUi::separator(ui, theme);
+                                RustUi::separator(ui, theme);
 
-                        if let Some(mut task) = selected_task {
-                            ui.label(
-                                egui::RichText::new(&task.title)
-                                    .strong()
-                                    .size(16.0)
-                                    .color(theme.fg_primary),
-                            );
-                            let (pname, pcolor) = self.get_project_info(task.project_id.as_deref());
-                            RustUi::badge(ui, theme, &pname, BadgeVariant::Secondary, Some(pcolor));
+                                if let Some(mut task) = selected_task {
+                                    ui.label(
+                                        egui::RichText::new(&task.title)
+                                            .strong()
+                                            .size(16.0)
+                                            .color(theme.fg_primary),
+                                    );
+                                    let (pname, pcolor) = self.get_project_info(task.project_id.as_deref());
+                                    RustUi::badge(ui, theme, &pname, BadgeVariant::Secondary, Some(pcolor));
 
-                            ui.add_space(12.0);
+                                    ui.add_space(12.0);
 
-                            // Priority Tabs
-                            ui.label(egui::RichText::new("PRIORITY").size(10.0).strong().color(theme.fg_muted));
-                            let priorities = [("low", "Low"), ("medium", "Med"), ("high", "High")];
-                            let mut current_priority = task.priority.as_str();
-                            if RustUi::tabs_list(ui, theme, &priorities, &mut current_priority) {
-                                task.priority = current_priority.to_string();
-                                task.updated_at = now_ms();
-                                if let Some(t) = self.cached_tasks.iter_mut().find(|t| t.id == task.id) {
-                                    *t = task.clone();
-                                }
-                                let task_clone = task.clone();
-                                let storage = self.storage.clone();
-                                let sync_server = self.sync_server_state.clone();
-                                self.rt_handle.spawn(async move {
-                                    let mut st = storage.write().await;
-                                    if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_clone.id) {
-                                        *t = task_clone;
-                                    }
-                                    st.persist_tasks();
-                                    drop(st);
-                                    sync_server.broadcast_change();
-                                });
-                                ui.ctx().request_repaint();
-                            }
-
-                            ui.add_space(12.0);
-
-                            // Focus Duration Tabs
-                            ui.label(egui::RichText::new("DURATION OVERRIDE").size(10.0).strong().color(theme.fg_muted));
-                            let mut cur_dur = task.duration_minutes.unwrap_or(25);
-                            let durations = [(15, "15m"), (25, "25m"), (45, "45m"), (60, "60m")];
-                            if RustUi::tabs_list(ui, theme, &durations, &mut cur_dur) {
-                                task.duration_minutes = Some(cur_dur);
-                                task.updated_at = now_ms();
-                                if let Some(t) = self.cached_tasks.iter_mut().find(|t| t.id == task.id) {
-                                    *t = task.clone();
-                                }
-                                let task_clone = task.clone();
-                                let storage = self.storage.clone();
-                                let sync_server = self.sync_server_state.clone();
-                                self.rt_handle.spawn(async move {
-                                    let mut st = storage.write().await;
-                                    if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_clone.id) {
-                                        *t = task_clone;
-                                    }
-                                    st.persist_tasks();
-                                    drop(st);
-                                    sync_server.broadcast_change();
-                                });
-                                ui.ctx().request_repaint();
-                            }
-
-                            ui.add_space(12.0);
-
-                            // Pomodoro Target & Steppers
-                            ui.label(
-                                egui::RichText::new("POMODORO TARGET")
-                                    .size(10.0)
-                                    .strong()
-                                    .color(theme.fg_muted),
-                            );
-
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{} of {} Completed",
-                                        task.completed_pomos, task.estimated_pomos
-                                    ))
-                                    .size(12.0)
-                                    .strong()
-                                    .color(theme.fg_primary),
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if RustUi::stepper(ui, theme, &mut task.estimated_pomos, 1, 20, "Pomos") {
+                                    // Priority Tabs
+                                    ui.label(egui::RichText::new("PRIORITY").size(10.0).strong().color(theme.fg_muted));
+                                    let priorities = [("low", "Low"), ("medium", "Med"), ("high", "High")];
+                                    let mut current_priority = task.priority.as_str();
+                                    if RustUi::tabs_list(ui, theme, &priorities, &mut current_priority) {
+                                        task.priority = current_priority.to_string();
                                         task.updated_at = now_ms();
                                         if let Some(t) = self.cached_tasks.iter_mut().find(|t| t.id == task.id) {
                                             *t = task.clone();
@@ -1315,141 +1323,210 @@ impl FocusDesktopApp {
                                         });
                                         ui.ctx().request_repaint();
                                     }
-                                });
-                            });
 
-                            ui.add_space(6.0);
-                            RustUi::segmented_progress(ui, theme, task.completed_pomos, task.estimated_pomos, theme.emerald);
+                                    ui.add_space(12.0);
 
-                            ui.add_space(14.0);
+                                    // Focus Duration Tabs
+                                    ui.label(egui::RichText::new("DURATION OVERRIDE").size(10.0).strong().color(theme.fg_muted));
+                                    let mut cur_dur = task.duration_minutes.unwrap_or(25);
+                                    let durations = [(15, "15m"), (25, "25m"), (45, "45m"), (60, "60m")];
+                                    if RustUi::tabs_list(ui, theme, &durations, &mut cur_dur) {
+                                        task.duration_minutes = Some(cur_dur);
+                                        task.updated_at = now_ms();
+                                        if let Some(t) = self.cached_tasks.iter_mut().find(|t| t.id == task.id) {
+                                            *t = task.clone();
+                                        }
+                                        let task_clone = task.clone();
+                                        let storage = self.storage.clone();
+                                        let sync_server = self.sync_server_state.clone();
+                                        self.rt_handle.spawn(async move {
+                                            let mut st = storage.write().await;
+                                            if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_clone.id) {
+                                                *t = task_clone;
+                                            }
+                                            st.persist_tasks();
+                                            drop(st);
+                                            sync_server.broadcast_change();
+                                        });
+                                        ui.ctx().request_repaint();
+                                    }
 
-                            // Subtasks Section (Real CRUD)
-                            let mut subtasks = task.get_subtasks();
-                            let completed_subs = subtasks.iter().filter(|s| s.completed).count();
-                            ui.label(
-                                egui::RichText::new(format!("SUBTASKS ({}/{})", completed_subs, subtasks.len()))
-                                    .size(10.0)
-                                    .strong()
-                                    .color(theme.fg_muted),
-                            );
+                                    ui.add_space(12.0);
 
-                            let mut subtasks_modified = false;
-                            for sub in subtasks.iter_mut() {
-                                ui.horizontal(|ui| {
-                                    if RustUi::checkbox(ui, theme, sub.completed).clicked() {
-                                        sub.completed = !sub.completed;
+                                    // Pomodoro Target & Steppers
+                                    ui.label(
+                                        egui::RichText::new("POMODORO TARGET")
+                                            .size(10.0)
+                                            .strong()
+                                            .color(theme.fg_muted),
+                                    );
+
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{} of {} Completed",
+                                                task.completed_pomos, task.estimated_pomos
+                                            ))
+                                            .size(12.0)
+                                            .strong()
+                                            .color(theme.fg_primary),
+                                        );
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if RustUi::stepper(ui, theme, &mut task.estimated_pomos, 1, 20, "Pomos") {
+                                                task.updated_at = now_ms();
+                                                if let Some(t) = self.cached_tasks.iter_mut().find(|t| t.id == task.id) {
+                                                    *t = task.clone();
+                                                }
+                                                let task_clone = task.clone();
+                                                let storage = self.storage.clone();
+                                                let sync_server = self.sync_server_state.clone();
+                                                self.rt_handle.spawn(async move {
+                                                    let mut st = storage.write().await;
+                                                    if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_clone.id) {
+                                                        *t = task_clone;
+                                                    }
+                                                    st.persist_tasks();
+                                                    drop(st);
+                                                    sync_server.broadcast_change();
+                                                });
+                                                ui.ctx().request_repaint();
+                                            }
+                                        });
+                                    });
+
+                                    ui.add_space(6.0);
+                                    RustUi::segmented_progress(ui, theme, task.completed_pomos, task.estimated_pomos, theme.emerald);
+
+                                    ui.add_space(14.0);
+
+                                    // Subtasks Section (Real CRUD)
+                                    let mut subtasks = task.get_subtasks();
+                                    let completed_subs = subtasks.iter().filter(|s| s.completed).count();
+                                    ui.label(
+                                        egui::RichText::new(format!("SUBTASKS ({}/{})", completed_subs, subtasks.len()))
+                                            .size(10.0)
+                                            .strong()
+                                            .color(theme.fg_muted),
+                                    );
+
+                                    let mut subtasks_modified = false;
+                                    for sub in subtasks.iter_mut() {
+                                        ui.horizontal(|ui| {
+                                            if RustUi::checkbox(ui, theme, sub.completed).clicked() {
+                                                sub.completed = !sub.completed;
+                                                subtasks_modified = true;
+                                            }
+                                            let txt = if sub.completed {
+                                                egui::RichText::new(&sub.title).size(11.0).strikethrough().color(theme.fg_muted)
+                                            } else {
+                                                egui::RichText::new(&sub.title).size(11.0).color(theme.fg_primary)
+                                            };
+                                            ui.label(txt);
+                                        });
+                                    }
+
+                                    // Add Subtask input group
+                                    if RustUi::input_group(ui, theme, &mut self.new_subtask_input, "+ Add subtask...", "+") && !self.new_subtask_input.trim().is_empty() {
+                                        let stitle = self.new_subtask_input.trim().to_string();
+                                        self.new_subtask_input.clear();
+                                        subtasks.push(SubtaskItem {
+                                            id: uuid::Uuid::new_v4().to_string(),
+                                            title: stitle,
+                                            completed: false,
+                                        });
                                         subtasks_modified = true;
                                     }
-                                    let txt = if sub.completed {
-                                        egui::RichText::new(&sub.title).size(11.0).strikethrough().color(theme.fg_muted)
-                                    } else {
-                                        egui::RichText::new(&sub.title).size(11.0).color(theme.fg_primary)
-                                    };
-                                    ui.label(txt);
-                                });
-                            }
 
-                            // Add Subtask input group
-                            if RustUi::input_group(ui, theme, &mut self.new_subtask_input, "+ Add subtask...", "+") && !self.new_subtask_input.trim().is_empty() {
-                                let stitle = self.new_subtask_input.trim().to_string();
-                                self.new_subtask_input.clear();
-                                subtasks.push(SubtaskItem {
-                                    id: uuid::Uuid::new_v4().to_string(),
-                                    title: stitle,
-                                    completed: false,
-                                });
-                                subtasks_modified = true;
-                            }
-
-                            if subtasks_modified {
-                                task.set_subtasks(&subtasks);
-                                task.updated_at = now_ms();
-                                if let Some(t) = self.cached_tasks.iter_mut().find(|t| t.id == task.id) {
-                                    *t = task.clone();
-                                }
-                                let task_clone = task.clone();
-                                let storage = self.storage.clone();
-                                let sync_server = self.sync_server_state.clone();
-                                self.rt_handle.spawn(async move {
-                                    let mut st = storage.write().await;
-                                    if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_clone.id) {
-                                        *t = task_clone;
-                                    }
-                                    st.persist_tasks();
-                                    drop(st);
-                                    sync_server.broadcast_change();
-                                });
-                                ui.ctx().request_repaint();
-                            }
-
-                            ui.add_space(16.0);
-
-                            // Responsive Side-by-Side Flex Action Row (Start Focus Session + Delete Task)
-                            let duration = task.duration_minutes.unwrap_or(25);
-                            let row_w = ui.available_width();
-                            let btn_gap = 8.0_f32;
-                            let delete_w = ((row_w - btn_gap) * 0.36).clamp(92.0, 118.0);
-                            let start_w = (row_w - btn_gap - delete_w).max(110.0);
-
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                if RustUi::button_with_width(
-                                    ui,
-                                    theme,
-                                    &format!("▶ Start Focus • {}m", duration),
-                                    ButtonVariant::Primary,
-                                    ButtonSize::Lg,
-                                    start_w,
-                                )
-                                .clicked()
-                                {
-                                    let engine = self.timer_engine.clone();
-                                    let task_clone = task.clone();
-                                    self.rt_handle.spawn(async move {
-                                        engine.set_active_task(Some(task_clone)).await;
-                                        engine.start().await;
-                                    });
-                                    self.current_tab = DesktopTab::Timer;
-                                    ui.ctx().request_repaint();
-                                }
-
-                                ui.add_space(btn_gap);
-
-                                if RustUi::button_with_width(
-                                    ui,
-                                    theme,
-                                    "Delete Task",
-                                    ButtonVariant::Destructive,
-                                    ButtonSize::Lg,
-                                    delete_w,
-                                )
-                                .clicked()
-                                {
-                                    let task_id = task.id.clone();
-                                    self.cached_tasks.retain(|t| t.id != task_id);
-                                    self.selected_task_id = None;
-                                    let storage = self.storage.clone();
-                                    let sync_server = self.sync_server_state.clone();
-                                    self.rt_handle.spawn(async move {
-                                        let mut st = storage.write().await;
-                                        if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_id) {
-                                            t.is_deleted = true;
-                                            t.updated_at = now_ms();
+                                    if subtasks_modified {
+                                        task.set_subtasks(&subtasks);
+                                        task.updated_at = now_ms();
+                                        if let Some(t) = self.cached_tasks.iter_mut().find(|t| t.id == task.id) {
+                                            *t = task.clone();
                                         }
-                                        st.persist_tasks();
-                                        drop(st);
-                                        sync_server.broadcast_change();
+                                        let task_clone = task.clone();
+                                        let storage = self.storage.clone();
+                                        let sync_server = self.sync_server_state.clone();
+                                        self.rt_handle.spawn(async move {
+                                            let mut st = storage.write().await;
+                                            if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_clone.id) {
+                                                *t = task_clone;
+                                            }
+                                            st.persist_tasks();
+                                            drop(st);
+                                            sync_server.broadcast_change();
+                                        });
+                                        ui.ctx().request_repaint();
+                                    }
+
+                                    ui.add_space(16.0);
+
+                                    // Responsive Side-by-Side Flex Action Row (Start Focus Session + Delete Task)
+                                    let duration = task.duration_minutes.unwrap_or(25);
+                                    let row_w = ui.available_width();
+                                    let btn_gap = 8.0_f32;
+                                    let delete_w = ((row_w - btn_gap) * 0.36).clamp(90.0, 114.0);
+                                    let start_w = (row_w - btn_gap - delete_w).max(110.0);
+
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 0.0;
+                                        if RustUi::button_with_width(
+                                            ui,
+                                            theme,
+                                            &format!("▶ Start Focus • {}m", duration),
+                                            ButtonVariant::Primary,
+                                            ButtonSize::Lg,
+                                            start_w,
+                                        )
+                                        .clicked()
+                                        {
+                                            let engine = self.timer_engine.clone();
+                                            let task_clone = task.clone();
+                                            self.rt_handle.spawn(async move {
+                                                engine.set_active_task(Some(task_clone)).await;
+                                                engine.start().await;
+                                            });
+                                            self.current_tab = DesktopTab::Timer;
+                                            ui.ctx().request_repaint();
+                                        }
+
+                                        ui.add_space(btn_gap);
+
+                                        if RustUi::button_with_width(
+                                            ui,
+                                            theme,
+                                            "Delete Task",
+                                            ButtonVariant::Destructive,
+                                            ButtonSize::Lg,
+                                            delete_w,
+                                        )
+                                        .clicked()
+                                        {
+                                            let task_id = task.id.clone();
+                                            self.cached_tasks.retain(|t| t.id != task_id);
+                                            self.selected_task_id = None;
+                                            let storage = self.storage.clone();
+                                            let sync_server = self.sync_server_state.clone();
+                                            self.rt_handle.spawn(async move {
+                                                let mut st = storage.write().await;
+                                                if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_id) {
+                                                    t.is_deleted = true;
+                                                    t.updated_at = now_ms();
+                                                }
+                                                st.persist_tasks();
+                                                drop(st);
+                                                sync_server.broadcast_change();
+                                            });
+                                            ui.ctx().request_repaint();
+                                        }
                                     });
-                                    ui.ctx().request_repaint();
+                                } else {
+                                    ui.label(
+                                        egui::RichText::new("Select a task from the list to view and edit details.")
+                                            .size(12.0)
+                                            .color(theme.fg_muted),
+                                    );
                                 }
                             });
-                        } else {
-                            ui.label(
-                                egui::RichText::new("Select a task from the list to view and edit details.")
-                                    .size(12.0)
-                                    .color(theme.fg_muted),
-                            );
-                        }
                     });
                 });
             });
@@ -1707,6 +1784,7 @@ impl FocusDesktopApp {
                     for (idx, day) in days.iter().enumerate() {
                         let d_str = day.format("%Y-%m-%d").to_string();
                         let d_sessions: Vec<&SessionItem> = self.cached_sessions.iter().filter(|s| s.date_str == d_str).collect();
+                        let day_total_mins: i32 = d_sessions.iter().map(|s| s.duration).sum();
 
                         let cx = chart_rect.min.x + (idx as f32 * step) + (step / 2.0);
 
@@ -1715,10 +1793,26 @@ impl FocusDesktopApp {
                             Pos2::new(cx - bar_width / 2.0, bottom_y - avail_h),
                             Pos2::new(cx + bar_width / 2.0, bottom_y),
                         );
+                        let bar_interact = ui
+                            .interact(track_rect, ui.id().with(("bar_col", idx)), Sense::hover())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(format!(
+                                "{}: {:.1}h ({}m)",
+                                day.format("%a, %b %-d"),
+                                (day_total_mins as f32) / 60.0,
+                                day_total_mins
+                            ));
+
                         ui.painter().rect_filled(
                             track_rect,
                             Rounding::same(6.0),
-                            if theme.is_dark {
+                            if bar_interact.hovered() {
+                                if theme.is_dark {
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 20)
+                                } else {
+                                    Color32::from_rgba_unmultiplied(0, 0, 0, 18)
+                                }
+                            } else if theme.is_dark {
                                 Color32::from_rgba_unmultiplied(255, 255, 255, 8)
                             } else {
                                 Color32::from_rgba_unmultiplied(0, 0, 0, 10)
@@ -1732,7 +1826,7 @@ impl FocusDesktopApp {
                             egui::Align2::CENTER_CENTER,
                             day_name,
                             TextStyle::Small.resolve(ui.style()),
-                            theme.fg_muted,
+                            if bar_interact.hovered() { theme.fg_primary } else { theme.fg_muted },
                         );
 
                         // Group sessions by project_id so each category forms a single clean block
@@ -1767,8 +1861,15 @@ impl FocusDesktopApp {
                             current_y -= seg_h;
                         }
 
+                        if bar_interact.hovered() {
+                            ui.painter().rect_stroke(
+                                track_rect,
+                                Rounding::same(6.0),
+                                Stroke::new(1.2_f32, theme.border_focus),
+                            );
+                        }
+
                         // Total hours label above bar
-                        let day_total_mins: i32 = d_sessions.iter().map(|s| s.duration).sum();
                         if day_total_mins > 0 {
                             let label = format!("{:.1}h", (day_total_mins as f32) / 60.0);
                             ui.painter().text(
@@ -1863,8 +1964,23 @@ impl FocusDesktopApp {
                                     (Color32::from_rgb(33, 110, 57), Color32::WHITE)
                                 };
 
-                                let (c_rect, _) = ui.allocate_exact_size(Vec2::new(cell_w, cell_h), Sense::hover());
+                                let (c_rect, c_resp) = ui.allocate_exact_size(Vec2::new(cell_w, cell_h), Sense::hover());
+                                let c_resp = c_resp
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(format!(
+                                        "{}: {:.1}h ({}m)",
+                                        cell_date.format("%b %-d, %Y"),
+                                        (cell_mins as f32) / 60.0,
+                                        cell_mins
+                                    ));
                                 ui.painter().rect_filled(c_rect, Rounding::same(5.0), cell_color);
+                                if c_resp.hovered() {
+                                    ui.painter().rect_stroke(
+                                        c_rect,
+                                        Rounding::same(5.0),
+                                        Stroke::new(1.5_f32, theme.border_focus),
+                                    );
+                                }
                                 ui.painter().text(
                                     c_rect.center(),
                                     egui::Align2::CENTER_CENTER,
@@ -1887,60 +2003,79 @@ impl FocusDesktopApp {
 
             ui.add_space(gap);
 
-            // RIGHT COLUMN (44%): Full-height Category Breakdown + Recent Sessions
+            // RIGHT COLUMN (44%): Compact Category Breakdown + Elevated Recent Sessions aligned with Left Column
             ui.allocate_ui_with_layout(Vec2::new(right_w, remaining_h), Layout::top_down(Align::Min), |ui| {
                 ui.set_max_width(right_w);
 
-                // Category Breakdown
+                // Category Breakdown (Exact height matching 7-Day Focus Distribution so Recent Sessions aligns 100% with Calendar Heatmap)
                 RustUi::card_with_margin(ui, theme, Margin::symmetric(16.0, 12.0), |ui| {
                     ui.set_min_width(ui.available_width());
                     RustUi::card_header(ui, theme, "BY CATEGORY", Some("Distribution of focus time"), None::<fn(&mut egui::Ui)>);
 
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
 
-                    for p in &self.cached_projects {
-                        let p_color = Self::hex_to_color32(&p.color);
-                        let p_mins: i32 = filtered_sessions
-                            .iter()
-                            .filter(|s| s.project_id.as_deref() == Some(&p.id))
-                            .map(|s| s.duration)
-                            .sum();
-                        let p_hours = (p_mins as f32) / 60.0;
-                        let p_pct = if total_mins > 0 { ((p_mins as f32 / total_mins as f32) * 100.0) as i32 } else { 0 };
+                    let mut cat_stats: Vec<(&ProjectItem, i32)> = self
+                        .cached_projects
+                        .iter()
+                        .map(|p| {
+                            let mins: i32 = filtered_sessions
+                                .iter()
+                                .filter(|s| s.project_id.as_deref() == Some(&p.id))
+                                .map(|s| s.duration)
+                                .sum();
+                            (p, mins)
+                        })
+                        .collect();
+                    cat_stats.sort_by(|a, b| b.1.cmp(&a.1));
 
-                        ui.horizontal(|ui| {
-                            let (dot_rect, _) = ui.allocate_exact_size(Vec2::new(8.0, 8.0), Sense::hover());
-                            ui.painter().circle_filled(dot_rect.center(), 4.0, p_color);
-                            ui.add_space(4.0);
-                            ui.label(egui::RichText::new(&p.name).size(12.0).strong().color(theme.fg_primary));
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(
-                                    egui::RichText::new(format!("{:.1}h ({}%)", p_hours, p_pct))
-                                        .size(11.0)
-                                        .color(theme.fg_muted),
-                                );
-                            });
-                        });
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(ui.available_width(), 152.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            for (p, p_mins) in cat_stats.into_iter().take(4) {
+                                let p_color = Self::hex_to_color32(&p.color);
+                                let p_hours = (p_mins as f32) / 60.0;
+                                let p_pct = if total_mins > 0 {
+                                    ((p_mins as f32 / total_mins as f32) * 100.0) as i32
+                                } else {
+                                    0
+                                };
 
-                        ui.add_space(2.0);
-                        let frac = if total_mins > 0 { p_mins as f32 / total_mins as f32 } else { 0.0 };
-                        RustUi::progress(ui, theme, frac, 6.0, p_color);
-                        ui.add_space(4.0);
-                    }
+                                ui.horizontal(|ui| {
+                                    let (dot_rect, _) = ui.allocate_exact_size(Vec2::new(8.0, 8.0), Sense::hover());
+                                    ui.painter().circle_filled(dot_rect.center(), 4.0, p_color);
+                                    ui.add_space(4.0);
+                                    ui.label(egui::RichText::new(&p.name).size(12.0).strong().color(theme.fg_primary));
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!("{:.1}h ({}%)", p_hours, p_pct))
+                                                .size(11.0)
+                                                .color(theme.fg_muted),
+                                        );
+                                    });
+                                });
+
+                                let frac = if total_mins > 0 { p_mins as f32 / total_mins as f32 } else { 0.0 };
+                                RustUi::progress(ui, theme, frac, 6.0, p_color);
+                                ui.add_space(5.0);
+                            }
+                        },
+                    );
                 });
 
                 ui.add_space(10.0);
 
-                // Recent Completed Sessions Card (Expands to match left column bottom border cleanly)
-                let rem_card_h = (ui.available_height() - 16.0).max(110.0);
+                // Recent Completed Sessions Card (Sits higher up & expands to match left column bottom border cleanly)
+                let rem_card_h = (ui.available_height() - 2.0).max(150.0);
                 RustUi::card_with_margin(ui, theme, Margin::symmetric(16.0, 12.0), |ui| {
                     ui.set_min_width(ui.available_width());
-                    ui.set_min_height((rem_card_h - 24.0).max(86.0));
+                    ui.set_min_height((rem_card_h - 26.0).max(120.0));
                     RustUi::card_header(ui, theme, "RECENT SESSIONS", Some("History of completed pomodoros"), None::<fn(&mut egui::Ui)>);
 
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
 
-                    let recent_sessions: Vec<&SessionItem> = self.cached_sessions.iter().rev().take(3).collect();
+                    let recent_sessions: Vec<&SessionItem> = self.cached_sessions.iter().rev().take(4).collect();
                     if recent_sessions.is_empty() {
                         ui.label(
                             egui::RichText::new("No completed sessions yet.")
@@ -1967,7 +2102,7 @@ impl FocusDesktopApp {
                                     );
                                 });
                             });
-                            ui.add_space(6.0);
+                            ui.add_space(4.0);
                         }
                     }
                 });

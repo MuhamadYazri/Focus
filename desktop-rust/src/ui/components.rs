@@ -179,7 +179,7 @@ impl RustUi {
         ui.add_space(4.0);
     }
 
-    /// `<Button variant={variant} size={size}>`
+    /// `<Button variant={variant} size={size}>` with smooth hover/press animation & pointer cursor
     pub fn button(
         ui: &mut egui::Ui,
         theme: &RustUiTheme,
@@ -203,20 +203,25 @@ impl RustUi {
         };
 
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
 
         if ui.is_rect_visible(rect) {
+            let hover_t = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.14);
+            let down_t = ui.ctx().animate_bool_with_time(response.id.with("down"), response.is_pointer_button_down_on(), 0.08);
+            let draw_rect = rect.expand(hover_t * 0.5 - down_t * 1.0);
+
             let painter = ui.painter();
             let rounding = Rounding::same(6.0); // rounded-md
 
             let (fill, stroke, text_color) = match variant {
                 ButtonVariant::Primary => {
-                    let fill = if response.is_pointer_button_down_on() {
+                    let fill = if down_t > 0.5 {
                         theme.primary
-                    } else if response.hovered() {
+                    } else if hover_t > 0.01 {
                         if theme.is_dark {
                             Color32::from_rgb(228, 228, 231)
                         } else {
-                            Color32::from_rgb(39, 39, 42)
+                            Color32::from_rgb(48, 48, 54)
                         }
                     } else {
                         theme.primary
@@ -224,42 +229,22 @@ impl RustUi {
                     (fill, Stroke::NONE, theme.primary_fg)
                 }
                 ButtonVariant::Secondary => {
-                    let fill = if response.is_pointer_button_down_on() {
-                        theme.bg_accent
-                    } else if response.hovered() {
-                        theme.bg_accent
-                    } else {
-                        theme.bg_muted
-                    };
-                    (fill, Stroke::new(1.0_f32, theme.border), theme.fg_primary)
+                    let fill = if hover_t > 0.01 { theme.bg_accent } else { theme.bg_muted };
+                    let border_col = if hover_t > 0.01 { theme.border_focus } else { theme.border };
+                    (fill, Stroke::new(1.0_f32, border_col), theme.fg_primary)
                 }
                 ButtonVariant::Outline => {
-                    let fill = if response.is_pointer_button_down_on() {
-                        theme.bg_muted
-                    } else if response.hovered() {
-                        theme.bg_muted
-                    } else {
-                        Color32::TRANSPARENT
-                    };
-                    (fill, Stroke::new(1.0_f32, theme.border), theme.fg_primary)
+                    let fill = if hover_t > 0.01 { theme.bg_muted } else { Color32::TRANSPARENT };
+                    let border_col = if hover_t > 0.01 { theme.border_focus } else { theme.border };
+                    (fill, Stroke::new(1.0_f32, border_col), theme.fg_primary)
                 }
                 ButtonVariant::Ghost => {
-                    let fill = if response.hovered() {
-                        theme.bg_muted
-                    } else {
-                        Color32::TRANSPARENT
-                    };
+                    let fill = if hover_t > 0.01 { theme.bg_muted } else { Color32::TRANSPARENT };
                     (fill, Stroke::NONE, theme.fg_primary)
                 }
                 ButtonVariant::Destructive => {
-                    let fill = if response.is_pointer_button_down_on() {
-                        theme.destructive
-                    } else if response.hovered() {
-                        if theme.is_dark {
-                            Color32::from_rgb(220, 38, 38)
-                        } else {
-                            Color32::from_rgb(220, 38, 38)
-                        }
+                    let fill = if hover_t > 0.01 {
+                        Color32::from_rgb(220, 38, 38)
                     } else {
                         theme.destructive
                     };
@@ -267,13 +252,13 @@ impl RustUi {
                 }
             };
 
-            painter.rect_filled(rect, rounding, fill);
+            painter.rect_filled(draw_rect, rounding, fill);
             if stroke != Stroke::NONE {
-                painter.rect_stroke(rect, rounding, stroke);
+                painter.rect_stroke(draw_rect, rounding, stroke);
             }
 
             painter.text(
-                rect.center(),
+                draw_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 label,
                 egui::FontId::proportional(font_size),
@@ -284,7 +269,7 @@ impl RustUi {
         response
     }
 
-    /// `<Button class="flex-1">` with explicit width for responsive flex layouts
+    /// `<Button class="flex-1">` with explicit width, smooth hover/press animation & pointer cursor
     pub fn button_with_width(
         ui: &mut egui::Ui,
         theme: &RustUiTheme,
@@ -301,20 +286,25 @@ impl RustUi {
         };
 
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width.max(40.0), height), Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
 
         if ui.is_rect_visible(rect) {
+            let hover_t = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.14);
+            let down_t = ui.ctx().animate_bool_with_time(response.id.with("down"), response.is_pointer_button_down_on(), 0.08);
+            let draw_rect = rect.expand(hover_t * 0.5 - down_t * 1.0);
+
             let painter = ui.painter();
             let rounding = Rounding::same(6.0);
 
             let (fill, stroke, text_color) = match variant {
                 ButtonVariant::Primary => {
-                    let fill = if response.is_pointer_button_down_on() {
+                    let fill = if down_t > 0.5 {
                         theme.primary
-                    } else if response.hovered() {
+                    } else if hover_t > 0.01 {
                         if theme.is_dark {
                             Color32::from_rgb(228, 228, 231)
                         } else {
-                            Color32::from_rgb(39, 39, 42)
+                            Color32::from_rgb(48, 48, 54)
                         }
                     } else {
                         theme.primary
@@ -322,19 +312,21 @@ impl RustUi {
                     (fill, Stroke::NONE, theme.primary_fg)
                 }
                 ButtonVariant::Secondary => {
-                    let fill = if response.hovered() { theme.bg_accent } else { theme.bg_muted };
-                    (fill, Stroke::new(1.0_f32, theme.border), theme.fg_primary)
+                    let fill = if hover_t > 0.01 { theme.bg_accent } else { theme.bg_muted };
+                    let border_col = if hover_t > 0.01 { theme.border_focus } else { theme.border };
+                    (fill, Stroke::new(1.0_f32, border_col), theme.fg_primary)
                 }
                 ButtonVariant::Outline => {
-                    let fill = if response.hovered() { theme.bg_muted } else { Color32::TRANSPARENT };
-                    (fill, Stroke::new(1.0_f32, theme.border), theme.fg_primary)
+                    let fill = if hover_t > 0.01 { theme.bg_muted } else { Color32::TRANSPARENT };
+                    let border_col = if hover_t > 0.01 { theme.border_focus } else { theme.border };
+                    (fill, Stroke::new(1.0_f32, border_col), theme.fg_primary)
                 }
                 ButtonVariant::Ghost => {
-                    let fill = if response.hovered() { theme.bg_muted } else { Color32::TRANSPARENT };
+                    let fill = if hover_t > 0.01 { theme.bg_muted } else { Color32::TRANSPARENT };
                     (fill, Stroke::NONE, theme.fg_primary)
                 }
                 ButtonVariant::Destructive => {
-                    let fill = if response.hovered() {
+                    let fill = if hover_t > 0.01 {
                         Color32::from_rgb(220, 38, 38)
                     } else {
                         theme.destructive
@@ -343,13 +335,13 @@ impl RustUi {
                 }
             };
 
-            painter.rect_filled(rect, rounding, fill);
+            painter.rect_filled(draw_rect, rounding, fill);
             if stroke != Stroke::NONE {
-                painter.rect_stroke(rect, rounding, stroke);
+                painter.rect_stroke(draw_rect, rounding, stroke);
             }
 
             painter.text(
-                rect.center(),
+                draw_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 label,
                 egui::FontId::proportional(font_size),
@@ -360,7 +352,7 @@ impl RustUi {
         response
     }
 
-    /// `<TabsList class="bg-muted p-1 rounded-lg">` + `<TabsTrigger class="rounded-md px-3 py-1.5">`
+    /// `<TabsList class="bg-muted p-1 rounded-lg">` + `<TabsTrigger class="rounded-md px-3 py-1.5">` with hover transition & pointer cursor
     pub fn tabs_list<T: Copy + PartialEq>(
         ui: &mut egui::Ui,
         theme: &RustUiTheme,
@@ -381,6 +373,7 @@ impl RustUi {
                         let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, Color32::WHITE);
                         let desired_size = Vec2::new(galley.size().x + 20.0, 28.0);
                         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
+                        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
 
                         if response.clicked() && !is_active {
                             *active_val = val;
@@ -388,6 +381,7 @@ impl RustUi {
                         }
 
                         if ui.is_rect_visible(rect) {
+                            let hover_t = ui.ctx().animate_bool_with_time(response.id.with("tab_hover"), response.hovered(), 0.14);
                             let painter = ui.painter();
                             let rounding = Rounding::same(6.0); // rounded-md
 
@@ -402,15 +396,16 @@ impl RustUi {
                                     theme.fg_primary,
                                 );
                             } else {
-                                if response.hovered() {
+                                if hover_t > 0.01 {
                                     painter.rect_filled(rect, rounding, theme.bg_accent);
                                 }
+                                let text_col = if hover_t > 0.2 { theme.fg_primary } else { theme.fg_muted };
                                 painter.text(
                                     rect.center(),
                                     egui::Align2::CENTER_CENTER,
                                     label,
                                     egui::FontId::proportional(11.0),
-                                    theme.fg_muted,
+                                    text_col,
                                 );
                             }
                         }
@@ -470,7 +465,8 @@ impl RustUi {
         let mut committed = false;
         let control_h = 32.0_f32;
 
-        let row_w = ui.available_width();
+        // Subtract 2px safety margin so the right button never touches or clips against a parent ScrollArea
+        let row_w = (ui.available_width() - 2.0).max(80.0);
         let font_id = egui::FontId::proportional(11.5);
         let galley = ui.painter().layout_no_wrap(button_label.to_string(), font_id, Color32::WHITE);
         let btn_w = (galley.size().x + 24.0).max(36.0);
@@ -480,10 +476,9 @@ impl RustUi {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
 
-            // Left: Symmetrical 32px height text box
-            let (box_rect, _) = ui.allocate_exact_size(Vec2::new(input_w, control_h), Sense::hover());
+            // Left: Symmetrical 32px height text box with focus & hover ring
+            let (box_rect, box_resp) = ui.allocate_exact_size(Vec2::new(input_w, control_h), Sense::hover());
             ui.painter().rect_filled(box_rect, Rounding::same(6.0), theme.bg_card);
-            ui.painter().rect_stroke(box_rect, Rounding::same(6.0), Stroke::new(1.0_f32, theme.border));
 
             let inner_rect = Rect::from_min_max(
                 Pos2::new(box_rect.min.x + 10.0, box_rect.min.y + 7.0),
@@ -499,20 +494,31 @@ impl RustUi {
                 .frame(false)
                 .desired_width(inner_rect.width());
             let resp = child_ui.add(text_edit);
+
+            let border_col = if resp.has_focus() || box_resp.hovered() {
+                theme.border_focus
+            } else {
+                theme.border
+            };
+            let border_w = if resp.has_focus() { 1.5_f32 } else { 1.0_f32 };
+            ui.painter().rect_stroke(box_rect, Rounding::same(6.0), Stroke::new(border_w, border_col));
+
             if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 committed = true;
             }
 
             ui.add_space(gap);
 
-            // Right: Symmetrical 32px height button at exact same Y
+            // Right: Symmetrical 32px height button at exact same Y with pointer cursor & hover effect
             let (btn_rect, btn_resp) = ui.allocate_exact_size(Vec2::new(btn_w, control_h), Sense::click());
+            let btn_resp = btn_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
             if ui.is_rect_visible(btn_rect) {
-                let fill = if btn_resp.hovered() {
+                let hover_t = ui.ctx().animate_bool_with_time(btn_resp.id.with("hover"), btn_resp.hovered(), 0.14);
+                let fill = if hover_t > 0.01 {
                     if theme.is_dark {
                         Color32::from_rgb(228, 228, 231)
                     } else {
-                        Color32::from_rgb(39, 39, 42)
+                        Color32::from_rgb(48, 48, 54)
                     }
                 } else {
                     theme.primary
@@ -534,10 +540,11 @@ impl RustUi {
         committed
     }
 
-    /// `<Switch class="h-5 w-9 rounded-full">`
+    /// `<Switch class="h-5 w-9 rounded-full">` with smooth animated sliding knob & pointer cursor
     pub fn switch(ui: &mut egui::Ui, theme: &RustUiTheme, checked: &mut bool) -> bool {
         let desired_size = Vec2::new(36.0, 20.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         let mut toggled = false;
 
         if response.clicked() {
@@ -546,22 +553,23 @@ impl RustUi {
         }
 
         if ui.is_rect_visible(rect) {
+            let anim_t = ui.ctx().animate_bool_with_time(response.id.with("switch_anim"), *checked, 0.16);
             let painter = ui.painter();
             let rounding = Rounding::same(10.0);
 
             let track_color = if *checked {
                 theme.primary
+            } else if response.hovered() {
+                theme.border_focus
             } else {
                 theme.bg_accent
             };
 
             painter.rect_filled(rect, rounding, track_color);
 
-            let knob_x = if *checked {
-                rect.max.x - 10.0
-            } else {
-                rect.min.x + 10.0
-            };
+            let min_x = rect.min.x + 10.0;
+            let max_x = rect.max.x - 10.0;
+            let knob_x = min_x + (max_x - min_x) * anim_t;
 
             let knob_center = Pos2::new(knob_x, rect.center().y);
             painter.circle_filled(knob_center, 8.0, theme.bg_card);
@@ -575,14 +583,16 @@ impl RustUi {
         toggled
     }
 
-    /// `<Checkbox class="size-4 rounded-[4px]">`
+    /// `<Checkbox class="size-4 rounded-[4px]">` with hover animation & pointer cursor
     pub fn checkbox(ui: &mut egui::Ui, theme: &RustUiTheme, checked: bool) -> egui::Response {
         let desired_size = Vec2::new(18.0, 18.0);
         let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
 
         if ui.is_rect_visible(rect) {
+            let hover_t = ui.ctx().animate_bool_with_time(response.id.with("cb_hover"), response.hovered(), 0.14);
             let painter = ui.painter();
-            let box_rect = Rect::from_center_size(rect.center(), Vec2::new(15.0, 15.0));
+            let box_rect = Rect::from_center_size(rect.center(), Vec2::splat(15.0 + hover_t * 0.8));
             let rounding = Rounding::same(4.0);
 
             if checked {
@@ -598,7 +608,7 @@ impl RustUi {
                 painter.line_segment([p1, p2], check_stroke);
                 painter.line_segment([p2, p3], check_stroke);
             } else {
-                let stroke_color = if response.hovered() {
+                let stroke_color = if hover_t > 0.01 {
                     theme.border_focus
                 } else {
                     theme.border

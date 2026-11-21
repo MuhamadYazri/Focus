@@ -62,6 +62,7 @@ import com.yazri.focus.ui.components.FOCUS_VECTOR_HEIGHT
 import com.yazri.focus.ui.components.FOCUS_VECTOR_WIDTH
 import com.yazri.focus.ui.components.FocusVectorPath
 import com.yazri.focus.ui.components.QrScannerSheet
+import com.yazri.focus.ui.components.SyncReviewDialog
 import com.yazri.focus.ui.theme.*
 import com.yazri.focus.ui.timer.SOUNDSCAPE_OPTIONS
 import java.util.Locale
@@ -126,10 +127,27 @@ fun ProfileScreen(
     syncClient: MobileSyncClient? = null
 ) {
     var showScannerSheet by remember { mutableStateOf(false) }
+    var showReviewDialog by remember { mutableStateOf(false) }
+    var isSubmittingReview by remember { mutableStateOf(false) }
     val syncScope = rememberCoroutineScope()
     val pairedHost = syncClient?.pairedHost?.collectAsState()?.value
     val pairedDeviceName = syncClient?.pairedDeviceName?.collectAsState()?.value
     val syncState = syncClient?.syncState?.collectAsState()?.value ?: SyncState.Idle
+    val pendingReview = syncClient?.pendingReview?.collectAsState()?.value
+    val reviewPromptSeq = syncClient?.reviewPromptSeq?.collectAsState()?.value ?: 0L
+
+    LaunchedEffect(reviewPromptSeq) {
+        if (reviewPromptSeq > 0L && pendingReview != null) {
+            showReviewDialog = true
+        }
+    }
+
+    LaunchedEffect(pendingReview) {
+        if (pendingReview == null) {
+            showReviewDialog = false
+            isSubmittingReview = false
+        }
+    }
 
     var showProjectDialog by remember { mutableStateOf(false) }
     var projectToEdit by remember { mutableStateOf<ProjectEntity?>(null) }
@@ -796,7 +814,7 @@ fun ProfileScreen(
                                 .border(1.dp, BorderHairline.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
                                 .clickable(enabled = syncState !is SyncState.Syncing) {
                                     syncScope.launch {
-                                        syncClient?.syncWithPairedDesktop()
+                                        syncClient?.syncWithPairedDesktop(interactive = true)
                                     }
                                 },
                             contentAlignment = Alignment.Center
@@ -839,6 +857,38 @@ fun ProfileScreen(
                             )
                         }
                     }
+
+                    val reviewSnapshot = pendingReview
+                    if (reviewSnapshot != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CeladonFill)
+                                .border(1.dp, OlivePrimary, RoundedCornerShape(12.dp))
+                                .clickable { showReviewDialog = true }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${reviewSnapshot.diffs.size} sync difference(s) · Tap to Review",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = InkDark
+                                )
+                                Text(
+                                    text = "REVIEW",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = OlivePrimary
+                                )
+                            }
+                        }
+                    }
                 }
 
                 when (syncState) {
@@ -857,6 +907,16 @@ fun ProfileScreen(
                             fontWeight = FontWeight.Medium,
                             color = ErrorRed
                         )
+                    }
+                    is SyncState.ReviewRequired -> {
+                        if (pendingReview == null) {
+                            Text(
+                                text = "${(syncState as SyncState.ReviewRequired).diffCount} sync difference(s) awaiting review",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = OlivePrimary
+                            )
+                        }
                     }
                     else -> {}
                 }
@@ -1666,6 +1726,29 @@ fun ProfileScreen(
         QrScannerSheet(
             syncClient = syncClient,
             onDismiss = { showScannerSheet = false }
+        )
+    }
+
+    val activeReview = pendingReview
+    if (showReviewDialog && activeReview != null && syncClient != null) {
+        SyncReviewDialog(
+            review = activeReview,
+            isSubmitting = isSubmittingReview,
+            onApply = { chosen ->
+                isSubmittingReview = true
+                syncScope.launch {
+                    val ok = syncClient.submitReviewResolution(activeReview.reviewId, chosen)
+                    isSubmittingReview = false
+                    if (ok) {
+                        showReviewDialog = false
+                    }
+                }
+            },
+            onDismiss = {
+                if (!isSubmittingReview) {
+                    showReviewDialog = false
+                }
+            }
         )
     }
 }

@@ -1,10 +1,14 @@
+use crate::data::models::{
+    DesktopSettings, ProjectItem, SessionItem, SyncBaseline, SyncStateItem, TaskItem,
+};
 use std::{
     fs::{self, File},
     io::Write,
     path::PathBuf,
-};
-use crate::data::models::{
-    DesktopSettings, ProjectItem, SessionItem, SyncStateItem, TaskItem,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
 };
 
 pub struct DesktopStorage {
@@ -14,6 +18,14 @@ pub struct DesktopStorage {
     pub sessions: Vec<SessionItem>,
     pub settings: DesktopSettings,
     pub sync_state: SyncStateItem,
+    pub sync_baseline: SyncBaseline,
+    revision: Arc<AtomicU64>,
+}
+
+impl Default for DesktopStorage {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DesktopStorage {
@@ -30,6 +42,8 @@ impl DesktopStorage {
             sessions: Vec::new(),
             settings: DesktopSettings::default(),
             sync_state: SyncStateItem::default(),
+            sync_baseline: SyncBaseline::default(),
+            revision: Arc::new(AtomicU64::new(1)),
         };
 
         storage.load_all();
@@ -48,10 +62,24 @@ impl DesktopStorage {
             sessions: Vec::new(),
             settings: DesktopSettings::default(),
             sync_state: SyncStateItem::default(),
+            sync_baseline: SyncBaseline::default(),
+            revision: Arc::new(AtomicU64::new(1)),
         };
 
         storage.load_all();
         storage
+    }
+
+    pub fn revision_handle(&self) -> Arc<AtomicU64> {
+        self.revision.clone()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    fn bump_revision(&self) {
+        self.revision.fetch_add(1, Ordering::Release);
     }
 
     fn resolve_data_dir() -> PathBuf {
@@ -68,7 +96,10 @@ impl DesktopStorage {
         #[cfg(target_os = "macos")]
         {
             if let Some(home) = dirs::home_dir() {
-                return home.join("Library").join("Application Support").join("Focus");
+                return home
+                    .join("Library")
+                    .join("Application Support")
+                    .join("Focus");
             }
         }
 
@@ -83,11 +114,24 @@ impl DesktopStorage {
         PathBuf::from("./focus_data")
     }
 
-    fn tasks_path(&self) -> PathBuf { self.data_dir.join("tasks.json") }
-    fn projects_path(&self) -> PathBuf { self.data_dir.join("projects.json") }
-    fn sessions_path(&self) -> PathBuf { self.data_dir.join("sessions.json") }
-    fn settings_path(&self) -> PathBuf { self.data_dir.join("settings.json") }
-    fn sync_state_path(&self) -> PathBuf { self.data_dir.join("sync_state.json") }
+    fn tasks_path(&self) -> PathBuf {
+        self.data_dir.join("tasks.json")
+    }
+    fn projects_path(&self) -> PathBuf {
+        self.data_dir.join("projects.json")
+    }
+    fn sessions_path(&self) -> PathBuf {
+        self.data_dir.join("sessions.json")
+    }
+    fn settings_path(&self) -> PathBuf {
+        self.data_dir.join("settings.json")
+    }
+    fn sync_state_path(&self) -> PathBuf {
+        self.data_dir.join("sync_state.json")
+    }
+    fn sync_baseline_path(&self) -> PathBuf {
+        self.data_dir.join("sync_baseline.json")
+    }
 
     pub fn load_all(&mut self) {
         self.tasks = self.load_tasks();
@@ -95,6 +139,8 @@ impl DesktopStorage {
         self.sessions = self.load_sessions();
         self.settings = self.load_settings();
         self.sync_state = self.load_sync_state();
+        self.sync_baseline = self.load_sync_baseline();
+        self.bump_revision();
     }
 
     fn load_tasks(&self) -> Vec<TaskItem> {
@@ -206,6 +252,7 @@ impl DesktopStorage {
 
     pub fn update_settings<F: FnOnce(&mut DesktopSettings)>(&mut self, f: F) {
         f(&mut self.settings);
+        self.settings.updated_at = crate::data::models::now_ms();
         let json = serde_json::to_string_pretty(&self.settings).unwrap_or_default();
         let _ = self.atomic_write(&self.settings_path(), &json);
     }
@@ -227,8 +274,26 @@ impl DesktopStorage {
         let _ = self.atomic_write(&self.sync_state_path(), &json);
     }
 
+    fn load_sync_baseline(&self) -> SyncBaseline {
+        let path = self.sync_baseline_path();
+        if !path.exists() {
+            return SyncBaseline::default();
+        }
+        fs::read_to_string(&path)
+            .ok()
+            .and_then(|data| serde_json::from_str(&data).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_sync_baseline(&mut self, baseline: SyncBaseline) {
+        self.sync_baseline = baseline;
+        let json = serde_json::to_string_pretty(&self.sync_baseline).unwrap_or_default();
+        let _ = self.atomic_write(&self.sync_baseline_path(), &json);
+    }
+
     pub fn clear_sync_state(&mut self) {
         self.save_sync_state(SyncStateItem::default());
+        self.save_sync_baseline(SyncBaseline::default());
     }
 
     pub fn save_merged_state(
@@ -252,6 +317,7 @@ impl DesktopStorage {
             file.sync_all()?;
         }
         fs::rename(tmp, target)?;
+        self.bump_revision();
         Ok(())
     }
 }

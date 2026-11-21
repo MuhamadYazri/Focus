@@ -10,16 +10,15 @@ fn test_qr_encoding() {
 
 #[test]
 fn test_sync_server_pairing_qr_payload_format() {
-    let state = SyncServerState {
-        port: 54321,
-        device_id: "test-device-id".to_string(),
-        device_name: "Test-PC (linux)".to_string(),
-        pairing_token: "654321".to_string(),
-        storage: std::sync::Arc::new(tokio::sync::RwLock::new(focus_desktop::data::storage::DesktopStorage::with_dir(
+    let storage = std::sync::Arc::new(tokio::sync::RwLock::new(
+        focus_desktop::data::storage::DesktopStorage::with_dir(
             std::env::temp_dir().join("focus_test_qr"),
-        ))),
-        sse_tx: tokio::sync::broadcast::channel(10).0,
-    };
+        ),
+    ));
+    let mut state = SyncServerState::new(storage, 54321);
+    state.device_id = "test-device-id".to_string();
+    state.device_name = "Test-PC (linux)".to_string();
+    state.pairing_token = "654321".to_string();
 
     let payload = state.get_pairing_qr_payload();
     assert!(payload.starts_with("focus://pair?ip="));
@@ -27,4 +26,27 @@ fn test_sync_server_pairing_qr_payload_format() {
     assert!(payload.contains("&token=654321"));
     assert!(payload.contains("&name="));
     assert!(payload.contains("&id=test-device-id"));
+}
+
+#[test]
+fn test_sync_server_health_and_error_seq() {
+    let storage = std::sync::Arc::new(tokio::sync::RwLock::new(
+        focus_desktop::data::storage::DesktopStorage::with_dir(
+            std::env::temp_dir().join("focus_test_health"),
+        ),
+    ));
+    let state = SyncServerState::new(storage, 0);
+    assert!(!state.is_listening());
+    assert_eq!(state.error_seq(), 0);
+    assert!(state.last_error().is_none());
+
+    state.report_error("bind failed");
+    assert!(!state.is_listening());
+    assert_eq!(state.error_seq(), 1);
+    assert_eq!(state.last_error().as_deref(), Some("bind failed"));
+
+    state.set_listening(true);
+    assert!(state.is_listening());
+    assert!(state.last_error().is_none());
+    assert_eq!(state.error_seq(), 1);
 }

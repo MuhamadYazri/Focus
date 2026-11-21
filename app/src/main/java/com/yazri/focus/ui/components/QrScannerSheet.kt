@@ -72,9 +72,15 @@ fun QrScannerSheet(
     }
 
     LaunchedEffect(syncState) {
-        if (syncState is SyncState.Success) {
-            kotlinx.coroutines.delay(1200)
-            onDismiss()
+        when (syncState) {
+            is SyncState.Success -> {
+                kotlinx.coroutines.delay(1200)
+                onDismiss()
+            }
+            is SyncState.ReviewRequired -> {
+                onDismiss()
+            }
+            else -> {}
         }
     }
 
@@ -320,6 +326,15 @@ fun QrScannerSheet(
                             color = InkDark
                         )
                     }
+                }
+                is SyncState.ReviewRequired -> {
+                    Text(
+                        text = "${state.diffCount} sync difference(s) found — opening review...",
+                        fontFamily = ClashDisplayFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = OlivePrimary
+                    )
                 }
                 is SyncState.Success -> {
                     Text(

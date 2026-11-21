@@ -1,0 +1,1345 @@
+use std::time::Duration;
+
+use gpui::{
+    div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, App, Entity,
+    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+    Styled, Window,
+};
+use gpui_base::{h_flex, spring, v_flex, Spring};
+
+use crate::ui::components::{
+    disabled_pill_button, pill_button, segmented_pills, ButtonSize, ButtonVariant,
+};
+use crate::ui::model::FocusModel;
+use crate::ui::state::{
+    compute_chart_card_height, ensure_contrast_hex, format_hours_compact,
+    group_categories_with_limit, largest_remainder_percentages, stack_segment_heights_clamped,
+    ReportPeriod, OTHER_CATEGORY_HEX,
+};
+use crate::ui::theme::{parse_hex_color, rgba_u8, with_alpha, FocusPalette};
+
+const BAR_LABEL_H: f32 = 16.0;
+const BAR_LABEL_GAP: f32 = 6.0;
+const AXIS_LABEL_H: f32 = 16.0;
+const AXIS_GUTTER_W: f32 = 48.0;
+
+pub fn render_reports_tab(
+    model: Entity<FocusModel>,
+    palette: FocusPalette,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let ws_size = model.read(cx).last_workspace_size;
+    let viewport = if ws_size.width >= px(200.) {
+        ws_size
+    } else {
+        window.viewport_size()
+    };
+    let vw: f32 = viewport.width.into();
+    let vh: f32 = viewport.height.into();
+    let stack_vertical = vw < 900.0;
+    let compact_w = vw < 960.0;
+    let wrap_nav_row = vw < 860.0;
+    let gap = if vh < 680.0 {
+        10.0_f32
+    } else if compact_w {
+        12.0_f32
+    } else {
+        14.0_f32
+    };
+    let card_pad = if vh < 680.0 {
+        14.0_f32
+    } else if compact_w {
+        16.0_f32
+    } else {
+        18.0_f32
+    };
+
+    // E8: Arc<CachedReportView> avoids deep-cloning 10k+ session aggregates on render/hover.
+    let (report, period, offset, anim_gen, daily_goal_hours, hover_bar, hover_cell, scroll_handle) =
+        model.update(cx, |m, _| {
+            let report = m.get_or_build_report_view();
+            (
+                report,
+                m.report_period,
+                m.report_offset,
+                m.report_anim_gen,
+                m.cached_settings.daily_goal_hours,
+                m.report_hover_bar.clone(),
+                m.report_hover_cell.clone(),
+                m.report_scroll.clone(),
+            )
+        });
+
+    let period_idx = match period {
+        ReportPeriod::Daily => 0,
+        ReportPeriod::Weekly => 1,
+        ReportPeriod::Monthly => 2,
+        ReportPeriod::All => 3,
+    };
+
+    let bars_grow = spring(
+        SharedString::from(format!("reports-bars-grow-{}", anim_gen)),
+        1.0_f32,
+        Spring::new(Duration::from_millis(420)).with_damping(0.82),
+        window,
+        cx,
+    )
+    .clamp(0.0, 1.0);
+
+    let m_prev = model.clone();
+    let m_next = model.clone();
+    let m_reset = model.clone();
+    let m_period = model.clone();
+
+    let other_hex = if palette.is_dark {
+        "#7C8EA1"
+    } else {
+        OTHER_CATEGORY_HEX
+    };
+    let card_bg_rgb = if palette.is_dark {
+        (28_u8, 26_u8, 24_u8)
+    } else {
+        (245_u8, 242_u8, 236_u8)
+    };
+    let resolve_cat_color = |hex: &str| {
+        let base_hex = if hex.eq_ignore_ascii_case(OTHER_CATEGORY_HEX) {
+            other_hex
+        } else {
+            hex
+        };
+        let guarded = ensure_contrast_hex(base_hex, card_bg_rgb, 3.0, palette.is_dark);
+        parse_hex_color(&guarded)
+    };
+
+    let goal_str = format_hours_compact((daily_goal_hours * 60.0).round() as i32);
+    let focus_sub = report.prev_period_summary.clone().unwrap_or_else(|| {
+        if period == ReportPeriod::All {
+            "All time".to_string()
+        } else {
+            "No prior data".to_string()
+        }
+    });
+
+    let (kpi3_lbl, kpi3_val, kpi3_sub) = match period {
+        ReportPeriod::Daily => (
+            "Longest session",
+            report.longest_session_text.clone(),
+            "Best single".to_string(),
+        ),
+        ReportPeriod::All => (
+            "Active day avg",
+            report.avg_daily_text.clone(),
+            "Per active day".to_string(),
+        ),
+        ReportPeriod::Weekly | ReportPeriod::Monthly => (
+            "Daily average",
+            report.avg_daily_text.clone(),
+            format!("{} goal", goal_str),
+        ),
+    };
+
+    let kpis = [
+        (
+            "Focus time",
+            report.focus_hours_text.clone(),
+            focus_sub,
+            true,
+        ),
+        (
+            "Sessions",
+            report.sessions_count_text.clone(),
+            format!("Avg {} / session", report.avg_per_session_text),
+            false,
+        ),
+        (kpi3_lbl, kpi3_val, kpi3_sub, false),
+        (
+            "Current streak",
+            report.streak_text.clone(),
+            "As of today".to_string(),
+            false,
+        ),
+    ];
+
+    // =========================================================================
+    // 1. Laptop Viewport Height Budget (zero clipping at 576px..768px+)
+    // =========================================================================
+    let kpi_h = if stack_vertical {
+        88.0_f32
+    } else if vh < 680.0 {
+        76.0_f32
+    } else {
+        88.0_f32
+    };
+    let bottom_card_h = if vh < 680.0 { 124.0_f32 } else { 142.0_f32 };
+    let nav_h = if wrap_nav_row { 76.0_f32 } else { 42.0_f32 };
+    let all_time_extra = if report.all_time_range_text.is_some() {
+        20.0_f32
+    } else {
+        0.0_f32
+    };
+    let chrome_h = 104.0 + nav_h + kpi_h + bottom_card_h + gap * 3.0 + all_time_extra;
+    let avail_chart_row_h = if stack_vertical {
+        250.0_f32
+    } else {
+        (vh - chrome_h).clamp(156.0, 290.0)
+    };
+    let chart_overhead_h =
+        card_pad * 2.0 + 28.0 + 16.0 + BAR_LABEL_H + BAR_LABEL_GAP * 2.0 + AXIS_LABEL_H;
+    let (chart_card_h, max_bar_h) =
+        compute_chart_card_height(avail_chart_row_h, chart_overhead_h, 52.0, 200.0);
+
+    let bar_w = match period {
+        ReportPeriod::Daily => {
+            if compact_w {
+                16.0_f32
+            } else {
+                22.0_f32
+            }
+        }
+        _ => {
+            if compact_w {
+                24.0_f32
+            } else {
+                32.0_f32
+            }
+        }
+    };
+    let chart_max = report.chart_max_mins.max(1) as f32;
+    let show_goal_line = period == ReportPeriod::Weekly
+        && report.goal_mins > 0
+        && (report.goal_mins as f32) <= chart_max;
+    let goal_bottom_y = if show_goal_line {
+        ((report.goal_mins as f32 / chart_max) * max_bar_h).clamp(4.0, max_bar_h - 4.0)
+    } else {
+        0.0
+    };
+
+    // =========================================================================
+    // 3. Trackless Stacked Bar Chart on Quiet Horizontal Gridlines
+    // =========================================================================
+    let track_total_h = max_bar_h + BAR_LABEL_H + 4.0;
+    let mut bars_row = h_flex().w_full().flex_1().items_end().justify_around();
+    for (s_idx, slot) in report.slots.iter().enumerate() {
+        let has_data = slot.total_mins > 0;
+        let scaled_h = (slot.total_mins as f32 / chart_max) * max_bar_h * bars_grow;
+        let visible_bar_h = if has_data {
+            (scaled_h.max(4.0)).min(max_bar_h)
+        } else {
+            0.0
+        };
+        let seg_count = slot.segments.len();
+        let total_gap = if seg_count > 1 {
+            (seg_count - 1) as f32 * 2.0
+        } else {
+            0.0
+        };
+        let avail_h = (visible_bar_h - total_gap).max(0.0);
+        let seg_heights = stack_segment_heights_clamped(&slot.segments, avail_h, 2.0);
+        let is_hovered = hover_bar.as_deref() == Some(slot.tooltip_text.as_str());
+        let any_hovered = hover_bar.is_some();
+
+        let mut stack_col = v_flex()
+            .w(px(bar_w))
+            .h(px(max_bar_h))
+            .rounded(px(6.))
+            .when(is_hovered, |c| c.bg(with_alpha(palette.fg_primary, 0.06)))
+            .justify_end()
+            .gap(px(2.));
+
+        if has_data {
+            let visible_segs: Vec<_> = slot
+                .segments
+                .iter()
+                .zip(seg_heights.iter())
+                .filter(|(_, h)| **h > 0.5)
+                .collect();
+            let v_len = visible_segs.len();
+            for (idx, (seg, h)) in visible_segs.into_iter().enumerate() {
+                let is_cap = idx == 0 || idx + 1 == v_len;
+                stack_col = stack_col.child(
+                    div()
+                        .w_full()
+                        .h(px(*h))
+                        .rounded(px(if is_cap { 5. } else { 2. }))
+                        .bg(resolve_cat_color(&seg.hex_color)),
+                );
+            }
+        }
+
+        let m_hover = model.clone();
+        let tip = slot.tooltip_text.clone();
+        let show_top_lbl = has_data
+            && (period != ReportPeriod::Daily || !compact_w || slot.is_current || is_hovered);
+        let label_bottom = (visible_bar_h + 4.0).min(max_bar_h + 4.0);
+
+        let m_click = model.clone();
+        let drill_target = slot.drill_down_target;
+        bars_row = bars_row.child(
+            v_flex()
+                .id(SharedString::from(format!("rep-bar-{}", s_idx)))
+                .items_center()
+                .gap(px(BAR_LABEL_GAP))
+                .opacity(if any_hovered && !is_hovered {
+                    0.82
+                } else {
+                    1.0
+                })
+                .when_some(drill_target, |el, (target_period, target_offset)| {
+                    el.cursor_pointer().on_click(move |_, _, cx| {
+                        m_click.update(cx, |m, cx| {
+                            m.jump_to_report_period(target_period, target_offset, cx);
+                        });
+                    })
+                })
+                .on_hover(move |hovered, _, cx| {
+                    let tip_val = if *hovered { Some(tip.clone()) } else { None };
+                    m_hover.update(cx, |m, cx| m.set_report_bar_hover(tip_val, cx));
+                })
+                .child(
+                    div()
+                        .relative()
+                        .w(px(bar_w.max(36.0)))
+                        .h(px(track_total_h))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_end()
+                        .child(stack_col)
+                        .when(show_top_lbl, |wrap| {
+                            wrap.child(
+                                div()
+                                    .absolute()
+                                    .left(px(-6.))
+                                    .right(px(-6.))
+                                    .bottom(px(label_bottom))
+                                    .h(px(BAR_LABEL_H))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(10.5))
+                                    .font_weight(if slot.is_current {
+                                        gpui::FontWeight::MEDIUM
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .text_color(if slot.is_current {
+                                        palette.fg_primary
+                                    } else {
+                                        palette.fg_secondary
+                                    })
+                                    .child(slot.hours_label.clone()),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .h(px(AXIS_LABEL_H))
+                        .flex()
+                        .items_center()
+                        .text_size(px(11.5))
+                        .font_weight(if slot.is_current {
+                            gpui::FontWeight::MEDIUM
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
+                        .text_color(if slot.is_current {
+                            palette.fg_primary
+                        } else {
+                            palette.fg_muted
+                        })
+                        .child(slot.label.clone()),
+                ),
+        );
+    }
+
+    let max_cat_rows = if vh < 720.0 { 3 } else { 4 };
+    let synced_cats = group_categories_with_limit(&report.cat_stats, max_cat_rows);
+
+    let mut legend_row = h_flex().items_center().gap(px(10.));
+    for (cname, chex, _) in &synced_cats {
+        legend_row = legend_row.child(
+            h_flex()
+                .items_center()
+                .gap(px(5.))
+                .child(
+                    div()
+                        .w(px(8.))
+                        .h(px(8.))
+                        .rounded_full()
+                        .bg(resolve_cat_color(chex)),
+                )
+                .child(
+                    div()
+                        .max_w(px(72.))
+                        .truncate()
+                        .text_size(px(11.))
+                        .text_color(palette.fg_secondary)
+                        .child(cname.clone()),
+                ),
+        );
+    }
+
+    // =========================================================================
+    // HeatmapCard ("Activity"): Responsive square sizing
+    // =========================================================================
+    let heat_shades = if palette.is_dark {
+        [
+            rgba_u8(38, 35, 32, 255),
+            rgba_u8(60, 56, 50, 255),
+            rgba_u8(94, 88, 79, 255),
+            rgba_u8(152, 146, 134, 255),
+            palette.fg_primary,
+        ]
+    } else {
+        [
+            palette.bg_background,
+            rgba_u8(213, 207, 196, 255),
+            rgba_u8(166, 159, 148, 255),
+            rgba_u8(94, 88, 79, 255),
+            palette.fg_primary,
+        ]
+    };
+    let h_gap = if compact_w { 4.0_f32 } else { 6.0_f32 };
+    let gutter_w = 28.0_f32;
+    let heat_card_w = if stack_vertical {
+        (vw - 48.0).max(260.0)
+    } else {
+        ((vw - 48.0 - gap) * 0.38).max(240.0)
+    };
+    let wrap_heat_legend = heat_card_w < 240.0;
+    let heat_header_h = if wrap_heat_legend { 50.0 } else { 34.0 };
+    let heat_card_h = if stack_vertical {
+        260.0_f32
+    } else {
+        chart_card_h
+    };
+    let avail_heat_w = (heat_card_w - card_pad * 2.0 - gutter_w - h_gap * 7.0).max(98.0);
+    let avail_heat_h =
+        (heat_card_h - card_pad * 2.0 - heat_header_h - 16.0 - 16.0 - h_gap * 4.0).max(55.0);
+    let cell_sz = (avail_heat_w / 7.0)
+        .min(avail_heat_h / 5.0)
+        .clamp(12.0, 44.0)
+        .floor();
+
+    let wd_labels = if cell_sz < 24.0 {
+        ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+    } else {
+        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    };
+    let mut weekday_hdr = h_flex().gap(px(h_gap)).pl(px(gutter_w + h_gap));
+    for wd in wd_labels {
+        weekday_hdr = weekday_hdr.child(
+            div()
+                .w(px(cell_sz))
+                .flex()
+                .justify_center()
+                .text_size(px(11.))
+                .text_color(palette.fg_muted)
+                .child(wd),
+        );
+    }
+
+    let mut heat_grid = v_flex().gap(px(h_gap));
+    for (r_idx, row) in report.heatmap_rows.iter().enumerate() {
+        let marker = report
+            .heat_month_markers
+            .get(r_idx)
+            .and_then(|m| m.as_deref())
+            .unwrap_or("");
+        let mut r_flex = h_flex().items_center().gap(px(h_gap)).child(
+            div()
+                .w(px(gutter_w))
+                .text_size(px(11.))
+                .text_color(palette.fg_muted)
+                .child(marker.to_string()),
+        );
+        for (c_idx, cell) in row.iter().enumerate() {
+            let shade_idx = if cell.cell_mins <= 0 {
+                0
+            } else if cell.intensity <= 0.25 {
+                1
+            } else if cell.intensity <= 0.50 {
+                2
+            } else if cell.intensity <= 0.75 {
+                3
+            } else {
+                4
+            };
+            let is_hovered = hover_cell.as_deref() == Some(cell.tooltip_text.as_str());
+            let m_cell_hover = model.clone();
+            let cell_tip = cell.tooltip_text.clone();
+
+            let base_cell = div()
+                .id(SharedString::from(format!("heat-cell-{}-{}", r_idx, c_idx)))
+                .w(px(cell_sz))
+                .h(px(cell_sz))
+                .rounded(px(5.));
+
+            let styled_cell = if cell.is_future {
+                base_cell
+                    .bg(palette.bg_card)
+                    .border_1()
+                    .border_color(with_alpha(
+                        palette.border,
+                        if is_hovered { 0.85 } else { 0.35 },
+                    ))
+            } else if cell.is_today {
+                base_cell
+                    .bg(heat_shades[shade_idx])
+                    .border_2()
+                    .border_color(palette.fg_primary)
+            } else {
+                base_cell
+                    .bg(heat_shades[shade_idx])
+                    .border_1()
+                    .border_color(if is_hovered {
+                        palette.fg_primary
+                    } else if palette.is_dark && shade_idx == 0 {
+                        with_alpha(palette.border, 0.9)
+                    } else {
+                        with_alpha(palette.border, 0.65)
+                    })
+            };
+
+            let m_cell_click = model.clone();
+            let day_offset = (cell.date - report.key.today).num_days();
+            r_flex = r_flex.child(
+                styled_cell
+                    .when(!cell.is_future, |el| {
+                        el.cursor_pointer().on_click(move |_, _, cx| {
+                            m_cell_click.update(cx, |m, cx| {
+                                m.jump_to_report_period(ReportPeriod::Daily, day_offset, cx);
+                            });
+                        })
+                    })
+                    .on_hover(move |hovered, _, cx| {
+                        let tip_val = if *hovered {
+                            Some(cell_tip.clone())
+                        } else {
+                            None
+                        };
+                        m_cell_hover.update(cx, |m, cx| m.set_report_cell_hover(tip_val, cx));
+                    }),
+            );
+        }
+        heat_grid = heat_grid.child(r_flex);
+    }
+
+    let mut heat_legend = h_flex().items_center().gap(px(4.)).child(
+        div()
+            .text_size(px(11.))
+            .text_color(palette.fg_muted)
+            .child("Less"),
+    );
+    for scol in heat_shades {
+        heat_legend = heat_legend.child(div().w(px(8.)).h(px(8.)).rounded(px(2.)).bg(scol));
+    }
+    heat_legend = heat_legend.child(
+        div()
+            .text_size(px(11.))
+            .text_color(palette.fg_muted)
+            .child("More"),
+    );
+
+    let heat_subtitle = if offset == 0 && period != ReportPeriod::Monthly {
+        "Last 5 weeks".to_string()
+    } else {
+        report.heat_range_label.clone()
+    };
+
+    // =========================================================================
+    // Bottom Row: CategoryCard & RecentCard
+    // =========================================================================
+    let total_cat_mins = report.total_cat_mins.max(0);
+    let mut cat_bar = h_flex().w_full().h(px(6.)).gap(px(4.));
+    if total_cat_mins > 0 {
+        for (_, chex, mins) in &synced_cats {
+            let frac = (*mins as f32 / total_cat_mins as f32).max(0.02);
+            cat_bar = cat_bar.child(
+                div()
+                    .flex_grow(frac)
+                    .flex_basis(px(0.))
+                    .h_full()
+                    .rounded(px(3.))
+                    .bg(resolve_cat_color(chex)),
+            );
+        }
+    } else {
+        cat_bar = cat_bar.child(
+            div()
+                .w_full()
+                .h_full()
+                .rounded(px(3.))
+                .bg(palette.bg_background),
+        );
+    }
+
+    let cat_mins_slice: Vec<i32> = synced_cats.iter().map(|(_, _, m)| *m).collect();
+    let cat_pcts = largest_remainder_percentages(&cat_mins_slice);
+    let mut cat_col = v_flex().gap(px(if vh < 680.0 { 5. } else { 7. }));
+    for ((name, hex, mins), pct) in synced_cats.iter().zip(cat_pcts.iter()) {
+        cat_col = cat_col.child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .gap(px(8.))
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(7.))
+                                .h(px(7.))
+                                .rounded_full()
+                                .bg(resolve_cat_color(hex)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .truncate()
+                                .text_size(px(if vh < 680.0 { 12. } else { 13. }))
+                                .text_color(palette.fg_primary)
+                                .child(name.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(if vh < 680.0 { 12. } else { 13. }))
+                        .text_color(palette.fg_secondary)
+                        .child(format!("{} · {}%", format_hours_compact(*mins), pct)),
+                ),
+        );
+    }
+
+    let mut recent_col = v_flex().gap(px(if vh < 680.0 { 5. } else { 7. }));
+    for (name, hex, mins, date_lbl) in &report.recent_sessions {
+        recent_col = recent_col.child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .gap(px(8.))
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(7.))
+                                .h(px(7.))
+                                .rounded_full()
+                                .bg(resolve_cat_color(hex)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .truncate()
+                                .text_size(px(if vh < 680.0 { 12. } else { 13. }))
+                                .text_color(palette.fg_primary)
+                                .child(name.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(palette.fg_muted)
+                        .child(format!("{} · {}", format_hours_compact(*mins), date_lbl)),
+                ),
+        );
+    }
+
+    let can_go_next = offset < 0;
+    let can_go_prev = offset > report.min_offset;
+    let reset_label = match period {
+        ReportPeriod::Daily => "Today",
+        ReportPeriod::Weekly => "This week",
+        ReportPeriod::Monthly => "This month",
+        ReportPeriod::All => "All time",
+    };
+    let pill_w = if vw < 960.0 { 60.0_f32 } else { 72.0_f32 };
+    let kpi_val_sz = if compact_w {
+        22.0_f32
+    } else if vh < 680.0 {
+        24.0_f32
+    } else {
+        28.0_f32
+    };
+
+    // Scroll overflow fallback for <570px height or <900px portrait mode
+    let scroll_y = (-scroll_handle.offset().y).max(px(0.));
+    let max_scroll_y = scroll_handle.max_offset().y.max(px(0.));
+    let has_scroll_overflow = max_scroll_y > px(1.);
+    let show_bottom_scroll_fade = has_scroll_overflow && scroll_y < (max_scroll_y - px(2.));
+    let scroll_frac = if has_scroll_overflow {
+        (f32::from(scroll_y) / f32::from(max_scroll_y)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    // 2. Asymmetric Header Bar: Left Period Title + Summary Subtitle, Right Compact Nav + Pills
+    let header_left = h_flex()
+        .items_baseline()
+        .gap(px(10.))
+        .min_w(px(0.))
+        .child(
+            div()
+                .truncate()
+                .text_size(px(if compact_w { 16. } else { 18. }))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(palette.fg_primary)
+                .child(report.date_range_label.clone()),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(palette.fg_muted)
+                .child(report.period_summary_subtitle.clone()),
+        );
+
+    let nav_arrows = h_flex()
+        .gap(px(4.))
+        .items_center()
+        .when(period != ReportPeriod::All && offset < 0, |row| {
+            row.child(
+                pill_button(
+                    "rep-reset-today",
+                    reset_label,
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    palette,
+                    move |_, _, cx| {
+                        m_reset.update(cx, |m, cx| m.reset_report_offset(cx));
+                    },
+                )
+                .h(px(32.))
+                .mr(px(4.))
+                .rounded(px(8.)),
+            )
+        })
+        .when(period != ReportPeriod::All, |r| {
+            r.child(if can_go_prev {
+                pill_button(
+                    "rep-prev",
+                    "‹",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    palette,
+                    move |_, _, cx| {
+                        m_prev.update(cx, |m, cx| {
+                            m.step_report_offset(-1, cx);
+                        });
+                    },
+                )
+                .w(px(32.))
+                .h(px(32.))
+                .rounded(px(8.))
+                .into_any_element()
+            } else {
+                disabled_pill_button("rep-prev-disabled", "‹", ButtonSize::Sm, palette)
+                    .w(px(32.))
+                    .h(px(32.))
+                    .rounded(px(8.))
+                    .into_any_element()
+            })
+            .child(if can_go_next {
+                pill_button(
+                    "rep-next",
+                    "›",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    palette,
+                    move |_, _, cx| {
+                        m_next.update(cx, |m, cx| {
+                            m.step_report_offset(1, cx);
+                        });
+                    },
+                )
+                .w(px(32.))
+                .h(px(32.))
+                .rounded(px(8.))
+                .into_any_element()
+            } else {
+                disabled_pill_button("rep-next-disabled", "›", ButtonSize::Sm, palette)
+                    .w(px(32.))
+                    .h(px(32.))
+                    .rounded(px(8.))
+                    .into_any_element()
+            })
+        });
+
+    let period_pills = segmented_pills(
+        "reports-period-pills",
+        &["Daily", "Weekly", "Monthly", "All"],
+        period_idx,
+        pill_w,
+        34.0,
+        palette,
+        window,
+        cx,
+        move |idx, _, cx| {
+            let next_p = match idx {
+                0 => ReportPeriod::Daily,
+                1 => ReportPeriod::Weekly,
+                2 => ReportPeriod::Monthly,
+                _ => ReportPeriod::All,
+            };
+            m_period.update(cx, |m, cx| m.switch_report_period(next_p, cx));
+        },
+    );
+
+    let header_right = h_flex()
+        .items_center()
+        .gap(px(10.))
+        .child(nav_arrows)
+        .child(period_pills);
+
+    // 4. KPI Strip Polish: Top-row Label + Delta, Bottom-row Value, Hero Card 1 Elevation
+    let hero_bg = if palette.is_dark {
+        rgba_u8(35, 32, 29, 255)
+    } else {
+        rgba_u8(239, 233, 223, 255)
+    };
+    let hero_border = if palette.is_dark {
+        rgba_u8(56, 51, 45, 255)
+    } else {
+        rgba_u8(216, 209, 198, 255)
+    };
+
+    let render_kpi_card = |(cap, val, sub, is_hero): (&str, String, String, bool)| {
+        v_flex()
+            .when(stack_vertical, |c| c.flex_1())
+            .when(!stack_vertical, |c| {
+                c.flex_grow(if is_hero { 1.15 } else { 1.0 })
+                    .flex_basis(px(0.))
+            })
+            .min_w(px(0.))
+            .h(px(kpi_h))
+            .p(px(if vh < 680.0 { 12. } else { 14. }))
+            .rounded(px(14.))
+            .bg(if is_hero { hero_bg } else { palette.bg_card })
+            .border_1()
+            .border_color(if is_hero { hero_border } else { palette.border })
+            .justify_between()
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .w_full()
+                    .h(px(16.))
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(12.))
+                            .text_color(palette.fg_secondary)
+                            .child(cap.to_string()),
+                    )
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_size(px(11.))
+                            .text_color(palette.fg_muted)
+                            .child(sub),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(kpi_val_sz))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(palette.fg_primary)
+                    .child(val),
+            )
+    };
+
+    // 3. Chart Gridlines + Left Axis Gutter (F2: zero overlap between goal, mid, and top scale)
+    let baseline_y = AXIS_LABEL_H + BAR_LABEL_GAP;
+    let mid_y = baseline_y + max_bar_h * 0.5;
+    let top_y = baseline_y + max_bar_h;
+    let goal_y = baseline_y + goal_bottom_y;
+    let mid_label = format_hours_compact(report.chart_max_mins / 2);
+    let max_label = format_hours_compact(report.chart_max_mins);
+    let goal_label = format!("{} goal", goal_str);
+    let show_top_scale = !show_goal_line || (top_y - goal_y) >= 18.0;
+    let show_mid_scale = !show_goal_line || (goal_y - mid_y).abs() >= 18.0;
+
+    let breakdown_card = v_flex()
+        .when(!stack_vertical, |c| c.flex_grow(0.62).flex_basis(px(0.)))
+        .when(stack_vertical, |c| c.w_full())
+        .min_w(px(0.))
+        .min_h(px(chart_card_h))
+        .h(px(chart_card_h))
+        .p(px(card_pad))
+        .rounded(px(14.))
+        .bg(palette.bg_card)
+        .border_1()
+        .border_color(palette.border)
+        .overflow_hidden()
+        .gap(px(8.))
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .child(
+                    h_flex()
+                        .items_baseline()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .text_size(px(if compact_w { 15. } else { 16. }))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(palette.fg_primary)
+                                .child(report.chart_title.clone()),
+                        )
+                        .when(period == ReportPeriod::All, |r| {
+                            r.child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(palette.fg_secondary)
+                                    .child("Last 6 months"),
+                            )
+                        }),
+                )
+                .child(legend_row),
+        )
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .flex_1()
+                .flex()
+                .items_end()
+                // Bottom baseline (0h)
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(AXIS_GUTTER_W))
+                        .right(px(0.))
+                        .bottom(px(baseline_y))
+                        .h(px(1.))
+                        .bg(with_alpha(palette.border, 0.85)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .w(px(AXIS_GUTTER_W - 6.0))
+                        .bottom(px(baseline_y - 6.0))
+                        .text_size(px(11.))
+                        .text_color(palette.fg_muted)
+                        .child("0h"),
+                )
+                // Mid horizontal gridline (50% of chart_max) when not overlapping goal
+                .when(show_mid_scale, |wrap| {
+                    wrap.child(
+                        div()
+                            .absolute()
+                            .left(px(AXIS_GUTTER_W))
+                            .right(px(0.))
+                            .bottom(px(mid_y))
+                            .h(px(1.))
+                            .bg(with_alpha(palette.border, 0.45)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .w(px(AXIS_GUTTER_W - 6.0))
+                            .bottom(px(mid_y - 6.0))
+                            .text_size(px(11.))
+                            .text_color(palette.fg_muted)
+                            .child(mid_label),
+                    )
+                })
+                // Top scale horizontal gridline (100% of chart_max)
+                .when(show_top_scale, |wrap| {
+                    wrap.child(
+                        div()
+                            .absolute()
+                            .left(px(AXIS_GUTTER_W))
+                            .right(px(0.))
+                            .bottom(px(top_y))
+                            .h(px(1.))
+                            .bg(with_alpha(palette.border, 0.45)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .w(px(AXIS_GUTTER_W - 6.0))
+                            .bottom(px(top_y - 6.0))
+                            .truncate()
+                            .text_size(px(11.))
+                            .text_color(palette.fg_muted)
+                            .child(max_label),
+                    )
+                })
+                // Weekly daily goal line
+                .when(show_goal_line, |wrap| {
+                    wrap.child(
+                        div()
+                            .absolute()
+                            .left(px(AXIS_GUTTER_W))
+                            .right(px(0.))
+                            .bottom(px(goal_y))
+                            .h(px(1.))
+                            .bg(with_alpha(palette.fg_muted, 0.45)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .w(px(AXIS_GUTTER_W - 6.0))
+                            .bottom(px(goal_y - 6.0))
+                            .truncate()
+                            .text_size(px(11.))
+                            .text_color(palette.fg_muted)
+                            .child(goal_label),
+                    )
+                })
+                // D1: Absolute overlay hover chip (zero layout shift)
+                .when_some(hover_bar, |wrap, hint| {
+                    wrap.child(
+                        div()
+                            .absolute()
+                            .top(px(0.))
+                            .right(px(0.))
+                            .px(px(8.))
+                            .py(px(2.))
+                            .rounded(px(5.))
+                            .bg(palette.bg_background)
+                            .border_1()
+                            .border_color(palette.border)
+                            .text_size(px(11.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.fg_primary)
+                            .child(hint),
+                    )
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .pl(px(AXIS_GUTTER_W))
+                        .flex()
+                        .items_end()
+                        .child(bars_row),
+                ),
+        );
+
+    let heatmap_card = v_flex()
+        .when(!stack_vertical, |c| c.flex_grow(0.38).flex_basis(px(0.)))
+        .when(stack_vertical, |c| c.w_full())
+        .min_w(px(0.))
+        .min_h(px(heat_card_h))
+        .h(px(heat_card_h))
+        .p(px(card_pad))
+        .rounded(px(14.))
+        .bg(palette.bg_card)
+        .border_1()
+        .border_color(palette.border)
+        .overflow_hidden()
+        .gap(px(8.))
+        .child(if wrap_heat_legend {
+            v_flex()
+                .w_full()
+                .gap(px(4.))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_baseline()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(if compact_w { 15. } else { 16. }))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(palette.fg_primary)
+                                .child("Activity"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(palette.fg_muted)
+                                .child(heat_subtitle),
+                        ),
+                )
+                .child(heat_legend)
+                .into_any_element()
+        } else {
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(
+                    v_flex()
+                        .gap(px(1.))
+                        .child(
+                            div()
+                                .text_size(px(if compact_w { 15. } else { 16. }))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(palette.fg_primary)
+                                .child("Activity"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(palette.fg_muted)
+                                .child(heat_subtitle),
+                        ),
+                )
+                .child(heat_legend)
+                .into_any_element()
+        })
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .child(weekday_hdr)
+                .child(heat_grid)
+                .when_some(hover_cell, |wrap, tip| {
+                    wrap.child(
+                        div()
+                            .absolute()
+                            .bottom(px(0.))
+                            .right(px(0.))
+                            .px(px(8.))
+                            .py(px(2.))
+                            .rounded(px(5.))
+                            .bg(palette.bg_background)
+                            .border_1()
+                            .border_color(palette.border)
+                            .text_size(px(11.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.fg_primary)
+                            .child(tip),
+                    )
+                }),
+        );
+
+    let category_card = v_flex()
+        .when(!stack_vertical, |c| {
+            c.flex_1().min_h(px(bottom_card_h)).h(px(bottom_card_h))
+        })
+        .when(stack_vertical, |c| c.w_full())
+        .min_w(px(0.))
+        .p(px(card_pad))
+        .rounded(px(14.))
+        .bg(palette.bg_card)
+        .border_1()
+        .border_color(palette.border)
+        .overflow_hidden()
+        .gap(px(8.))
+        .child(
+            div()
+                .text_size(px(if compact_w { 15. } else { 16. }))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(palette.fg_primary)
+                .child("By category"),
+        )
+        .child(cat_bar)
+        .child(if synced_cats.is_empty() {
+            div()
+                .text_size(px(12.5))
+                .text_color(palette.fg_muted)
+                .child("No focus sessions logged in this period")
+                .into_any_element()
+        } else {
+            cat_col.into_any_element()
+        });
+
+    let recent_card = v_flex()
+        .when(!stack_vertical, |c| {
+            c.flex_1().min_h(px(bottom_card_h)).h(px(bottom_card_h))
+        })
+        .when(stack_vertical, |c| c.w_full())
+        .min_w(px(0.))
+        .p(px(card_pad))
+        .rounded(px(14.))
+        .bg(palette.bg_card)
+        .border_1()
+        .border_color(palette.border)
+        .overflow_hidden()
+        .gap(px(8.))
+        .child(
+            h_flex()
+                .items_baseline()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(if compact_w { 15. } else { 16. }))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.fg_primary)
+                        .child(if offset < 0 {
+                            "Latest sessions"
+                        } else {
+                            "Recent sessions"
+                        }),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(11.))
+                        .text_color(palette.fg_muted)
+                        .child(format!(
+                            "{} · {} total",
+                            report.date_range_label, report.sessions_count_text
+                        )),
+                ),
+        )
+        .child(if report.recent_sessions.is_empty() {
+            div()
+                .text_size(px(12.5))
+                .text_color(palette.fg_muted)
+                .child("No sessions in this period")
+                .into_any_element()
+        } else {
+            recent_col.into_any_element()
+        });
+
+    div()
+        .relative()
+        .w_full()
+        .flex_1()
+        .overflow_hidden()
+        .child(
+            v_flex()
+                .id("reports-scroll-root")
+                .size_full()
+                .gap(px(gap))
+                .overflow_y_scroll()
+                .track_scroll(&scroll_handle)
+                // 1. Asymmetric Header Bar
+                .child(if wrap_nav_row {
+                    v_flex()
+                        .w_full()
+                        .gap(px(8.))
+                        .child(header_left)
+                        .child(h_flex().w_full().justify_end().child(header_right))
+                        .into_any_element()
+                } else {
+                    h_flex()
+                        .w_full()
+                        .h(px(42.))
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .child(header_left)
+                        .child(header_right)
+                        .into_any_element()
+                })
+                // 2. 4 KPI Stat Cards (2x2 when <900px) + All-time date range line
+                .child(if stack_vertical {
+                    let [k0, k1, k2, k3] = kpis;
+                    v_flex()
+                        .w_full()
+                        .gap(px(gap))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .gap(px(gap))
+                                .child(render_kpi_card(k0))
+                                .child(render_kpi_card(k1)),
+                        )
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .gap(px(gap))
+                                .child(render_kpi_card(k2))
+                                .child(render_kpi_card(k3)),
+                        )
+                        .into_any_element()
+                } else {
+                    h_flex()
+                        .w_full()
+                        .gap(px(gap))
+                        .children(kpis.into_iter().map(render_kpi_card))
+                        .into_any_element()
+                })
+                .when_some(report.all_time_range_text.clone(), |col, range_txt| {
+                    col.child(
+                        div()
+                            .w_full()
+                            .px(px(2.))
+                            .text_size(px(11.))
+                            .text_color(palette.fg_secondary)
+                            .child(range_txt),
+                    )
+                })
+                // 3. Trackless BreakdownCard + Activity HeatmapCard
+                .child(if stack_vertical {
+                    v_flex()
+                        .w_full()
+                        .gap(px(gap))
+                        .child(breakdown_card)
+                        .child(heatmap_card)
+                        .into_any_element()
+                } else {
+                    h_flex()
+                        .w_full()
+                        .gap(px(gap))
+                        .child(breakdown_card)
+                        .child(heatmap_card)
+                        .into_any_element()
+                })
+                // 4. CategoryCard + RecentCard
+                .child(if stack_vertical {
+                    v_flex()
+                        .w_full()
+                        .gap(px(gap))
+                        .child(category_card)
+                        .child(recent_card)
+                        .into_any_element()
+                } else {
+                    h_flex()
+                        .w_full()
+                        .gap(px(gap))
+                        .child(category_card)
+                        .child(recent_card)
+                        .into_any_element()
+                }),
+        )
+        .when(has_scroll_overflow, |wrap| {
+            let thumb_top = 8.0 + scroll_frac * 64.0;
+            wrap.child(
+                div()
+                    .absolute()
+                    .top(px(thumb_top))
+                    .right(px(2.))
+                    .w(px(4.))
+                    .h(px(44.))
+                    .rounded_full()
+                    .bg(with_alpha(palette.fg_muted, 0.45)),
+            )
+        })
+        .when(show_bottom_scroll_fade, |wrap| {
+            wrap.child(
+                div()
+                    .absolute()
+                    .bottom(px(0.))
+                    .left(px(0.))
+                    .right(px(0.))
+                    .h(px(28.))
+                    .bg(linear_gradient(
+                        180.0,
+                        linear_color_stop(with_alpha(palette.bg_background, 0.0), 0.0),
+                        linear_color_stop(palette.bg_background, 1.0),
+                    )),
+            )
+        })
+}

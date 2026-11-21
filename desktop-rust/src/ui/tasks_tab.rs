@@ -1,0 +1,1112 @@
+use gpui::{
+    div, hsla, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, App,
+    AppContext, Entity, InteractiveElement, IntoElement, ParentElement, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Window,
+};
+use gpui_base::{h_flex, input::InputState, v_flex, Input};
+
+use crate::data::models::SubtaskItem;
+use crate::ui::components::{apple_checkbox, pill_button, ButtonSize, ButtonVariant};
+use crate::ui::model::FocusModel;
+use crate::ui::state::{ActiveModal, ConfirmAction, TaskViewFilter};
+use crate::ui::theme::{parse_hex_color, rgba_u8, with_alpha, FocusPalette};
+
+pub struct TasksInputs {
+    pub new_task: Entity<InputState>,
+    pub new_project: Entity<InputState>,
+    pub new_subtask: Entity<InputState>,
+    pub queue_scroll: ScrollHandle,
+}
+
+impl TasksInputs {
+    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        Self {
+            new_task: cx.new(|cx| InputState::new(window, cx).placeholder("Add task")),
+            new_project: cx.new(|cx| InputState::new(window, cx).placeholder("Project name")),
+            new_subtask: cx.new(|cx| InputState::new(window, cx).placeholder("Add subtask")),
+            queue_scroll: ScrollHandle::new(),
+        }
+    }
+}
+
+pub fn render_tasks_tab(
+    model: Entity<FocusModel>,
+    inputs: &TasksInputs,
+    palette: FocusPalette,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let ws_size = model.read(cx).last_workspace_size;
+    let viewport = if ws_size.width >= px(200.) {
+        ws_size
+    } else {
+        window.viewport_size()
+    };
+    let compact_w = viewport.width < px(960.);
+    let compact_h = viewport.height < px(660.);
+    let gap = if compact_w { 12.0_f32 } else { 16.0_f32 };
+    let side_w = if compact_w { 180.0_f32 } else { 220.0_f32 };
+    let insp_w = if compact_w { 268.0_f32 } else { 348.0_f32 };
+    let q_pad = if compact_w { 16.0_f32 } else { 20.0_f32 };
+
+    let (
+        view,
+        active_projects,
+        tasks_snapshot,
+        cur_filter,
+        is_adding_proj,
+        selected_id,
+        custom_dur_open_for,
+    ) = model.update(cx, |m, _| {
+        let _ = m.get_or_build_tasks_view();
+        let view = m.cached_tasks_view.clone().unwrap();
+        let projects: Vec<(String, String, String)> = m
+            .cached_projects
+            .iter()
+            .filter(|p| !p.is_deleted)
+            .map(|p| (p.id.clone(), p.name.clone(), p.color.clone()))
+            .collect();
+        (
+            view,
+            projects,
+            m.cached_tasks.clone(),
+            m.task_view_filter,
+            m.is_adding_project,
+            m.selected_task_id.clone(),
+            m.custom_task_dur_open_for.clone(),
+        )
+    });
+
+    // =========================================================================
+    // Column 1: SidebarCard (Views + Projects, 14px card radius, 32px rows)
+    // =========================================================================
+    let mut sidebar = v_flex()
+        .w(px(side_w))
+        .h_full()
+        .p(px(16.))
+        .rounded(px(14.))
+        .bg(palette.bg_card)
+        .border_1()
+        .border_color(palette.border)
+        .gap(px(4.));
+
+    let views = [
+        ("Today", TaskViewFilter::Today, view.today_count),
+        ("Planned", TaskViewFilter::Planned, view.planned_count),
+        ("Completed", TaskViewFilter::Completed, view.completed_count),
+        ("All", TaskViewFilter::All, view.all_count),
+    ];
+    for (idx, (lbl, flt, cnt)) in views.into_iter().enumerate() {
+        let is_sel = cur_filter == flt;
+        let m_click = model.clone();
+        sidebar = sidebar.child(
+            h_flex()
+                .id(SharedString::from(format!("tasks-view-{}", idx)))
+                .w_full()
+                .h(px(32.))
+                .px(px(12.))
+                .rounded(px(8.))
+                .items_center()
+                .justify_between()
+                .cursor_pointer()
+                .bg(if is_sel {
+                    palette.primary
+                } else {
+                    hsla(0., 0., 0., 0.)
+                })
+                .when(!is_sel, |d| d.hover(|s| s.bg(palette.bg_muted)))
+                .on_click(move |_, _, cx| {
+                    m_click.update(cx, |m, cx| {
+                        m.task_view_filter = flt;
+                        cx.notify();
+                    });
+                })
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(if is_sel {
+                            gpui::FontWeight::MEDIUM
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
+                        .text_color(if is_sel {
+                            palette.primary_fg
+                        } else {
+                            palette.fg_primary
+                        })
+                        .child(lbl),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(if is_sel {
+                            with_alpha(palette.primary_fg, 0.72)
+                        } else {
+                            palette.fg_muted
+                        })
+                        .child(cnt.to_string()),
+                ),
+        );
+    }
+
+    let m_add_proj_toggle = model.clone();
+    sidebar = sidebar
+        .child(div().w_full().h(px(1.)).my(px(12.)).bg(palette.border))
+        .child(
+            h_flex()
+                .w_full()
+                .px(px(12.))
+                .pb(px(4.))
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.fg_muted)
+                        .child("Projects"),
+                )
+                .child(
+                    div()
+                        .id("tasks-toggle-add-project")
+                        .w(px(16.))
+                        .h(px(22.))
+                        .rounded(px(4.))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .cursor_pointer()
+                        .text_size(px(15.))
+                        .text_color(palette.fg_secondary)
+                        .hover(|s| s.text_color(palette.fg_primary))
+                        .on_click(move |_, _, cx| {
+                            m_add_proj_toggle.update(cx, |m, cx| {
+                                m.is_adding_project = !m.is_adding_project;
+                                cx.notify();
+                            });
+                        })
+                        .child(if is_adding_proj { "−" } else { "+" }),
+                ),
+        );
+
+    if is_adding_proj {
+        let proj_input = inputs.new_project.clone();
+        let m_add_proj = model.clone();
+        sidebar = sidebar.child(
+            h_flex()
+                .w_full()
+                .mb(px(4.))
+                .gap(px(6.))
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .h(px(32.))
+                        .px(px(10.))
+                        .rounded(px(6.))
+                        .bg(palette.bg_background)
+                        .border_1()
+                        .border_color(palette.border)
+                        .flex()
+                        .items_center()
+                        .text_size(px(12.))
+                        .text_color(palette.fg_primary)
+                        .child(Input::new(&inputs.new_project)),
+                )
+                .child(
+                    pill_button(
+                        "tasks-commit-proj",
+                        "Add",
+                        ButtonVariant::Primary,
+                        ButtonSize::Sm,
+                        palette,
+                        move |_, win, cx| {
+                            let name = proj_input.read(cx).value().to_string();
+                            if !name.trim().is_empty() {
+                                proj_input.update(cx, |s, cx| s.set_value("", win, cx));
+                                m_add_proj.update(cx, |m, cx| m.add_project(name, cx));
+                            }
+                        },
+                    )
+                    .h(px(32.))
+                    .px(px(10.)),
+                ),
+        );
+    }
+
+    for (p_idx, (pid, pname, phex)) in active_projects.iter().enumerate() {
+        let is_sel = cur_filter == TaskViewFilter::Project(p_idx);
+        let cnt = view
+            .project_counts
+            .iter()
+            .find(|(id, _)| id == pid)
+            .map(|(_, c)| *c)
+            .unwrap_or(0);
+        let m_pclick = model.clone();
+        sidebar = sidebar.child(
+            h_flex()
+                .id(SharedString::from(format!("tasks-proj-{}", pid)))
+                .w_full()
+                .h(px(32.))
+                .px(px(12.))
+                .rounded(px(8.))
+                .items_center()
+                .justify_between()
+                .cursor_pointer()
+                .bg(if is_sel {
+                    palette.primary
+                } else {
+                    hsla(0., 0., 0., 0.)
+                })
+                .when(!is_sel, |d| d.hover(|s| s.bg(palette.bg_muted)))
+                .on_click(move |_, _, cx| {
+                    m_pclick.update(cx, |m, cx| {
+                        m.task_view_filter = TaskViewFilter::Project(p_idx);
+                        cx.notify();
+                    });
+                })
+                .child(
+                    h_flex()
+                        .gap(px(8.))
+                        .items_center()
+                        .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(if is_sel {
+                            palette.primary_fg
+                        } else {
+                            parse_hex_color(phex)
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(if is_sel {
+                                    gpui::FontWeight::MEDIUM
+                                } else {
+                                    gpui::FontWeight::NORMAL
+                                })
+                                .text_color(if is_sel {
+                                    palette.primary_fg
+                                } else {
+                                    palette.fg_primary
+                                })
+                                .child(pname.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(if is_sel {
+                            with_alpha(palette.primary_fg, 0.72)
+                        } else {
+                            palette.fg_muted
+                        })
+                        .child(cnt.to_string()),
+                ),
+        );
+    }
+
+    // =========================================================================
+    // Column 2: QueueCard (8px Add task bar + 10px Task rows + Empty state)
+    // =========================================================================
+    let task_input_ent = inputs.new_task.clone();
+    let m_add_task = model.clone();
+    let row_bg_inactive = if palette.is_dark {
+        palette.bg_muted
+    } else {
+        rgba_u8(250, 248, 244, 255) // #FAF8F4
+    };
+
+    let mut queue_rows = v_flex().w_full().gap(px(6.));
+    for &idx in &view.filtered_indices {
+        let Some(t) = tasks_snapshot.get(idx) else {
+            continue;
+        };
+        let is_sel = selected_id.as_deref() == Some(t.id.as_str());
+        let tid = t.id.clone();
+        let tid_chk = t.id.clone();
+        let title = t.title.clone();
+        let completed = t.completed;
+        let dur_label = format!("{}m", t.duration_minutes.unwrap_or(25));
+        let proj_info = t
+            .project_id
+            .as_deref()
+            .and_then(|pid| view.project_lookup.get(pid))
+            .cloned();
+        let meta_text = if completed {
+            match &proj_info {
+                Some((pname, _)) => format!("{} · Completed", pname),
+                None => "Completed".to_string(),
+            }
+        } else {
+            match &proj_info {
+                Some((pname, _)) => {
+                    format!(
+                        "{} · {}/{} pomodoros",
+                        pname, t.completed_pomos, t.estimated_pomos
+                    )
+                }
+                None => format!("{}/{} pomodoros", t.completed_pomos, t.estimated_pomos),
+            }
+        };
+        let dot_color = if is_sel {
+            palette.primary_fg
+        } else {
+            proj_info
+                .as_ref()
+                .map(|(_, hex)| parse_hex_color(hex))
+                .unwrap_or(palette.fg_muted)
+        };
+
+        let m_sel = model.clone();
+        let m_chk = model.clone();
+        let row_h = if compact_h { 56.0_f32 } else { 62.0_f32 };
+
+        queue_rows = queue_rows.child(
+            div()
+                .id(SharedString::from(format!("task-row-{}", tid)))
+                .w_full()
+                .h(px(row_h))
+                .px(px(16.))
+                .rounded(px(10.))
+                .bg(if is_sel {
+                    palette.primary
+                } else {
+                    row_bg_inactive
+                })
+                .border_1()
+                .border_color(if is_sel {
+                    palette.primary
+                } else {
+                    palette.border
+                })
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .cursor_pointer()
+                .when(!is_sel, |d| d.hover(|s| s.bg(palette.bg_background)))
+                .on_click(move |_, _, cx| {
+                    m_sel.update(cx, |m, cx| {
+                        m.selected_task_id = Some(tid.clone());
+                        cx.notify();
+                    });
+                })
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(apple_checkbox(
+                            SharedString::from(format!("task-chk-{}", tid_chk)),
+                            completed,
+                            palette,
+                            move |next, _, _, cx| {
+                                m_chk.update(cx, |m, cx| {
+                                    m.toggle_task_completed(&tid_chk, next, cx);
+                                });
+                            },
+                        ))
+                        .child(
+                            v_flex()
+                                .gap(px(3.))
+                                .child(
+                                    div()
+                                        .text_size(px(if compact_w { 14. } else { 15. }))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(if is_sel {
+                                            palette.primary_fg
+                                        } else if completed {
+                                            palette.fg_muted
+                                        } else {
+                                            palette.fg_primary
+                                        })
+                                        .child(title),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap(px(6.))
+                                        .items_center()
+                                        .child(
+                                            div().w(px(6.)).h(px(6.)).rounded_full().bg(dot_color),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(12.))
+                                                .text_color(if is_sel {
+                                                    with_alpha(palette.primary_fg, 0.72)
+                                                } else {
+                                                    palette.fg_secondary
+                                                })
+                                                .child(meta_text),
+                                        ),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(if is_sel {
+                            palette.primary_fg
+                        } else {
+                            palette.fg_secondary
+                        })
+                        .child(dur_label),
+                ),
+        );
+    }
+
+    let is_queue_empty = view.filtered_indices.is_empty();
+    let empty_title = match cur_filter {
+        TaskViewFilter::Today => "No tasks scheduled for today",
+        TaskViewFilter::Planned => "No planned tasks",
+        TaskViewFilter::Completed => "No completed tasks yet",
+        TaskViewFilter::All => "No tasks in workspace",
+        TaskViewFilter::Project(_) => "No tasks in this project",
+    };
+
+    let queue_col = v_flex()
+        .flex_1()
+        .h_full()
+        .p(px(q_pad))
+        .rounded(px(14.))
+        .bg(palette.bg_card)
+        .border_1()
+        .border_color(palette.border)
+        .gap(px(12.))
+        .child(
+            // Add task input bar (8px radius, 6px button)
+            h_flex()
+                .w_full()
+                .h(px(40.))
+                .pl(px(12.))
+                .pr(px(4.))
+                .rounded(px(8.))
+                .bg(palette.bg_background)
+                .border_1()
+                .border_color(palette.border)
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(13.))
+                        .text_color(palette.fg_primary)
+                        .child(Input::new(&inputs.new_task)),
+                )
+                .child(
+                    pill_button(
+                        "tasks-add-btn",
+                        "Add",
+                        ButtonVariant::Primary,
+                        ButtonSize::Sm,
+                        palette,
+                        move |_, win, cx| {
+                            let title = task_input_ent.read(cx).value().to_string();
+                            if !title.trim().is_empty() {
+                                task_input_ent.update(cx, |s, cx| s.set_value("", win, cx));
+                                m_add_task.update(cx, |m, cx| m.add_task(title, cx));
+                            }
+                        },
+                    )
+                    .h(px(32.))
+                    .w(px(52.)),
+                ),
+        )
+        .child(if is_queue_empty {
+            v_flex()
+                .flex_1()
+                .w_full()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.fg_primary)
+                        .child(empty_title),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(palette.fg_secondary)
+                        .child("Add a task above or start a free session in Timer"),
+                )
+                .into_any_element()
+        } else {
+            let scroll_y = (-inputs.queue_scroll.offset().y).max(px(0.));
+            let max_scroll_y = inputs.queue_scroll.max_offset().y.max(px(0.));
+            let show_top_fade = scroll_y > px(2.);
+            let show_bottom_fade = max_scroll_y > px(1.) && scroll_y < (max_scroll_y - px(2.));
+
+            div()
+                .relative()
+                .flex_1()
+                .w_full()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .id("tasks-queue-scroll")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&inputs.queue_scroll)
+                        .child(queue_rows),
+                )
+                .when(show_top_fade, |wrap| {
+                    wrap.child(
+                        div()
+                            .absolute()
+                            .top(px(0.))
+                            .left(px(0.))
+                            .right(px(0.))
+                            .h(px(26.))
+                            .bg(linear_gradient(
+                                180.0,
+                                linear_color_stop(palette.bg_card, 0.0),
+                                linear_color_stop(with_alpha(palette.bg_card, 0.0), 1.0),
+                            )),
+                    )
+                })
+                .when(show_bottom_fade, |wrap| {
+                    wrap.child(
+                        div()
+                            .absolute()
+                            .bottom(px(0.))
+                            .left(px(0.))
+                            .right(px(0.))
+                            .h(px(28.))
+                            .bg(linear_gradient(
+                                180.0,
+                                linear_color_stop(with_alpha(palette.bg_card, 0.0), 0.0),
+                                linear_color_stop(palette.bg_card, 1.0),
+                            )),
+                    )
+                })
+                .into_any_element()
+        });
+
+    // =========================================================================
+    // Column 3: InspectorCard (14px panel radius, 6px presets, pinned bottom CTAs)
+    // =========================================================================
+    let selected_task = view
+        .selected_index
+        .and_then(|i| tasks_snapshot.get(i).cloned());
+    let mut inspector = v_flex()
+        .w(px(insp_w))
+        .h_full()
+        .p(px(q_pad))
+        .rounded(px(14.))
+        .bg(palette.bg_card)
+        .border_1()
+        .border_color(palette.border)
+        .gap(px(14.));
+
+    if let Some(t) = selected_task {
+        let tid = t.id.clone();
+        let tid_del = t.id.clone();
+        let task_for_start = t.clone();
+        let m_start = model.clone();
+        let m_del = model.clone();
+
+        let proj_info = t
+            .project_id
+            .as_deref()
+            .and_then(|pid| view.project_lookup.get(pid))
+            .cloned();
+        let insp_meta = match &proj_info {
+            Some((pname, _)) => format!(
+                "{} · {} of {} pomodoros",
+                pname, t.completed_pomos, t.estimated_pomos
+            ),
+            None => format!("{} of {} pomodoros", t.completed_pomos, t.estimated_pomos),
+        };
+        let insp_dot = proj_info
+            .as_ref()
+            .map(|(_, hex)| parse_hex_color(hex))
+            .unwrap_or(palette.fg_muted);
+
+        // Duration presets (6px radius)
+        let dur_choices = [
+            ("Auto", None),
+            ("15m", Some(15)),
+            ("25m", Some(25)),
+            ("45m", Some(45)),
+        ];
+        let is_custom_dur = custom_dur_open_for.as_deref() == Some(tid.as_str())
+            || t.duration_minutes
+                .is_some_and(|d| d != 15 && d != 25 && d != 45);
+        let mut dur_row = h_flex()
+            .gap(px(if compact_w { 4. } else { 6. }))
+            .flex_wrap();
+        for (lbl, val) in dur_choices {
+            let active = !is_custom_dur && t.duration_minutes == val;
+            let m_d = model.clone();
+            let tid_d = tid.clone();
+            dur_row = dur_row.child(
+                pill_button(
+                    SharedString::from(format!("insp-dur-{}", lbl)),
+                    lbl,
+                    if active {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
+                    },
+                    ButtonSize::Sm,
+                    palette,
+                    move |_, _, cx| {
+                        m_d.update(cx, |m, cx| {
+                            m.custom_task_dur_open_for = None;
+                            m.update_task(&tid_d, |tk| tk.duration_minutes = val, cx);
+                        });
+                    },
+                )
+                .px(px(if compact_w { 9. } else { 11. })),
+            );
+        }
+        let m_dc = model.clone();
+        let tid_dc = tid.clone();
+        let cur_dur_val = t.duration_minutes.unwrap_or(25);
+        dur_row = dur_row.child(
+            pill_button(
+                "insp-dur-custom",
+                "Custom",
+                if is_custom_dur {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                },
+                ButtonSize::Sm,
+                palette,
+                move |_, _, cx| {
+                    m_dc.update(cx, |m, cx| {
+                        m.custom_task_dur_open_for = Some(tid_dc.clone());
+                        m.update_task(
+                            &tid_dc,
+                            |tk| {
+                                if tk.duration_minutes.is_none() {
+                                    tk.duration_minutes = Some(25);
+                                }
+                            },
+                            cx,
+                        );
+                    });
+                },
+            )
+            .px(px(if compact_w { 9. } else { 11. })),
+        );
+
+        // Priority presets (6px radius)
+        let mut prio_row = h_flex().gap(px(6.));
+        for (lbl, pval) in [("Low", "low"), ("Medium", "medium"), ("High", "high")] {
+            let active = t.priority.eq_ignore_ascii_case(pval);
+            let m_p = model.clone();
+            let tid_p = tid.clone();
+            prio_row = prio_row.child(pill_button(
+                SharedString::from(format!("insp-prio-{}", pval)),
+                lbl,
+                if active {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                },
+                ButtonSize::Sm,
+                palette,
+                move |_, _, cx| {
+                    m_p.update(cx, |m, cx| {
+                        m.update_task(&tid_p, |tk| tk.priority = pval.to_string(), cx);
+                    });
+                },
+            ));
+        }
+
+        // Pomodoros stepper
+        let m_pomo_dec = model.clone();
+        let m_pomo_inc = model.clone();
+        let tid_pdec = tid.clone();
+        let tid_pinc = tid.clone();
+
+        // Subtasks
+        let subtasks = view.selected_subtasks.clone();
+        let done_subs = subtasks.iter().filter(|s| s.completed).count();
+        let sub_hdr = if subtasks.is_empty() {
+            "Subtasks".to_string()
+        } else {
+            format!("Subtasks · {} of {}", done_subs, subtasks.len())
+        };
+
+        let mut sub_list = v_flex().w_full().gap(px(8.));
+        for (s_idx, st) in subtasks.iter().enumerate() {
+            let sid = st.id.clone();
+            let m_sub = model.clone();
+            let tid_sub = tid.clone();
+            let cur_subs = subtasks.clone();
+            sub_list = sub_list.child(
+                h_flex()
+                    .gap(px(8.))
+                    .items_center()
+                    .child(apple_checkbox(
+                        SharedString::from(format!("sub-chk-{}-{}", tid, s_idx)),
+                        st.completed,
+                        palette,
+                        move |next, _, _, cx| {
+                            let mut updated = cur_subs.clone();
+                            if let Some(item) = updated.iter_mut().find(|x| x.id == sid) {
+                                item.completed = next;
+                            }
+                            let json =
+                                serde_json::to_string(&updated).unwrap_or_else(|_| "[]".into());
+                            m_sub.update(cx, |m, cx| {
+                                m.update_task(&tid_sub, |tk| tk.subtasks_json = json, cx);
+                            });
+                        },
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(if compact_w { 12. } else { 13. }))
+                            .text_color(if st.completed {
+                                palette.fg_muted
+                            } else {
+                                palette.fg_primary
+                            })
+                            .child(st.title.clone()),
+                    ),
+            );
+        }
+
+        let sub_input = inputs.new_subtask.clone();
+        let m_add_sub = model.clone();
+        let tid_sub_add = tid.clone();
+        let cur_subs_add = subtasks;
+
+        inspector = inspector
+            .child(
+                v_flex()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(if compact_w { 20. } else { 22. }))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.fg_primary)
+                            .child(t.title.clone()),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .items_center()
+                            .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(insp_dot))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(palette.fg_secondary)
+                                    .child(insp_meta),
+                            ),
+                    ),
+            )
+            .child(div().w_full().h(px(1.)).bg(palette.border))
+            .child(
+                v_flex()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(palette.fg_secondary)
+                            .child("Focus duration"),
+                    )
+                    .child(dur_row)
+                    .when(is_custom_dur, |col| {
+                        let m_cd_dec = model.clone();
+                        let m_cd_inc = model.clone();
+                        let tid_cd1 = tid.clone();
+                        let tid_cd2 = tid.clone();
+                        col.child(
+                            h_flex()
+                                .w_full()
+                                .h(px(40.))
+                                .px(px(6.))
+                                .mt(px(4.))
+                                .rounded(px(8.))
+                                .bg(palette.bg_background)
+                                .border_1()
+                                .border_color(palette.border)
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    pill_button(
+                                        "insp-cd-dec",
+                                        "−",
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Sm,
+                                        palette,
+                                        move |_, _, cx| {
+                                            m_cd_dec.update(cx, |m, cx| {
+                                                m.update_task(
+                                                    &tid_cd1,
+                                                    |tk| {
+                                                        let cur = tk.duration_minutes.unwrap_or(25);
+                                                        tk.duration_minutes =
+                                                            Some((cur - 5).max(1));
+                                                    },
+                                                    cx,
+                                                );
+                                            });
+                                        },
+                                    )
+                                    .w(px(32.)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(palette.fg_primary)
+                                        .child(format!("{} min", cur_dur_val)),
+                                )
+                                .child(
+                                    pill_button(
+                                        "insp-cd-inc",
+                                        "+",
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Sm,
+                                        palette,
+                                        move |_, _, cx| {
+                                            m_cd_inc.update(cx, |m, cx| {
+                                                m.update_task(
+                                                    &tid_cd2,
+                                                    |tk| {
+                                                        let cur = tk.duration_minutes.unwrap_or(25);
+                                                        tk.duration_minutes =
+                                                            Some((cur + 5).min(180));
+                                                    },
+                                                    cx,
+                                                );
+                                            });
+                                        },
+                                    )
+                                    .w(px(32.)),
+                                ),
+                        )
+                    }),
+            )
+            .child(
+                v_flex()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(palette.fg_secondary)
+                            .child("Priority"),
+                    )
+                    .child(prio_row),
+            )
+            .child(div().w_full().h(px(1.)).bg(palette.border))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(palette.fg_secondary)
+                            .child("Estimated pomodoros"),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .items_center()
+                            .child(
+                                pill_button(
+                                    "insp-pomo-dec",
+                                    "−",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    palette,
+                                    move |_, _, cx| {
+                                        m_pomo_dec.update(cx, |m, cx| {
+                                            m.update_task(
+                                                &tid_pdec,
+                                                |tk| {
+                                                    tk.estimated_pomos =
+                                                        (tk.estimated_pomos - 1).max(1)
+                                                },
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                )
+                                .w(px(28.)),
+                            )
+                            .child(
+                                div()
+                                    .w(px(24.))
+                                    .flex()
+                                    .justify_center()
+                                    .text_size(px(13.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(palette.fg_primary)
+                                    .child(t.estimated_pomos.to_string()),
+                            )
+                            .child(
+                                pill_button(
+                                    "insp-pomo-inc",
+                                    "+",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    palette,
+                                    move |_, _, cx| {
+                                        m_pomo_inc.update(cx, |m, cx| {
+                                            m.update_task(
+                                                &tid_pinc,
+                                                |tk| {
+                                                    tk.estimated_pomos =
+                                                        (tk.estimated_pomos + 1).min(20)
+                                                },
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                )
+                                .w(px(28.)),
+                            ),
+                    ),
+            )
+            .child(div().w_full().h(px(1.)).bg(palette.border))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .gap(px(8.))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(palette.fg_secondary)
+                            .child(sub_hdr),
+                    )
+                    .child(sub_list)
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h(px(36.))
+                                    .px(px(12.))
+                                    .rounded(px(8.))
+                                    .bg(palette.bg_background)
+                                    .border_1()
+                                    .border_color(palette.border)
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(12.))
+                                    .text_color(palette.fg_primary)
+                                    .child(Input::new(&inputs.new_subtask)),
+                            )
+                            .child(
+                                pill_button(
+                                    "insp-add-sub",
+                                    "+",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Default,
+                                    palette,
+                                    move |_, win, cx| {
+                                        let txt = sub_input.read(cx).value().trim().to_string();
+                                        if !txt.is_empty() {
+                                            sub_input.update(cx, |s, cx| s.set_value("", win, cx));
+                                            let mut updated = cur_subs_add.clone();
+                                            updated.push(SubtaskItem {
+                                                id: uuid::Uuid::new_v4().to_string(),
+                                                title: txt,
+                                                completed: false,
+                                            });
+                                            let json = serde_json::to_string(&updated)
+                                                .unwrap_or_else(|_| "[]".into());
+                                            m_add_sub.update(cx, |m, cx| {
+                                                m.update_task(
+                                                    &tid_sub_add,
+                                                    |tk| tk.subtasks_json = json,
+                                                    cx,
+                                                );
+                                            });
+                                        }
+                                    },
+                                )
+                                .w(px(36.))
+                                .h(px(36.)),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap(px(8.))
+                    .items_center()
+                    .child(
+                        pill_button(
+                            "insp-start-btn",
+                            "Start focus",
+                            ButtonVariant::Primary,
+                            ButtonSize::Default,
+                            palette,
+                            move |_, _, cx| {
+                                let task = task_for_start.clone();
+                                m_start.update(cx, |m, cx| m.start_task(task, cx));
+                            },
+                        )
+                        .flex_1()
+                        .h(px(40.)),
+                    )
+                    .child(
+                        pill_button(
+                            "insp-delete-btn",
+                            "Delete",
+                            ButtonVariant::Destructive,
+                            ButtonSize::Default,
+                            palette,
+                            move |_, _, cx| {
+                                m_del.update(cx, |m, cx| {
+                                    m.active_modal = Some(ActiveModal::Confirmation {
+                                        title: "Delete task?".to_string(),
+                                        message:
+                                            "Remove this task and its subtasks from your workspace"
+                                                .to_string(),
+                                        confirm_label: "Delete".to_string(),
+                                        destructive: true,
+                                        action: ConfirmAction::DeleteTask(tid_del.clone()),
+                                    });
+                                    cx.notify();
+                                });
+                            },
+                        )
+                        .w(px(84.))
+                        .h(px(40.)),
+                    ),
+            );
+    } else {
+        inspector = inspector
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .child(
+                div()
+                    .text_size(px(15.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(palette.fg_primary)
+                    .child("No task selected"),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(palette.fg_muted)
+                    .child("Choose a task from the list to edit duration or subtasks"),
+            );
+    }
+
+    h_flex()
+        .w_full()
+        .flex_1()
+        .gap(px(gap))
+        .overflow_hidden()
+        .child(sidebar)
+        .child(queue_col)
+        .child(inspector)
+}

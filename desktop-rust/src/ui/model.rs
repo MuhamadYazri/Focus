@@ -66,6 +66,7 @@ pub struct FocusModel {
     pub report_anim_gen: u64,
     pub report_hover_bar: Option<String>,
     pub report_hover_cell: Option<String>,
+    pub report_other_open: bool,
     pub report_scroll: gpui::ScrollHandle,
 
     pub custom_work_open: bool,
@@ -223,6 +224,7 @@ impl FocusModel {
             custom_daily_goal_open: false,
             report_hover_bar: None,
             report_hover_cell: None,
+            report_other_open: false,
             report_scroll: gpui::ScrollHandle::new(),
             custom_task_dur_open_for: None,
             active_modal: None,
@@ -367,6 +369,7 @@ impl FocusModel {
     pub fn clear_report_hover(&mut self) {
         self.report_hover_bar = None;
         self.report_hover_cell = None;
+        self.report_other_open = false;
     }
 
     pub fn set_report_bar_hover(&mut self, next: Option<String>, cx: &mut Context<Self>) {
@@ -644,12 +647,48 @@ impl FocusModel {
     where
         F: FnOnce(&mut TaskItem),
     {
+        let mut updated_clone = None;
         if let Some(t) = self.cached_tasks.iter_mut().find(|t| t.id == task_id) {
             mutate(t);
             t.updated_at = now_ms();
+            updated_clone = Some(t.clone());
+        }
+        if let Some(ref updated) = updated_clone {
+            if self
+                .timer_state
+                .active_task
+                .as_ref()
+                .is_some_and(|at| at.id == task_id)
+            {
+                self.timer_state.active_task = Some(updated.clone());
+            }
         }
         self.persist_tasks_async();
         cx.notify();
+    }
+
+    pub fn set_task_project(
+        &mut self,
+        task_id: &str,
+        project_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_task(task_id, |t| t.project_id = project_id, cx);
+    }
+
+    pub fn toggle_subtask(&mut self, task_id: &str, sub_id: &str, cx: &mut Context<Self>) {
+        let sub_id = sub_id.to_string();
+        self.update_task(
+            task_id,
+            |t| {
+                let mut subs = crate::ui::state::parse_subtasks(&t.subtasks_json);
+                if let Some(item) = subs.iter_mut().find(|s| s.id == sub_id) {
+                    item.completed = !item.completed;
+                }
+                t.subtasks_json = serde_json::to_string(&subs).unwrap_or_else(|_| "[]".into());
+            },
+            cx,
+        );
     }
 
     pub fn execute_delete_task(&mut self, task_id: &str, cx: &mut Context<Self>) {

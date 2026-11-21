@@ -11,7 +11,9 @@ use crate::ui::components::{
     chevron_icon, liquid_glass_card, pill_button, ButtonSize, ButtonVariant,
 };
 use crate::ui::model::FocusModel;
-use crate::ui::state::{timer_dropdown_candidates, truncate_chars};
+use crate::ui::state::{
+    ensure_contrast_hex, parse_subtasks, timer_dropdown_candidates, truncate_chars,
+};
 use crate::ui::theme::{parse_hex_color, FocusPalette};
 
 pub fn render_timer_tab(
@@ -76,6 +78,40 @@ pub fn render_timer_tab(
             (title, meta)
         }
     };
+    struct ActiveSubtaskPill {
+        task_id: String,
+        next: Option<(String, String)>,
+        step_num: usize,
+        total: usize,
+    }
+    let active_subtask_pill_data: Option<ActiveSubtaskPill> =
+        m.timer_state.active_task.as_ref().and_then(|t| {
+            let subs = parse_subtasks(&t.subtasks_json);
+            if subs.is_empty() {
+                None
+            } else {
+                let total = subs.len();
+                let next = subs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, s)| !s.completed)
+                    .map(|(idx, s)| (idx + 1, (s.id.clone(), s.title.clone())));
+                match next {
+                    Some((step_num, pair)) => Some(ActiveSubtaskPill {
+                        task_id: t.id.clone(),
+                        next: Some(pair),
+                        step_num,
+                        total,
+                    }),
+                    None => Some(ActiveSubtaskPill {
+                        task_id: t.id.clone(),
+                        next: None,
+                        step_num: total,
+                        total,
+                    }),
+                }
+            }
+        });
 
     let menu_open = m.timer_task_menu_open;
     let candidates: Vec<(String, String, Option<i32>, String)> =
@@ -171,11 +207,13 @@ pub fn render_timer_tab(
                 }))
                 .child(
                     v_flex()
+                        .max_w_full()
                         .items_start()
-                        .gap(px(2.))
+                        .gap(px(4.))
                         .child(
                             h_flex()
                                 .id("timer-task-selector")
+                                .max_w_full()
                                 .gap(px(10.))
                                 .items_center()
                                 .cursor_pointer()
@@ -187,6 +225,8 @@ pub fn render_timer_tab(
                                 })
                                 .child(
                                     div()
+                                        .min_w(px(0.))
+                                        .truncate()
                                         .text_size(px(if compact_h { 24. } else { 28. }))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(palette.fg_primary)
@@ -194,17 +234,87 @@ pub fn render_timer_tab(
                                 )
                                 .child(
                                     div()
+                                        .flex_shrink_0()
                                         .pt(px(3.))
                                         .child(chevron_icon(menu_open, palette.fg_muted)),
                                 ),
                         )
                         .child(
                             div()
+                                .max_w_full()
+                                .truncate()
                                 .text_size(px(14.))
                                 .font_weight(gpui::FontWeight::NORMAL)
                                 .text_color(palette.fg_secondary)
                                 .child(subtitle),
-                        ),
+                        )
+                        .when_some(active_subtask_pill_data, |col, pill| {
+                            let ActiveSubtaskPill {
+                                task_id: tid,
+                                next: next_opt,
+                                step_num,
+                                total,
+                            } = pill;
+                            let m_sub = model.clone();
+                            col.child(match next_opt {
+                                Some((sid, stitle)) => h_flex()
+                                    .id("timer-active-subtask-pill")
+                                    .mt(px(4.))
+                                    .h(px(28.))
+                                    .max_w(px(360.))
+                                    .px(px(10.))
+                                    .gap(px(8.))
+                                    .rounded(px(8.))
+                                    .bg(palette.bg_card)
+                                    .border_1()
+                                    .border_color(palette.border)
+                                    .items_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(palette.bg_muted))
+                                    .on_click(move |_, _, cx| {
+                                        m_sub.update(cx, |m, cx| m.toggle_subtask(&tid, &sid, cx));
+                                    })
+                                    .child(
+                                        div()
+                                            .w(px(12.))
+                                            .h(px(12.))
+                                            .flex_shrink_0()
+                                            .rounded(px(3.))
+                                            .border_1()
+                                            .border_color(palette.fg_muted),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w(px(0.))
+                                            .truncate()
+                                            .text_size(px(12.))
+                                            .text_color(palette.fg_primary)
+                                            .child(format!(
+                                                "Step {} of {} · {}",
+                                                step_num, total, stitle
+                                            )),
+                                    )
+                                    .into_any_element(),
+                                None => h_flex()
+                                    .id("timer-active-subtask-pill")
+                                    .mt(px(4.))
+                                    .h(px(28.))
+                                    .px(px(10.))
+                                    .gap(px(6.))
+                                    .rounded(px(8.))
+                                    .bg(palette.bg_card)
+                                    .border_1()
+                                    .border_color(palette.border)
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(palette.fg_secondary)
+                                            .child(format!("All {} subtasks completed ✓", total)),
+                                    )
+                                    .into_any_element(),
+                            })
+                        }),
                 ),
         )
         // 2. 2-Tier Los Angeles Cropped Architectural Hairline Clock
@@ -404,52 +514,54 @@ pub fn render_timer_tab(
                 cx,
             );
             let is_none = active_task_id.is_none();
-            let mut rows = v_flex().w_full().gap(px(4.));
-            rows = rows.child(
-                div()
-                    .px(px(8.))
-                    .pt(px(4.))
-                    .pb(px(2.))
-                    .text_size(px(12.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(palette.fg_muted)
-                    .child("Switch task"),
-            );
-            rows = rows.child(
-                h_flex()
-                    .id("timer-drop-none")
-                    .w_full()
-                    .h(px(36.))
-                    .px(px(12.))
-                    .rounded(px(8.))
-                    .items_center()
-                    .justify_between()
-                    .cursor_pointer()
-                    .bg(if is_none {
-                        palette.primary
-                    } else {
-                        palette.bg_background
-                    })
-                    .when(!is_none, |d| d.hover(|s| s.bg(palette.bg_muted)))
-                    .on_click(move |_, _, cx| {
-                        model_no_task.update(cx, |m, cx| m.select_active_task(None, cx));
-                    })
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(if is_none {
-                                gpui::FontWeight::MEDIUM
-                            } else {
-                                gpui::FontWeight::NORMAL
-                            })
-                            .text_color(if is_none {
-                                palette.primary_fg
-                            } else {
-                                palette.fg_secondary
-                            })
-                            .child("No task · Free focus"),
-                    ),
-            );
+            let card_bg_rgb = if palette.is_dark {
+                (28, 26, 24)
+            } else {
+                (245, 242, 236)
+            };
+            let mut rows = v_flex()
+                .id("timer-task-picker-list")
+                .w_full()
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .gap(px(4.))
+                .pb(px(2.))
+                .child(
+                    h_flex()
+                        .id("timer-drop-none")
+                        .w_full()
+                        .h(px(36.))
+                        .flex_shrink_0()
+                        .px(px(12.))
+                        .rounded(px(8.))
+                        .items_center()
+                        .justify_between()
+                        .cursor_pointer()
+                        .bg(if is_none {
+                            palette.primary
+                        } else {
+                            palette.bg_background
+                        })
+                        .when(!is_none, |d| d.hover(|s| s.bg(palette.bg_muted)))
+                        .on_click(move |_, _, cx| {
+                            model_no_task.update(cx, |m, cx| m.select_active_task(None, cx));
+                        })
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(if is_none {
+                                    gpui::FontWeight::MEDIUM
+                                } else {
+                                    gpui::FontWeight::NORMAL
+                                })
+                                .text_color(if is_none {
+                                    palette.primary_fg
+                                } else {
+                                    palette.fg_secondary
+                                })
+                                .child("No task · Free focus"),
+                        ),
+                );
 
             for (tid, title, dur, hex) in candidates {
                 let is_sel = active_task_id.as_deref() == Some(tid.as_str());
@@ -458,13 +570,15 @@ pub fn render_timer_tab(
                 let dot_col = if is_sel {
                     palette.primary_fg
                 } else {
-                    parse_hex_color(&hex)
+                    let guarded = ensure_contrast_hex(&hex, card_bg_rgb, 3.0, palette.is_dark);
+                    parse_hex_color(&guarded)
                 };
                 rows = rows.child(
                     h_flex()
                         .id(SharedString::from(format!("timer-drop-{}", tid)))
                         .w_full()
                         .h(px(36.))
+                        .flex_shrink_0()
                         .px(px(12.))
                         .rounded(px(8.))
                         .items_center()
@@ -485,11 +599,23 @@ pub fn render_timer_tab(
                         })
                         .child(
                             h_flex()
+                                .flex_1()
+                                .min_w(px(0.))
                                 .gap(px(8.))
                                 .items_center()
-                                .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(dot_col))
                                 .child(
                                     div()
+                                        .w(px(8.))
+                                        .h(px(8.))
+                                        .flex_shrink_0()
+                                        .rounded_full()
+                                        .bg(dot_col),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .truncate()
                                         .text_size(px(13.))
                                         .font_weight(if is_sel {
                                             gpui::FontWeight::MEDIUM
@@ -526,16 +652,27 @@ pub fn render_timer_tab(
 
             this.child(
                 liquid_glass_card(palette, 12.0)
+                    .occlude()
                     .absolute()
                     .left(px(pad_x))
                     .top(px(
                         (if compact_h { 62. } else { 68. }) + (1.0 - drop_t) * -6.0
                     ))
                     .w(px(320.))
-                    .max_h(px(260.))
                     .p(px(8.))
+                    .gap(px(4.))
                     .opacity(drop_t.clamp(0.0, 1.0))
-                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .px(px(8.))
+                            .pt(px(4.))
+                            .pb(px(2.))
+                            .text_size(px(12.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.fg_muted)
+                            .child("Switch task"),
+                    )
                     .child(rows),
             )
         })

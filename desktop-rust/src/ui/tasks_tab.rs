@@ -8,7 +8,9 @@ use gpui_base::{h_flex, input::InputState, v_flex, Input};
 use crate::data::models::SubtaskItem;
 use crate::ui::components::{apple_checkbox, pill_button, ButtonSize, ButtonVariant};
 use crate::ui::model::FocusModel;
-use crate::ui::state::{ActiveModal, ConfirmAction, TaskViewFilter};
+use crate::ui::state::{
+    ensure_contrast_hex, ActiveModal, ConfirmAction, TaskViewFilter, GENERAL_CATEGORY_HEX,
+};
 use crate::ui::theme::{parse_hex_color, rgba_u8, with_alpha, FocusPalette};
 
 pub struct TasksInputs {
@@ -234,6 +236,18 @@ pub fn render_tasks_tab(
         );
     }
 
+    let card_bg_rgb = if palette.is_dark {
+        (28_u8, 26_u8, 24_u8)
+    } else {
+        (245_u8, 242_u8, 236_u8)
+    };
+    let mut proj_scroll = v_flex()
+        .id("tasks-projects-scroll")
+        .w_full()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .gap(px(2.));
     for (p_idx, (pid, pname, phex)) in active_projects.iter().enumerate() {
         let is_sel = cur_filter == TaskViewFilter::Project(p_idx);
         let cnt = view
@@ -243,15 +257,23 @@ pub fn render_tasks_tab(
             .map(|(_, c)| *c)
             .unwrap_or(0);
         let m_pclick = model.clone();
-        sidebar = sidebar.child(
+        let dot_col = if is_sel {
+            palette.primary_fg
+        } else {
+            let guarded = ensure_contrast_hex(phex, card_bg_rgb, 3.0, palette.is_dark);
+            parse_hex_color(&guarded)
+        };
+        proj_scroll = proj_scroll.child(
             h_flex()
                 .id(SharedString::from(format!("tasks-proj-{}", pid)))
                 .w_full()
                 .h(px(32.))
+                .flex_shrink_0()
                 .px(px(12.))
                 .rounded(px(8.))
                 .items_center()
                 .justify_between()
+                .gap(px(8.))
                 .cursor_pointer()
                 .bg(if is_sel {
                     palette.primary
@@ -267,15 +289,23 @@ pub fn render_tasks_tab(
                 })
                 .child(
                     h_flex()
+                        .flex_1()
+                        .min_w(px(0.))
                         .gap(px(8.))
                         .items_center()
-                        .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(if is_sel {
-                            palette.primary_fg
-                        } else {
-                            parse_hex_color(phex)
-                        }))
                         .child(
                             div()
+                                .w(px(8.))
+                                .h(px(8.))
+                                .flex_shrink_0()
+                                .rounded_full()
+                                .bg(dot_col),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .truncate()
                                 .text_size(px(13.))
                                 .font_weight(if is_sel {
                                     gpui::FontWeight::MEDIUM
@@ -292,6 +322,7 @@ pub fn render_tasks_tab(
                 )
                 .child(
                     div()
+                        .flex_shrink_0()
                         .text_size(px(12.))
                         .text_color(if is_sel {
                             with_alpha(palette.primary_fg, 0.72)
@@ -302,6 +333,7 @@ pub fn render_tasks_tab(
                 ),
         );
     }
+    sidebar = sidebar.child(proj_scroll);
 
     // =========================================================================
     // Column 2: QueueCard (8px Add task bar + 10px Task rows + Empty state)
@@ -351,7 +383,10 @@ pub fn render_tasks_tab(
         } else {
             proj_info
                 .as_ref()
-                .map(|(_, hex)| parse_hex_color(hex))
+                .map(|(_, hex)| {
+                    let g = ensure_contrast_hex(hex, card_bg_rgb, 3.0, palette.is_dark);
+                    parse_hex_color(&g)
+                })
                 .unwrap_or(palette.fg_muted)
         };
 
@@ -364,6 +399,7 @@ pub fn render_tasks_tab(
                 .id(SharedString::from(format!("task-row-{}", tid)))
                 .w_full()
                 .h(px(row_h))
+                .flex_shrink_0()
                 .px(px(16.))
                 .rounded(px(10.))
                 .bg(if is_sel {
@@ -622,7 +658,10 @@ pub fn render_tasks_tab(
         };
         let insp_dot = proj_info
             .as_ref()
-            .map(|(_, hex)| parse_hex_color(hex))
+            .map(|(_, hex)| {
+                let g = ensure_contrast_hex(hex, card_bg_rgb, 3.0, palette.is_dark);
+                parse_hex_color(&g)
+            })
             .unwrap_or(palette.fg_muted);
 
         // Duration presets (6px radius)
@@ -734,7 +773,14 @@ pub fn render_tasks_tab(
             format!("Subtasks · {} of {}", done_subs, subtasks.len())
         };
 
-        let mut sub_list = v_flex().w_full().gap(px(8.));
+        let mut sub_list = v_flex()
+            .id("tasks-subtasks-scroll")
+            .w_full()
+            .flex_1()
+            .min_h(px(64.))
+            .overflow_y_scroll()
+            .pr(px(4.))
+            .gap(px(8.));
         for (s_idx, st) in subtasks.iter().enumerate() {
             let sid = st.id.clone();
             let m_sub = model.clone();
@@ -742,6 +788,8 @@ pub fn render_tasks_tab(
             let cur_subs = subtasks.clone();
             sub_list = sub_list.child(
                 h_flex()
+                    .w_full()
+                    .flex_shrink_0()
                     .gap(px(8.))
                     .items_center()
                     .child(apple_checkbox(
@@ -762,6 +810,8 @@ pub fn render_tasks_tab(
                     ))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w(px(0.))
                             .text_size(px(if compact_w { 12. } else { 13. }))
                             .text_color(if st.completed {
                                 palette.fg_muted
@@ -769,6 +819,116 @@ pub fn render_tasks_tab(
                                 palette.fg_primary
                             })
                             .child(st.title.clone()),
+                    ),
+            );
+        }
+
+        // Project/Category selector chips
+        let mut proj_chips = h_flex().w_full().flex_wrap().gap(px(5.));
+        let is_gen = t.project_id.is_none();
+        let m_gen = model.clone();
+        let tid_gen = tid.clone();
+        let gen_dot = if is_gen {
+            palette.primary_fg
+        } else {
+            let g = ensure_contrast_hex(GENERAL_CATEGORY_HEX, card_bg_rgb, 3.0, palette.is_dark);
+            parse_hex_color(&g)
+        };
+        proj_chips = proj_chips.child(
+            h_flex()
+                .id("insp-proj-general")
+                .h(px(26.))
+                .px(px(9.))
+                .rounded(px(6.))
+                .gap(px(5.))
+                .items_center()
+                .cursor_pointer()
+                .bg(if is_gen {
+                    palette.primary
+                } else {
+                    palette.bg_background
+                })
+                .border_1()
+                .border_color(if is_gen {
+                    palette.primary
+                } else {
+                    palette.border
+                })
+                .when(!is_gen, |d| d.hover(|s| s.bg(palette.bg_muted)))
+                .on_click(move |_, _, cx| {
+                    m_gen.update(cx, |m, cx| m.set_task_project(&tid_gen, None, cx));
+                })
+                .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(gen_dot))
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .font_weight(if is_gen {
+                            gpui::FontWeight::MEDIUM
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
+                        .text_color(if is_gen {
+                            palette.primary_fg
+                        } else {
+                            palette.fg_secondary
+                        })
+                        .child("General"),
+                ),
+        );
+        for (pid, pname, phex) in &active_projects {
+            let is_cur = t.project_id.as_deref() == Some(pid.as_str());
+            let m_set_proj = model.clone();
+            let tid_p = tid.clone();
+            let pid_p = pid.clone();
+            let p_dot = if is_cur {
+                palette.primary_fg
+            } else {
+                let g = ensure_contrast_hex(phex, card_bg_rgb, 3.0, palette.is_dark);
+                parse_hex_color(&g)
+            };
+            proj_chips = proj_chips.child(
+                h_flex()
+                    .id(SharedString::from(format!("insp-proj-{}", pid)))
+                    .h(px(26.))
+                    .px(px(9.))
+                    .rounded(px(6.))
+                    .gap(px(5.))
+                    .items_center()
+                    .cursor_pointer()
+                    .bg(if is_cur {
+                        palette.primary
+                    } else {
+                        palette.bg_background
+                    })
+                    .border_1()
+                    .border_color(if is_cur {
+                        palette.primary
+                    } else {
+                        palette.border
+                    })
+                    .when(!is_cur, |d| d.hover(|s| s.bg(palette.bg_muted)))
+                    .on_click(move |_, _, cx| {
+                        m_set_proj.update(cx, |m, cx| {
+                            m.set_task_project(&tid_p, Some(pid_p.clone()), cx);
+                        });
+                    })
+                    .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(p_dot))
+                    .child(
+                        div()
+                            .max_w(px(110.))
+                            .truncate()
+                            .text_size(px(11.5))
+                            .font_weight(if is_cur {
+                                gpui::FontWeight::MEDIUM
+                            } else {
+                                gpui::FontWeight::NORMAL
+                            })
+                            .text_color(if is_cur {
+                                palette.primary_fg
+                            } else {
+                                palette.fg_secondary
+                            })
+                            .child(pname.clone()),
                     ),
             );
         }
@@ -801,6 +961,17 @@ pub fn render_tasks_tab(
                                     .child(insp_meta),
                             ),
                     ),
+            )
+            .child(
+                v_flex()
+                    .gap(px(5.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(palette.fg_secondary)
+                            .child("Project"),
+                    )
+                    .child(proj_chips),
             )
             .child(div().w_full().h(px(1.)).bg(palette.border))
             .child(

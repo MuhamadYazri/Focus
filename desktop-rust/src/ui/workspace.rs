@@ -954,9 +954,9 @@ impl Render for WorkspaceView {
                 root = root.child(
                     div()
                         .absolute()
-                        .bottom(px(16.))
-                        .left(px(0.))
-                        .right(px(0.))
+                        .left(px(full_left))
+                        .top(px(full_top + full_h - 56.0))
+                        .w(px(full_w))
                         .flex()
                         .justify_center()
                         .child(
@@ -1100,15 +1100,57 @@ impl Render for WorkspaceView {
                         .read(cx)
                         .sync_server_state
                         .pending_review_snapshot();
-                    let count = snap.as_ref().map(|s| s.diffs.len()).unwrap_or(0);
+                    let diffs = snap.as_ref().map(|s| s.diffs.clone()).unwrap_or_default();
+                    let count = diffs.len();
+                    let mut diff_list = v_flex()
+                        .id("sync-review-scroll")
+                        .w_full()
+                        .max_h(px(220.))
+                        .overflow_y_scroll()
+                        .gap(px(6.));
+                    for (idx, d) in diffs.iter().enumerate() {
+                        let status_str = format!("{} ↔ {}", d.desktop.label, d.android.label);
+                        diff_list = diff_list.child(
+                            h_flex()
+                                .id(SharedString::from(format!("sync-diff-row-{}", idx)))
+                                .w_full()
+                                .flex_shrink_0()
+                                .px(px(10.))
+                                .py(px(7.))
+                                .rounded(px(8.))
+                                .bg(palette.bg_background)
+                                .border_1()
+                                .border_color(palette.border)
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .truncate()
+                                        .text_size(px(12.5))
+                                        .text_color(palette.fg_primary)
+                                        .child(d.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(px(11.))
+                                        .text_color(palette.fg_muted)
+                                        .child(status_str),
+                                ),
+                        );
+                    }
                     liquid_glass_card(palette, 18.0)
-                        .w(px(420.))
+                        .w(px(440.))
                         .p(px(22.))
                         .flex()
                         .flex_col()
-                        .gap(px(14.))
+                        .gap(px(12.))
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .text_size(px(17.))
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(palette.fg_primary)
@@ -1116,14 +1158,17 @@ impl Render for WorkspaceView {
                         )
                         .child(
                             div()
-                                .text_size(px(13.5))
+                                .flex_shrink_0()
+                                .text_size(px(13.))
                                 .text_color(palette.fg_secondary)
                                 .child(
                                 "Review incoming Android sync changes or keep local desktop state.",
                             ),
                         )
+                        .when(!diffs.is_empty(), |card| card.child(diff_list))
                         .child(
                             h_flex()
+                                .flex_shrink_0()
                                 .w_full()
                                 .justify_end()
                                 .gap(px(10.))
@@ -1147,8 +1192,12 @@ impl Render for WorkspaceView {
 
             root = root.child(
                 div()
+                    .occlude()
                     .absolute()
-                    .inset_0()
+                    .left(px(full_left))
+                    .top(px(full_top))
+                    .w(px(full_w))
+                    .h(px(full_h))
                     .bg(with_alpha(hsla(0., 0., 0., 1.), 0.35))
                     .flex()
                     .items_center()

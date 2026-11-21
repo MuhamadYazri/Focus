@@ -93,7 +93,7 @@ pub fn render_settings_tab(
         || !SHORT_BREAK_PRESETS.contains(&settings.short_break_duration)
         || !LONG_BREAK_PRESETS.contains(&settings.long_break_duration)
         || !LONG_BREAK_INTERVAL_PRESETS.contains(&settings.long_break_interval);
-    let fill_bento = !stack_vertical && !any_custom_open;
+    let fill_bento = !stack_vertical && !any_custom_open && vh >= 740.0;
 
     let mut goal_pills = h_flex().gap(px(5.)).flex_wrap();
     for &p in &DAILY_GOAL_PRESETS {
@@ -910,6 +910,7 @@ pub fn render_settings_tab(
         .child(if stack_vertical {
             v_flex()
                 .w_full()
+                .flex_shrink_0()
                 .gap(px(gap))
                 .child(timer_card)
                 .child(sync_card)
@@ -918,6 +919,7 @@ pub fn render_settings_tab(
             h_flex()
                 .w_full()
                 .when(fill_bento, |r| r.flex_1())
+                .when(!fill_bento, |r| r.flex_shrink_0())
                 .items_stretch()
                 .gap(px(gap))
                 .child(timer_card)
@@ -927,6 +929,7 @@ pub fn render_settings_tab(
         .child(if stack_vertical {
             v_flex()
                 .w_full()
+                .flex_shrink_0()
                 .gap(px(gap))
                 .child(audio_shortcuts_card)
                 .child(automation_card)
@@ -935,6 +938,7 @@ pub fn render_settings_tab(
             h_flex()
                 .w_full()
                 .when(fill_bento, |r| r.flex_1())
+                .when(!fill_bento, |r| r.flex_shrink_0())
                 .items_stretch()
                 .gap(px(gap))
                 .child(audio_shortcuts_card)

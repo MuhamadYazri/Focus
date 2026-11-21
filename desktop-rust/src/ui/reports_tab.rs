@@ -8,13 +8,13 @@ use gpui::{
 use gpui_base::{h_flex, spring, v_flex, Spring};
 
 use crate::ui::components::{
-    disabled_pill_button, pill_button, segmented_pills, ButtonSize, ButtonVariant,
+    disabled_pill_button, liquid_glass_card, pill_button, segmented_pills, ButtonSize,
+    ButtonVariant,
 };
 use crate::ui::model::FocusModel;
 use crate::ui::state::{
     compute_chart_card_height, ensure_contrast_hex, format_hours_compact,
-    group_categories_with_limit, largest_remainder_percentages, stack_segment_heights_clamped,
-    ReportPeriod, OTHER_CATEGORY_HEX,
+    largest_remainder_percentages, stack_segment_heights_clamped, ReportPeriod, OTHER_CATEGORY_HEX,
 };
 use crate::ui::theme::{parse_hex_color, rgba_u8, with_alpha, FocusPalette};
 
@@ -56,20 +56,30 @@ pub fn render_reports_tab(
     };
 
     // E8: Arc<CachedReportView> avoids deep-cloning 10k+ session aggregates on render/hover.
-    let (report, period, offset, anim_gen, daily_goal_hours, hover_bar, hover_cell, scroll_handle) =
-        model.update(cx, |m, _| {
-            let report = m.get_or_build_report_view();
-            (
-                report,
-                m.report_period,
-                m.report_offset,
-                m.report_anim_gen,
-                m.cached_settings.daily_goal_hours,
-                m.report_hover_bar.clone(),
-                m.report_hover_cell.clone(),
-                m.report_scroll.clone(),
-            )
-        });
+    let (
+        report,
+        period,
+        offset,
+        anim_gen,
+        daily_goal_hours,
+        hover_bar,
+        hover_cell,
+        other_open,
+        scroll_handle,
+    ) = model.update(cx, |m, _| {
+        let report = m.get_or_build_report_view();
+        (
+            report,
+            m.report_period,
+            m.report_offset,
+            m.report_anim_gen,
+            m.cached_settings.daily_goal_hours,
+            m.report_hover_bar.clone(),
+            m.report_hover_cell.clone(),
+            m.report_other_open,
+            m.report_scroll.clone(),
+        )
+    });
 
     let period_idx = match period {
         ReportPeriod::Daily => 0,
@@ -171,7 +181,13 @@ pub fn render_reports_tab(
     } else {
         88.0_f32
     };
-    let bottom_card_h = if vh < 680.0 { 124.0_f32 } else { 142.0_f32 };
+    let bottom_card_h = if vh < 680.0 {
+        148.0_f32
+    } else if vh < 820.0 {
+        172.0_f32
+    } else {
+        196.0_f32
+    };
     let nav_h = if wrap_nav_row { 76.0_f32 } else { 42.0_f32 };
     let all_time_extra = if report.all_time_range_text.is_some() {
         20.0_f32
@@ -353,11 +369,17 @@ pub fn render_reports_tab(
         );
     }
 
-    let max_cat_rows = if vh < 720.0 { 3 } else { 4 };
-    let synced_cats = group_categories_with_limit(&report.cat_stats, max_cat_rows);
+    let total_cat_mins = report.total_cat_mins.max(0);
+    let all_cat_mins: Vec<i32> = report.cat_stats.iter().map(|(_, _, m)| *m).collect();
+    let all_cat_pcts = largest_remainder_percentages(&all_cat_mins);
 
-    let mut legend_row = h_flex().items_center().gap(px(10.));
-    for (cname, chex, _) in &synced_cats {
+    let legend_cats: Vec<&(String, String, i32)> = if report.cat_stats.len() > 4 {
+        report.cat_stats[..3].iter().collect()
+    } else {
+        report.cat_stats.iter().collect()
+    };
+    let mut legend_row = h_flex().items_center().gap(px(10.)).flex_wrap();
+    for (cname, chex, _) in legend_cats {
         legend_row = legend_row.child(
             h_flex()
                 .items_center()
@@ -379,9 +401,116 @@ pub fn render_reports_tab(
                 ),
         );
     }
+    let extra_cat_count = report.cat_stats.len().saturating_sub(3);
+    if report.cat_stats.len() > 4 {
+        let m_other = model.clone();
+        legend_row = legend_row.child(
+            div()
+                .id("reports-other-legend-pill")
+                .px(px(6.))
+                .py(px(2.))
+                .rounded(px(5.))
+                .bg(if other_open {
+                    palette.primary
+                } else {
+                    palette.bg_background
+                })
+                .border_1()
+                .border_color(if other_open {
+                    palette.primary
+                } else {
+                    palette.border
+                })
+                .cursor_pointer()
+                .text_size(px(11.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(if other_open {
+                    palette.primary_fg
+                } else {
+                    palette.fg_secondary
+                })
+                .on_click(move |_, _, cx| {
+                    m_other.update(cx, |m, cx| {
+                        m.report_other_open = !m.report_other_open;
+                        cx.notify();
+                    });
+                })
+                .child(format!("+{} Other", extra_cat_count)),
+        );
+    }
+
+    let other_popover = if other_open && report.cat_stats.len() > 4 {
+        let mut pop_list = v_flex()
+            .id("reports-other-popover-list")
+            .w_full()
+            .max_h(px(136.))
+            .overflow_y_scroll()
+            .gap(px(5.));
+        for ((name, hex, mins), pct) in report.cat_stats.iter().zip(all_cat_pcts.iter()).skip(3) {
+            pop_list = pop_list.child(
+                h_flex()
+                    .w_full()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .gap(px(6.))
+                            .items_center()
+                            .child(
+                                div()
+                                    .w(px(7.))
+                                    .h(px(7.))
+                                    .flex_shrink_0()
+                                    .rounded_full()
+                                    .bg(resolve_cat_color(hex)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_size(px(11.5))
+                                    .text_color(palette.fg_primary)
+                                    .child(name.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.5))
+                            .text_color(palette.fg_secondary)
+                            .child(format!("{} · {}%", format_hours_compact(*mins), pct)),
+                    ),
+            );
+        }
+        Some(
+            liquid_glass_card(palette, 10.0)
+                .occlude()
+                .absolute()
+                .top(px(42.))
+                .right(px(card_pad))
+                .w(px(230.))
+                .p(px(10.))
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.fg_muted)
+                        .child("Other categories"),
+                )
+                .child(pop_list),
+        )
+    } else {
+        None
+    };
 
     // =========================================================================
-    // HeatmapCard ("Activity"): Responsive square sizing
+    // HeatmapCard ("Activity"): GitHub-style 16-week x 7-day horizontal grid
     // =========================================================================
     let heat_shades = if palette.is_dark {
         [
@@ -400,68 +529,72 @@ pub fn render_reports_tab(
             palette.fg_primary,
         ]
     };
-    let h_gap = if compact_w { 4.0_f32 } else { 6.0_f32 };
+    let h_gap = if compact_w { 3.0_f32 } else { 4.0_f32 };
     let gutter_w = 28.0_f32;
     let heat_card_w = if stack_vertical {
         (vw - 48.0).max(260.0)
     } else {
         ((vw - 48.0 - gap) * 0.38).max(240.0)
     };
-    let wrap_heat_legend = heat_card_w < 240.0;
-    let heat_header_h = if wrap_heat_legend { 50.0 } else { 34.0 };
+    let wrap_heat_legend = heat_card_w < 260.0;
     let heat_card_h = if stack_vertical {
-        260.0_f32
+        240.0_f32
     } else {
         chart_card_h
     };
-    let avail_heat_w = (heat_card_w - card_pad * 2.0 - gutter_w - h_gap * 7.0).max(98.0);
-    let avail_heat_h =
-        (heat_card_h - card_pad * 2.0 - heat_header_h - 16.0 - 16.0 - h_gap * 4.0).max(55.0);
-    let cell_sz = (avail_heat_w / 7.0)
-        .min(avail_heat_h / 5.0)
-        .clamp(12.0, 44.0)
-        .floor();
 
-    let wd_labels = if cell_sz < 24.0 {
-        ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
-    } else {
-        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    };
-    let mut weekday_hdr = h_flex().gap(px(h_gap)).pl(px(gutter_w + h_gap));
-    for wd in wd_labels {
-        weekday_hdr = weekday_hdr.child(
+    let mut heat_month_row = h_flex().w_full().gap(px(h_gap)).pl(px(gutter_w + h_gap));
+    for marker_opt in &report.heat_month_markers {
+        let lbl = marker_opt.as_deref().unwrap_or("");
+        heat_month_row = heat_month_row.child(
             div()
-                .w(px(cell_sz))
+                .flex_1()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_size(px(10.5))
+                .text_color(palette.fg_muted)
+                .child(lbl.to_string()),
+        );
+    }
+
+    let wd_col_labels = ["Mon", "", "Wed", "", "Fri", "", "Sun"];
+    let mut weekday_gutter = v_flex()
+        .w(px(gutter_w))
+        .h_full()
+        .gap(px(h_gap))
+        .flex_shrink_0();
+    for wd in wd_col_labels {
+        weekday_gutter = weekday_gutter.child(
+            div()
+                .w_full()
+                .flex_1()
+                .min_h(px(8.))
                 .flex()
-                .justify_center()
-                .text_size(px(11.))
+                .items_center()
+                .text_size(px(10.))
                 .text_color(palette.fg_muted)
                 .child(wd),
         );
     }
 
-    let mut heat_grid = v_flex().gap(px(h_gap));
-    for (r_idx, row) in report.heatmap_rows.iter().enumerate() {
-        let marker = report
-            .heat_month_markers
-            .get(r_idx)
-            .and_then(|m| m.as_deref())
-            .unwrap_or("");
-        let mut r_flex = h_flex().items_center().gap(px(h_gap)).child(
-            div()
-                .w(px(gutter_w))
-                .text_size(px(11.))
-                .text_color(palette.fg_muted)
-                .child(marker.to_string()),
-        );
-        for (c_idx, cell) in row.iter().enumerate() {
+    let mut heat_cols = h_flex()
+        .w_full()
+        .flex_1()
+        .min_h(px(0.))
+        .gap(px(h_gap))
+        .child(weekday_gutter);
+
+    for (w_idx, week_col) in report.heatmap_rows.iter().enumerate() {
+        let mut col_flex = v_flex().flex_1().min_w(px(0.)).h_full().gap(px(h_gap));
+        for (d_idx, cell) in week_col.iter().enumerate() {
             let shade_idx = if cell.cell_mins <= 0 {
                 0
             } else if cell.intensity <= 0.25 {
                 1
-            } else if cell.intensity <= 0.50 {
+            } else if cell.intensity <= 0.55 {
                 2
-            } else if cell.intensity <= 0.75 {
+            } else if cell.intensity <= 0.85 {
                 3
             } else {
                 4
@@ -471,10 +604,11 @@ pub fn render_reports_tab(
             let cell_tip = cell.tooltip_text.clone();
 
             let base_cell = div()
-                .id(SharedString::from(format!("heat-cell-{}-{}", r_idx, c_idx)))
-                .w(px(cell_sz))
-                .h(px(cell_sz))
-                .rounded(px(5.));
+                .id(SharedString::from(format!("heat-cell-{}-{}", w_idx, d_idx)))
+                .w_full()
+                .flex_1()
+                .min_h(px(8.))
+                .rounded(px(3.));
 
             let styled_cell = if cell.is_future {
                 base_cell
@@ -504,7 +638,7 @@ pub fn render_reports_tab(
 
             let m_cell_click = model.clone();
             let day_offset = (cell.date - report.key.today).num_days();
-            r_flex = r_flex.child(
+            col_flex = col_flex.child(
                 styled_cell
                     .when(!cell.is_future, |el| {
                         el.cursor_pointer().on_click(move |_, _, cx| {
@@ -523,7 +657,7 @@ pub fn render_reports_tab(
                     }),
             );
         }
-        heat_grid = heat_grid.child(r_flex);
+        heat_cols = heat_cols.child(col_flex);
     }
 
     let mut heat_legend = h_flex().items_center().gap(px(4.)).child(
@@ -542,19 +676,20 @@ pub fn render_reports_tab(
             .child("More"),
     );
 
-    let heat_subtitle = if offset == 0 && period != ReportPeriod::Monthly {
-        "Last 5 weeks".to_string()
+    let heat_subtitle = if let Some(ref tip) = hover_cell {
+        tip.clone()
+    } else if offset == 0 && period != ReportPeriod::Monthly {
+        "Last 16 weeks".to_string()
     } else {
         report.heat_range_label.clone()
     };
 
     // =========================================================================
-    // Bottom Row: CategoryCard & RecentCard
+    // Bottom Row: CategoryCard & RecentCard (full scrollable lists)
     // =========================================================================
-    let total_cat_mins = report.total_cat_mins.max(0);
-    let mut cat_bar = h_flex().w_full().h(px(6.)).gap(px(4.));
+    let mut cat_bar = h_flex().w_full().flex_shrink_0().h(px(6.)).gap(px(4.));
     if total_cat_mins > 0 {
-        for (_, chex, mins) in &synced_cats {
+        for (_, chex, mins) in &report.cat_stats {
             let frac = (*mins as f32 / total_cat_mins as f32).max(0.02);
             cat_bar = cat_bar.child(
                 div()
@@ -575,13 +710,19 @@ pub fn render_reports_tab(
         );
     }
 
-    let cat_mins_slice: Vec<i32> = synced_cats.iter().map(|(_, _, m)| *m).collect();
-    let cat_pcts = largest_remainder_percentages(&cat_mins_slice);
-    let mut cat_col = v_flex().gap(px(if vh < 680.0 { 5. } else { 7. }));
-    for ((name, hex, mins), pct) in synced_cats.iter().zip(cat_pcts.iter()) {
+    let mut cat_col = v_flex()
+        .id("reports-category-scroll")
+        .w_full()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .pr(px(4.))
+        .gap(px(if vh < 680.0 { 5. } else { 7. }));
+    for ((name, hex, mins), pct) in report.cat_stats.iter().zip(all_cat_pcts.iter()) {
         cat_col = cat_col.child(
             h_flex()
                 .w_full()
+                .flex_shrink_0()
                 .items_center()
                 .justify_between()
                 .gap(px(8.))
@@ -595,6 +736,7 @@ pub fn render_reports_tab(
                             div()
                                 .w(px(7.))
                                 .h(px(7.))
+                                .flex_shrink_0()
                                 .rounded_full()
                                 .bg(resolve_cat_color(hex)),
                         )
@@ -609,6 +751,7 @@ pub fn render_reports_tab(
                 )
                 .child(
                     div()
+                        .flex_shrink_0()
                         .text_size(px(if vh < 680.0 { 12. } else { 13. }))
                         .text_color(palette.fg_secondary)
                         .child(format!("{} · {}%", format_hours_compact(*mins), pct)),
@@ -616,11 +759,19 @@ pub fn render_reports_tab(
         );
     }
 
-    let mut recent_col = v_flex().gap(px(if vh < 680.0 { 5. } else { 7. }));
+    let mut recent_col = v_flex()
+        .id("reports-recent-scroll")
+        .w_full()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .pr(px(4.))
+        .gap(px(if vh < 680.0 { 5. } else { 7. }));
     for (name, hex, mins, date_lbl) in &report.recent_sessions {
         recent_col = recent_col.child(
             h_flex()
                 .w_full()
+                .flex_shrink_0()
                 .items_center()
                 .justify_between()
                 .gap(px(8.))
@@ -634,6 +785,7 @@ pub fn render_reports_tab(
                             div()
                                 .w(px(7.))
                                 .h(px(7.))
+                                .flex_shrink_0()
                                 .rounded_full()
                                 .bg(resolve_cat_color(hex)),
                         )
@@ -648,6 +800,7 @@ pub fn render_reports_tab(
                 )
                 .child(
                     div()
+                        .flex_shrink_0()
                         .text_size(px(12.))
                         .text_color(palette.fg_muted)
                         .child(format!("{} · {}", format_hours_compact(*mins), date_lbl)),
@@ -873,6 +1026,7 @@ pub fn render_reports_tab(
     let show_mid_scale = !show_goal_line || (goal_y - mid_y).abs() >= 18.0;
 
     let breakdown_card = v_flex()
+        .relative()
         .when(!stack_vertical, |c| c.flex_grow(0.62).flex_basis(px(0.)))
         .when(stack_vertical, |c| c.w_full())
         .min_w(px(0.))
@@ -888,6 +1042,7 @@ pub fn render_reports_tab(
         .child(
             h_flex()
                 .w_full()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap(px(8.))
@@ -920,7 +1075,7 @@ pub fn render_reports_tab(
                 .flex_1()
                 .flex()
                 .items_end()
-                // Bottom baseline (0h)
+                // Bottom baseline (0m / 0h)
                 .child(
                     div()
                         .absolute()
@@ -938,7 +1093,11 @@ pub fn render_reports_tab(
                         .bottom(px(baseline_y - 6.0))
                         .text_size(px(11.))
                         .text_color(palette.fg_muted)
-                        .child("0h"),
+                        .child(if report.chart_max_mins < 60 {
+                            "0m"
+                        } else {
+                            "0h"
+                        }),
                 )
                 // Mid horizontal gridline (50% of chart_max) when not overlapping goal
                 .when(show_mid_scale, |wrap| {
@@ -1035,7 +1194,8 @@ pub fn render_reports_tab(
                         .items_end()
                         .child(bars_row),
                 ),
-        );
+        )
+        .when_some(other_popover, |card, pop| card.child(pop));
 
     let heatmap_card = v_flex()
         .when(!stack_vertical, |c| c.flex_grow(0.38).flex_basis(px(0.)))
@@ -1052,6 +1212,7 @@ pub fn render_reports_tab(
         .gap(px(8.))
         .child(if wrap_heat_legend {
             v_flex()
+                .flex_shrink_0()
                 .w_full()
                 .gap(px(4.))
                 .child(
@@ -1059,8 +1220,10 @@ pub fn render_reports_tab(
                         .w_full()
                         .items_baseline()
                         .justify_between()
+                        .gap(px(8.))
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .text_size(px(if compact_w { 15. } else { 16. }))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(palette.fg_primary)
@@ -1068,8 +1231,14 @@ pub fn render_reports_tab(
                         )
                         .child(
                             div()
+                                .min_w(px(0.))
+                                .truncate()
                                 .text_size(px(11.))
-                                .text_color(palette.fg_muted)
+                                .text_color(if hover_cell.is_some() {
+                                    palette.fg_primary
+                                } else {
+                                    palette.fg_muted
+                                })
                                 .child(heat_subtitle),
                         ),
                 )
@@ -1077,11 +1246,15 @@ pub fn render_reports_tab(
                 .into_any_element()
         } else {
             h_flex()
+                .flex_shrink_0()
                 .w_full()
                 .items_center()
                 .justify_between()
+                .gap(px(8.))
                 .child(
                     v_flex()
+                        .flex_1()
+                        .min_w(px(0.))
                         .gap(px(1.))
                         .child(
                             div()
@@ -1092,8 +1265,13 @@ pub fn render_reports_tab(
                         )
                         .child(
                             div()
+                                .truncate()
                                 .text_size(px(11.))
-                                .text_color(palette.fg_muted)
+                                .text_color(if hover_cell.is_some() {
+                                    palette.fg_primary
+                                } else {
+                                    palette.fg_muted
+                                })
                                 .child(heat_subtitle),
                         ),
                 )
@@ -1101,35 +1279,13 @@ pub fn render_reports_tab(
                 .into_any_element()
         })
         .child(
-            div()
-                .relative()
+            v_flex()
                 .flex_1()
+                .min_h(px(0.))
                 .w_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
                 .gap(px(4.))
-                .child(weekday_hdr)
-                .child(heat_grid)
-                .when_some(hover_cell, |wrap, tip| {
-                    wrap.child(
-                        div()
-                            .absolute()
-                            .bottom(px(0.))
-                            .right(px(0.))
-                            .px(px(8.))
-                            .py(px(2.))
-                            .rounded(px(5.))
-                            .bg(palette.bg_background)
-                            .border_1()
-                            .border_color(palette.border)
-                            .text_size(px(11.))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(palette.fg_primary)
-                            .child(tip),
-                    )
-                }),
+                .child(heat_month_row)
+                .child(heat_cols),
         );
 
     let category_card = v_flex()
@@ -1147,13 +1303,14 @@ pub fn render_reports_tab(
         .gap(px(8.))
         .child(
             div()
+                .flex_shrink_0()
                 .text_size(px(if compact_w { 15. } else { 16. }))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(palette.fg_primary)
                 .child("By category"),
         )
         .child(cat_bar)
-        .child(if synced_cats.is_empty() {
+        .child(if report.cat_stats.is_empty() {
             div()
                 .text_size(px(12.5))
                 .text_color(palette.fg_muted)

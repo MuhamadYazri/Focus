@@ -636,6 +636,11 @@ pub fn group_categories_with_limit(
     out
 }
 
+/// Parses a task's serialized JSON subtasks list, returning an empty vector on invalid JSON.
+pub fn parse_subtasks(json: &str) -> Vec<SubtaskItem> {
+    serde_json::from_str(json).unwrap_or_default()
+}
+
 pub fn build_report_view(
     key: ReportCacheKey,
     sessions: &[SessionItem],
@@ -1010,18 +1015,27 @@ pub fn build_report_view(
         .max()
         .unwrap_or(0);
     let goal_mins = (daily_goal_hours * 60.0).round() as i32;
-    let max_slot = slots.iter().map(|s| s.total_mins).max().unwrap_or(60);
-    let chart_max_mins = match key.period {
-        ReportPeriod::Weekly => max_slot.max(goal_mins).max(60),
-        ReportPeriod::Daily | ReportPeriod::Monthly | ReportPeriod::All => max_slot.max(60),
+    let max_slot = slots.iter().map(|s| s.total_mins).max().unwrap_or(0);
+    let raw_max = match key.period {
+        ReportPeriod::Weekly => max_slot.max(goal_mins),
+        ReportPeriod::Daily | ReportPeriod::Monthly | ReportPeriod::All => max_slot,
+    };
+    let chart_max_mins = if raw_max <= 12 {
+        15
+    } else if raw_max <= 25 {
+        30
+    } else if raw_max <= 60 {
+        60
+    } else {
+        ((raw_max + 29) / 30) * 30
     };
 
-    // 5x7 Mon–Sun aligned heatmap ending on the Sunday of heat_end_anchor's week.
+    // 16x7 GitHub-style horizontal heatmap (16 week columns left->right, Mon–Sun rows top->bottom).
     // Intensity scales against max(goal_mins, max_cell_mins_in_grid) so days above goal
     // remain distinguishable and goal == 0 still produces a clean max-based gradation.
     let end_sunday = heat_end_anchor
         + Duration::days((6 - heat_end_anchor.weekday().num_days_from_monday()) as i64);
-    let start_heat = end_sunday - Duration::days(34);
+    let start_heat = end_sunday - Duration::days(111);
     let heat_range_label =
         if start_heat.year() != end_sunday.year() || end_sunday.year() != today.year() {
             format!(
@@ -1037,9 +1051,9 @@ pub fn build_report_view(
             )
         };
 
-    let mut raw_cells = Vec::with_capacity(35);
+    let mut raw_cells = Vec::with_capacity(112);
     let mut max_cell_mins_in_grid = 0i32;
-    for idx in 0..35 {
+    for idx in 0..112 {
         let d = start_heat + Duration::days(idx as i64);
         let is_future = d > today;
         let cell_mins: i32 = if is_future {
@@ -1057,21 +1071,21 @@ pub fn build_report_view(
     }
 
     let intensity_denom = goal_mins.max(max_cell_mins_in_grid).max(1) as f32;
-    let mut heatmap_rows = Vec::with_capacity(5);
-    let mut heat_month_markers = Vec::with_capacity(5);
-    let mut prev_row_month: Option<u32> = None;
+    let mut heatmap_rows = Vec::with_capacity(16);
+    let mut heat_month_markers = Vec::with_capacity(16);
+    let mut prev_col_month: Option<u32> = None;
 
-    for r in 0..5 {
-        let mut row = Vec::with_capacity(7);
-        let row_monday = raw_cells[r * 7].0;
-        let row_marker = if prev_row_month != Some(row_monday.month()) {
-            prev_row_month = Some(row_monday.month());
-            Some(row_monday.format("%b").to_string())
+    for w in 0..16 {
+        let mut week_col = Vec::with_capacity(7);
+        let col_monday = raw_cells[w * 7].0;
+        let col_marker = if prev_col_month != Some(col_monday.month()) {
+            prev_col_month = Some(col_monday.month());
+            Some(col_monday.format("%b").to_string())
         } else {
             None
         };
-        for c in 0..7 {
-            let (d, cell_mins, is_today, is_future) = raw_cells[r * 7 + c];
+        for d_idx in 0..7 {
+            let (d, cell_mins, is_today, is_future) = raw_cells[w * 7 + d_idx];
             let intensity = if cell_mins > 0 {
                 (cell_mins as f32 / intensity_denom).clamp(0.0, 1.0)
             } else {
@@ -1086,7 +1100,7 @@ pub fn build_report_view(
                     format_hours_compact(cell_mins)
                 )
             };
-            row.push(CachedHeatmapCell {
+            week_col.push(CachedHeatmapCell {
                 date: d,
                 cell_mins,
                 intensity,
@@ -1095,8 +1109,8 @@ pub fn build_report_view(
                 is_future,
             });
         }
-        heat_month_markers.push(row_marker);
-        heatmap_rows.push(row);
+        heat_month_markers.push(col_marker);
+        heatmap_rows.push(week_col);
     }
 
     // Group categories by Project ID (None -> "General") so same-named projects never collide
@@ -1171,7 +1185,7 @@ pub fn build_report_view(
     });
     let recent_sessions: Vec<(String, String, i32, String)> = sorted_recent
         .into_iter()
-        .take(3)
+        .take(50)
         .map(|(d, s)| {
             let (name, hex) = match s
                 .project_id
@@ -1394,12 +1408,12 @@ mod tests {
         assert_eq!(report.focus_hours_text, "1h 30m");
         assert_eq!(report.sessions_count_text, "1");
         assert_eq!(report.avg_daily_text, "1h 30m");
-        assert_eq!(report.heatmap_rows.len(), 5);
-        // 2026-11-16 is a Monday -> last row, column 0
-        assert_eq!(report.heatmap_rows[4][0].cell_mins, 90);
-        assert!(report.heatmap_rows[4][0].is_today);
-        assert!(!report.heatmap_rows[4][0].is_future);
-        assert!(report.heatmap_rows[4][1].is_future);
+        assert_eq!(report.heatmap_rows.len(), 16);
+        // 2026-11-16 is a Monday -> last week column (15), weekday row 0
+        assert_eq!(report.heatmap_rows[15][0].cell_mins, 90);
+        assert!(report.heatmap_rows[15][0].is_today);
+        assert!(!report.heatmap_rows[15][0].is_future);
+        assert!(report.heatmap_rows[15][1].is_future);
         assert_eq!(report.total_cat_mins, 90);
     }
 
@@ -1446,7 +1460,7 @@ mod tests {
         };
         let report = build_report_view(key, &[], &[]);
         assert_eq!(report.date_range_label, "October 2026");
-        assert_eq!(report.heat_range_label, "Sep 28 – Nov 01");
+        assert_eq!(report.heat_range_label, "Jul 13 – Nov 01");
         assert!(report.heat_month_markers[0].is_some());
     }
 
@@ -1544,8 +1558,8 @@ mod tests {
             &[s1.clone(), s2.clone()],
             &[],
         );
-        assert!((rep_zero.heatmap_rows[4][0].intensity - 0.5).abs() < 0.01);
-        assert!((rep_zero.heatmap_rows[3][6].intensity - 1.0).abs() < 0.01);
+        assert!((rep_zero.heatmap_rows[15][0].intensity - 0.5).abs() < 0.01);
+        assert!((rep_zero.heatmap_rows[14][6].intensity - 1.0).abs() < 0.01);
 
         // Goal = 1h (60m), both days above goal -> max cell (240m) scales them distinctly
         let rep_above = build_report_view(
@@ -1559,7 +1573,7 @@ mod tests {
             &[s1, s2],
             &[],
         );
-        assert!(rep_above.heatmap_rows[3][6].intensity > rep_above.heatmap_rows[4][0].intensity);
+        assert!(rep_above.heatmap_rows[14][6].intensity > rep_above.heatmap_rows[15][0].intensity);
     }
 
     #[test]
@@ -1595,7 +1609,7 @@ mod tests {
         );
         // Sunday Nov 22 is future relative to Monday Nov 16
         assert!(rep.slots[6].tooltip_text.ends_with("Upcoming"));
-        assert!(rep.heatmap_rows[4][6].tooltip_text.ends_with("Upcoming"));
+        assert!(rep.heatmap_rows[15][6].tooltip_text.ends_with("Upcoming"));
     }
 
     #[test]

@@ -1,0 +1,1162 @@
+use std::time::Duration;
+
+use gpui::{
+    canvas, div, hsla, point, prelude::FluentBuilder as _, px, size, BoxShadow, Context,
+    DispatchPhase, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window,
+};
+use gpui_base::{h_flex, spring, transition, v_flex, Easing, Spring, Transition};
+
+use crate::service::timer::TimerMode;
+use crate::ui::components::{
+    external_arrow_icon, liquid_glass_card, pill_button, segmented_pills, ButtonSize, ButtonVariant,
+};
+use crate::ui::mini_overlay::{render_mini_island_content, smoothstep, MiniIslandProps};
+use crate::ui::model::FocusModel;
+use crate::ui::reports_tab::render_reports_tab;
+use crate::ui::settings_tab::render_settings_tab;
+use crate::ui::state::{ActiveModal, ConfirmAction, DesktopTab, ToastKind, UndoAction};
+use crate::ui::tasks_tab::{render_tasks_tab, TasksInputs};
+use crate::ui::theme::{rgba_u8, with_alpha, FocusPalette};
+use crate::ui::timer_tab::render_timer_tab;
+
+pub struct WorkspaceView {
+    model: Entity<FocusModel>,
+    tasks_inputs: Option<TasksInputs>,
+    focus_handle: gpui::FocusHandle,
+    focused_once: bool,
+    mini_hovered: bool,
+    mini_hover_watchdog_active: bool,
+    mini_idle: bool,
+    mini_idle_gen: u64,
+    mini_idle_scheduled_gen: u64,
+    mini_window_shrunk: bool,
+    last_input_region: Option<(i32, i32, i32, i32)>,
+    last_recorded_ws_size: (f32, f32),
+    display_tab: DesktopTab,
+    tab_fading_out: bool,
+    fade_gen: u64,
+    last_seen_switch_gen: u64,
+    bounds_observed: bool,
+    active_monitor: Option<gpui::Bounds<gpui::Pixels>>,
+    virtual_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    last_morph_t: f32,
+}
+
+impl WorkspaceView {
+    pub fn new(model: Entity<FocusModel>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&model, |_, _, cx| cx.notify()).detach();
+        let cur_tab = model.read(cx).current_tab;
+        let switch_gen = model.read(cx).tab_switch_gen;
+        Self {
+            model,
+            tasks_inputs: None,
+            focus_handle: cx.focus_handle(),
+            focused_once: false,
+            mini_hovered: false,
+            mini_hover_watchdog_active: false,
+            mini_idle: false,
+            mini_idle_gen: 0,
+            mini_idle_scheduled_gen: 0,
+            mini_window_shrunk: false,
+            last_input_region: None,
+            last_recorded_ws_size: (1120.0, 740.0),
+            display_tab: cur_tab,
+            tab_fading_out: false,
+            fade_gen: 0,
+            last_seen_switch_gen: switch_gen,
+            bounds_observed: false,
+            active_monitor: None,
+            virtual_bounds: None,
+            last_morph_t: 1.0,
+        }
+    }
+
+    fn sync_virtual_window_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(snap) = crate::ui::app::query_x11_monitor_snapshot(window) else {
+            return;
+        };
+        let v_bounds = crate::ui::app::virtual_desktop_bounds(&snap.monitors, snap.window_bounds);
+        self.virtual_bounds = Some(v_bounds);
+        if self.active_monitor.is_none() {
+            let initial_mon = snap
+                .pointer_global
+                .and_then(|(rx, ry)| {
+                    crate::ui::app::monitor_containing_point(&snap.monitors, rx, ry)
+                })
+                .or_else(|| snap.monitors.first().copied());
+            if let Some(mon) = initial_mon {
+                self.active_monitor = Some(mon);
+                let mw: f32 = mon.size.width.into();
+                let mh: f32 = mon.size.height.into();
+                self.last_recorded_ws_size = (mw, mh);
+                self.model
+                    .update(cx, |m, _| m.last_workspace_size = mon.size);
+            }
+        }
+        if crate::ui::app::bounds_differ(snap.window_bounds, v_bounds) {
+            crate::ui::app::set_x11_window_bounds(window, v_bounds);
+        }
+    }
+}
+
+impl Render for WorkspaceView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.focused_once {
+            self.focused_once = true;
+            window.focus(&self.focus_handle, cx);
+        }
+        if self.virtual_bounds.is_none() {
+            self.sync_virtual_window_bounds(window, cx);
+        }
+        if !self.bounds_observed {
+            self.bounds_observed = true;
+            cx.observe_window_bounds(window, |this, window, cx| {
+                this.sync_virtual_window_bounds(window, cx);
+            })
+            .detach();
+        }
+        if self.tasks_inputs.is_none() {
+            self.tasks_inputs = Some(TasksInputs::new(window, cx));
+        }
+
+        let (
+            cur_tab,
+            switch_gen,
+            is_dark,
+            strict_running,
+            active_modal,
+            active_toast,
+            time_left,
+            total_secs,
+            is_running,
+            timer_mode,
+            active_title,
+            is_mini_mode,
+            mini_pos,
+            mini_drag_anchor,
+            last_workspace_size,
+        ) = {
+            let m = self.model.read(cx);
+            let total_secs = m
+                .current_mode_total_seconds()
+                .max(m.timer_state.time_left)
+                .max(1) as f32;
+            (
+                m.current_tab,
+                m.tab_switch_gen,
+                m.cached_settings.is_dark_theme,
+                m.cached_settings.strict_mode && m.timer_state.is_running,
+                m.active_modal.clone(),
+                m.active_toast.clone(),
+                m.timer_state.time_left,
+                total_secs,
+                m.timer_state.is_running,
+                m.timer_state.mode,
+                m.timer_state.active_task.as_ref().map(|t| t.title.clone()),
+                m.is_mini_mode,
+                m.mini_pos,
+                m.mini_drag_anchor,
+                m.last_workspace_size,
+            )
+        };
+
+        let title = if is_running || time_left > 0 {
+            let ctx_name = active_title.as_deref().unwrap_or("Focus");
+            format!(
+                "{:02}:{:02} · {} — Focus",
+                time_left / 60,
+                time_left % 60,
+                ctx_name
+            )
+        } else {
+            "Focus".to_string()
+        };
+        window.set_window_title(&title);
+
+        if switch_gen != self.last_seen_switch_gen {
+            self.last_seen_switch_gen = switch_gen;
+            if self.display_tab != cur_tab {
+                self.tab_fading_out = true;
+                self.fade_gen = self.fade_gen.wrapping_add(1);
+            }
+        }
+
+        let tab_opacity = if self.tab_fading_out {
+            let out_t = transition(
+                SharedString::from(format!("tab-fade-out-{}", self.fade_gen)),
+                1.0_f32,
+                Transition::new(Duration::from_millis(140)).easing(Easing::EaseIn),
+                window,
+                cx,
+            );
+            if out_t >= 0.99 {
+                self.tab_fading_out = false;
+                self.display_tab = cur_tab;
+                self.fade_gen = self.fade_gen.wrapping_add(1);
+                0.0
+            } else {
+                (1.0 - out_t).clamp(0.0, 1.0)
+            }
+        } else {
+            transition(
+                SharedString::from(format!("tab-fade-in-{}", self.fade_gen)),
+                1.0_f32,
+                Transition::new(Duration::from_millis(200)).easing(Easing::EaseOut),
+                window,
+                cx,
+            )
+            .clamp(0.0, 1.0)
+        };
+
+        let viewport = window.viewport_size();
+        let vw: f32 = viewport.width.into();
+        let vh: f32 = viewport.height.into();
+        let virtual_bounds = self
+            .virtual_bounds
+            .unwrap_or_else(|| gpui::Bounds::new(point(px(0.), px(0.)), viewport));
+        let virtual_w = f32::from(virtual_bounds.size.width).max(600.0);
+        let virtual_h = f32::from(virtual_bounds.size.height).max(400.0);
+        let active_mon = self.active_monitor.unwrap_or_else(|| {
+            gpui::Bounds::new(
+                point(px(0.), px(0.)),
+                size(
+                    px(if vw >= 600.0 {
+                        vw
+                    } else {
+                        last_workspace_size.width.into()
+                    }),
+                    px(if vh >= 400.0 {
+                        vh
+                    } else {
+                        last_workspace_size.height.into()
+                    }),
+                ),
+            )
+        });
+        let full_left: f32 = active_mon.origin.x.into();
+        let full_top: f32 = active_mon.origin.y.into();
+        let mut full_w: f32 = active_mon.size.width.into();
+        let mut full_h: f32 = active_mon.size.height.into();
+        if (self.last_recorded_ws_size.0 - full_w).abs()
+            + (self.last_recorded_ws_size.1 - full_h).abs()
+            > 1.0
+        {
+            self.last_recorded_ws_size = (full_w, full_h);
+            self.model
+                .update(cx, |m, _| m.last_workspace_size = active_mon.size);
+        }
+        let compact_w = full_w < 960.0;
+        let pad_x = if compact_w { 24.0_f32 } else { 32.0_f32 };
+
+        let palette = FocusPalette::for_dark(is_dark);
+        let prog = (1.0 - (time_left as f32 / total_secs)).clamp(0.0, 1.0);
+
+        let display_label = match &active_title {
+            Some(t) => crate::ui::state::truncate_chars(t, 15),
+            None => match timer_mode {
+                TimerMode::Work => "Focus".to_string(),
+                TimerMode::ShortBreak => "Short Break".to_string(),
+                TimerMode::LongBreak => "Long Break".to_string(),
+            },
+        };
+        let mini_time_text = format!("{:02}:{:02}", time_left / 60, time_left % 60);
+        let rest_w = (70.0 + display_label.chars().count() as f32 * 7.6 + 52.0).clamp(192.0, 290.0);
+        let mini_accent = match timer_mode {
+            TimerMode::Work => palette.primary,
+            TimerMode::ShortBreak | TimerMode::LongBreak => palette.emerald,
+        };
+
+        let morph_target = if is_mini_mode { 0.0_f32 } else { 1.0_f32 };
+        let morph_t = spring(
+            "ws-shape-morph",
+            morph_target,
+            Spring::new(Duration::from_millis(340)).with_damping(0.82),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+
+        self.last_morph_t = morph_t;
+
+        if (morph_t - morph_target).abs() > 0.002 {
+            window.request_animation_frame();
+        }
+        let mut mini_pos = mini_pos;
+        let mut mini_drag_anchor = mini_drag_anchor;
+        if is_mini_mode {
+            if let Some((sx, sy, scx, sty)) = mini_drag_anchor {
+                window.request_animation_frame();
+                if let Some(snap) = crate::ui::app::query_x11_monitor_snapshot(window) {
+                    if !snap.button1_pressed {
+                        mini_drag_anchor = None;
+                        self.model.update(cx, |m, _| m.mini_drag_anchor = None);
+                    } else if let Some((rx, ry)) = snap.pointer_global {
+                        let new_cx = (rx + (scx - sx)).clamp(8.0, (virtual_w - 8.0).max(8.0));
+                        let new_ty = (ry + (sty - sy)).clamp(8.0, (virtual_h - 8.0).max(8.0));
+                        mini_pos = Some((new_cx, new_ty));
+                        if let Some(mon) =
+                            crate::ui::app::monitor_containing_point(&snap.monitors, new_cx, new_ty)
+                        {
+                            self.active_monitor = Some(mon);
+                            full_w = mon.size.width.into();
+                            full_h = mon.size.height.into();
+                            self.last_recorded_ws_size = (full_w, full_h);
+                            self.model.update(cx, |m, _| {
+                                m.mini_pos = mini_pos;
+                                m.last_workspace_size = mon.size;
+                            });
+                        } else {
+                            self.model.update(cx, |m, _| {
+                                m.mini_pos = mini_pos;
+                            });
+                        }
+                    }
+                }
+            }
+        } else if mini_drag_anchor.is_some() {
+            mini_drag_anchor = None;
+            self.model.update(cx, |m, _| m.mini_drag_anchor = None);
+        }
+
+        let is_dragging_mini = is_mini_mode && mini_drag_anchor.is_some();
+        if is_dragging_mini {
+            self.mini_hovered = true;
+        }
+        let expand_target = if is_mini_mode && (self.mini_hovered || is_dragging_mini) {
+            1.0_f32
+        } else {
+            0.0_f32
+        };
+        let expand_spring = if expand_target > 0.5 {
+            Spring::new(Duration::from_millis(340)).with_damping(0.82)
+        } else {
+            Spring::new(Duration::from_millis(320)).with_damping(0.85)
+        };
+        let expand_t = spring(
+            "mini-island-expand",
+            expand_target,
+            expand_spring,
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+        if (expand_t - expand_target).abs() > 0.002 {
+            window.request_animation_frame();
+        }
+
+        let final_minute_wake = is_running && time_left <= 60;
+        if !is_mini_mode || self.mini_hovered || is_dragging_mini || final_minute_wake {
+            if self.mini_idle {
+                self.mini_idle = false;
+            }
+            if self.mini_idle_scheduled_gen == self.mini_idle_gen {
+                self.mini_idle_gen = self.mini_idle_gen.wrapping_add(1);
+            }
+        } else if !self.mini_idle
+            && morph_t <= 0.05
+            && self.mini_idle_scheduled_gen != self.mini_idle_gen
+        {
+            self.mini_idle_scheduled_gen = self.mini_idle_gen;
+            let scheduled_gen = self.mini_idle_gen;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+                let _ = this.update(cx, |view, cx| {
+                    let m = view.model.read(cx);
+                    let wake = m.timer_state.is_running && m.timer_state.time_left <= 60;
+                    if view.mini_idle_gen == scheduled_gen
+                        && !view.mini_hovered
+                        && m.mini_drag_anchor.is_none()
+                        && m.is_mini_mode
+                        && !wake
+                    {
+                        view.mini_idle = true;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+
+        let idle_target = if is_mini_mode
+            && !self.mini_hovered
+            && !is_dragging_mini
+            && self.mini_idle
+            && !final_minute_wake
+        {
+            1.0_f32
+        } else {
+            0.0_f32
+        };
+        let idle_spring = if idle_target > 0.5 {
+            Spring::new(Duration::from_millis(380)).with_damping(0.84)
+        } else {
+            Spring::new(Duration::from_millis(300)).with_damping(0.82)
+        };
+        let idle_t =
+            spring("mini-island-idle", idle_target, idle_spring, window, cx).clamp(0.0, 1.0);
+        if (idle_t - idle_target).abs() > 0.002 {
+            window.request_animation_frame();
+        }
+
+        let eff_idle = (idle_t * (1.0 - expand_t)).clamp(0.0, 1.0);
+        let base_w = rest_w + (102.0 - rest_w) * idle_t;
+        let base_h = 42.0 + (34.0 - 42.0) * idle_t;
+        let base_r = 21.0 + (17.0 - 21.0) * idle_t;
+
+        let w_e = smoothstep(0.0, 0.84, expand_t);
+        let h_e = smoothstep(0.18, 1.0, expand_t);
+        let mini_w = base_w + (368.0 - base_w) * w_e;
+        let mini_h = base_h + (104.0 - base_h) * h_e;
+        let mini_r = base_r + (18.0 - base_r) * h_e;
+
+        let (center_x, top_y) = mini_pos.unwrap_or((full_left + full_w * 0.5, full_top + 20.0));
+        let mini_left = (center_x - mini_w * 0.5).clamp(8.0, (virtual_w - mini_w - 8.0).max(8.0));
+        let mini_top = top_y.clamp(8.0, (virtual_h - mini_h - 8.0).max(8.0));
+
+        let w_t = 1.0 - (1.0 - morph_t).powi(2);
+        let h_t = morph_t * morph_t;
+        let shell_w = mini_w + (full_w - mini_w) * w_t;
+        let shell_h = mini_h + (full_h - mini_h) * h_t;
+        let shell_r = (mini_r * (1.0 - h_t)).min(shell_h * 0.5);
+        let shell_top = mini_top + (full_top - mini_top) * h_t;
+        let shell_left = mini_left + (full_left - mini_left) * w_t;
+
+        if is_mini_mode && self.mini_hovered && !is_dragging_mini {
+            let hover_bounds = gpui::Bounds::new(
+                point(px(shell_left - 2.0), px(shell_top - 2.0)),
+                size(px(shell_w + 4.0), px(shell_h + 4.0)),
+            );
+            if crate::ui::app::is_cursor_inside_rect(window, hover_bounds) == Some(false) {
+                self.mini_hovered = false;
+                window.request_animation_frame();
+            } else if !self.mini_hover_watchdog_active {
+                self.mini_hover_watchdog_active = true;
+                cx.spawn(async move |this, cx| loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(60))
+                        .await;
+                    let keep_watching = this
+                        .update(cx, |view, cx| {
+                            if view.mini_hovered && view.model.read(cx).is_mini_mode {
+                                cx.notify();
+                                true
+                            } else {
+                                view.mini_hover_watchdog_active = false;
+                                false
+                            }
+                        })
+                        .unwrap_or(false);
+                    if !keep_watching {
+                        break;
+                    }
+                })
+                .detach();
+            }
+        }
+
+        if is_mini_mode && is_dragging_mini {
+            if self.last_input_region.is_some() {
+                self.last_input_region = None;
+                crate::ui::app::set_window_input_region(window, None);
+            }
+        } else {
+            let (rx, ry, rw, rh) = if is_mini_mode && morph_t <= 0.02 {
+                self.mini_window_shrunk = true;
+                (
+                    (shell_left - 8.0).max(0.0),
+                    (shell_top - 8.0).max(0.0),
+                    shell_w + 16.0,
+                    shell_h + 16.0,
+                )
+            } else {
+                self.mini_window_shrunk = false;
+                (shell_left.max(0.0), shell_top.max(0.0), shell_w, shell_h)
+            };
+            let rect_key = (
+                rx.round() as i32,
+                ry.round() as i32,
+                rw.round() as i32,
+                rh.round() as i32,
+            );
+            if self.last_input_region != Some(rect_key) {
+                self.last_input_region = Some(rect_key);
+                crate::ui::app::set_window_input_region(
+                    window,
+                    Some(gpui::Bounds::new(
+                        point(px(rx), px(ry)),
+                        size(px(rw), px(rh)),
+                    )),
+                );
+            }
+        }
+
+        // Overlapping cross-fade so neither content nor card is ever empty
+        let full_content_alpha = ((morph_t - 0.65) / 0.35).clamp(0.0, 1.0);
+        let mini_content_alpha = ((0.80 - morph_t) / 0.40).clamp(0.0, 1.0);
+        let tab_idx = match cur_tab {
+            DesktopTab::Timer => 0,
+            DesktopTab::Tasks => 1,
+            DesktopTab::Reports => 2,
+            DesktopTab::Settings => 3,
+        };
+        let dock_x = spring(
+            "top-dock-indicator-x",
+            2.0_f32 + (tab_idx as f32) * 88.0,
+            Spring::new(Duration::from_millis(320)).with_damping(0.68),
+            window,
+            cx,
+        );
+
+        let m_keys = self.model.clone();
+        let m_mini = self.model.clone();
+        let m_mode = self.model.clone();
+        let tabs_meta = [
+            ("Timer", DesktopTab::Timer),
+            ("Tasks", DesktopTab::Tasks),
+            ("Reports", DesktopTab::Reports),
+            ("Settings", DesktopTab::Settings),
+        ];
+
+        let mode_idx = match timer_mode {
+            TimerMode::Work => 0,
+            TimerMode::ShortBreak => 1,
+            TimerMode::LongBreak => 2,
+        };
+
+        let top_dock = h_flex()
+            .w_full()
+            .px(px(pad_x))
+            .pt(px(20.))
+            .items_center()
+            .justify_between()
+            .child(if strict_running {
+                h_flex()
+                    .h(px(36.))
+                    .px(px(14.))
+                    .gap(px(8.))
+                    .rounded(px(8.))
+                    .bg(palette.bg_card)
+                    .border_1()
+                    .border_color(palette.border)
+                    .items_center()
+                    .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(palette.orange))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.fg_primary)
+                            .child("Strict mode active"),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .relative()
+                    .w(px(358.))
+                    .h(px(36.))
+                    .rounded(px(8.))
+                    .bg(palette.bg_card)
+                    .border_1()
+                    .border_color(palette.border)
+                    .child(
+                        // Sliding 6px thumb inside 8px dock track
+                        div()
+                            .absolute()
+                            .left(px(dock_x))
+                            .top(px(2.))
+                            .w(px(88.))
+                            .h(px(30.))
+                            .rounded(px(6.))
+                            .bg(palette.primary),
+                    )
+                    .child(
+                        h_flex()
+                            .relative()
+                            .size_full()
+                            .px(px(2.))
+                            .items_center()
+                            .children(tabs_meta.into_iter().enumerate().map(|(idx, (lbl, tb))| {
+                                let active = cur_tab == tb;
+                                let m_t = self.model.clone();
+                                div()
+                                    .id(SharedString::from(format!("dock-tab-{}", idx)))
+                                    .w(px(88.))
+                                    .h(px(30.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_size(px(13.))
+                                    .font_weight(if active {
+                                        gpui::FontWeight::MEDIUM
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .text_color(if active {
+                                        palette.primary_fg
+                                    } else {
+                                        palette.fg_secondary
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        m_t.update(cx, |m, cx| m.set_tab(tb, cx));
+                                    })
+                                    .child(lbl)
+                            })),
+                    )
+                    .into_any_element()
+            })
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .when(self.display_tab == DesktopTab::Timer, |row| {
+                        row.child(segmented_pills(
+                            "timer-mode-pills",
+                            &["Focus", "Short", "Long"],
+                            mode_idx,
+                            68.0,
+                            36.0,
+                            palette,
+                            window,
+                            cx,
+                            move |idx, _, cx| {
+                                let next_mode = match idx {
+                                    0 => TimerMode::Work,
+                                    1 => TimerMode::ShortBreak,
+                                    _ => TimerMode::LongBreak,
+                                };
+                                m_mode.update(cx, |m, cx| m.switch_mode(next_mode, cx));
+                            },
+                        ))
+                    })
+                    .child(
+                        h_flex()
+                            .id("dock-mini-btn")
+                            .h(px(36.))
+                            .px(px(12.))
+                            .gap(px(8.))
+                            .rounded(px(8.))
+                            .bg(palette.bg_card)
+                            .border_1()
+                            .border_color(palette.border)
+                            .items_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(palette.bg_muted))
+                            .on_click(move |_, _, cx| {
+                                m_mini.update(cx, |m, cx| m.toggle_mini_mode(true, cx));
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(palette.fg_primary)
+                                    .child("Mini"),
+                            )
+                            .child(external_arrow_icon(palette.fg_secondary)),
+                    ),
+            );
+
+        let tab_body = match self.display_tab {
+            DesktopTab::Timer => {
+                render_timer_tab(self.model.clone(), palette, window, cx).into_any_element()
+            }
+            DesktopTab::Tasks => render_tasks_tab(
+                self.model.clone(),
+                self.tasks_inputs.as_ref().unwrap(),
+                palette,
+                window,
+                cx,
+            )
+            .into_any_element(),
+            DesktopTab::Reports => {
+                render_reports_tab(self.model.clone(), palette, window, cx).into_any_element()
+            }
+            DesktopTab::Settings => {
+                render_settings_tab(self.model.clone(), palette, window, cx).into_any_element()
+            }
+        };
+
+        let is_timer_tab = self.display_tab == DesktopTab::Timer;
+        let view_weak = cx.entity().downgrade();
+        let mut root = v_flex()
+            .id("workspace-root")
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .items_start()
+            .font_family("Inter")
+            .bg(hsla(0., 0., 0., 0.))
+            .when(is_mini_mode, |r| {
+                r.on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                    let lx = f32::from(ev.position.x);
+                    let ly = f32::from(ev.position.y);
+                    if ev.pressed_button == Some(MouseButton::Left) {
+                        let anchor = this.model.read(cx).mini_drag_anchor;
+                        if let Some((sx, sy, scx, sty)) = anchor {
+                            this.mini_hovered = true;
+                            let new_cx = (scx + (lx - sx)).clamp(8.0, (virtual_w - 8.0).max(8.0));
+                            let new_ty = (sty + (ly - sy)).clamp(8.0, (virtual_h - 8.0).max(8.0));
+                            if let Some(snap) = crate::ui::app::query_x11_monitor_snapshot(window) {
+                                if let Some(mon) = crate::ui::app::monitor_containing_point(
+                                    &snap.monitors,
+                                    new_cx,
+                                    new_ty,
+                                ) {
+                                    this.active_monitor = Some(mon);
+                                    let mw: f32 = mon.size.width.into();
+                                    let mh: f32 = mon.size.height.into();
+                                    this.last_recorded_ws_size = (mw, mh);
+                                    this.model.update(cx, |m, cx| {
+                                        m.last_workspace_size = mon.size;
+                                        m.mini_pos = Some((new_cx, new_ty));
+                                        cx.notify();
+                                    });
+                                    return;
+                                }
+                            }
+                            this.model.update(cx, |m, cx| {
+                                m.mini_pos = Some((new_cx, new_ty));
+                                cx.notify();
+                            });
+                            return;
+                        }
+                    } else if this.model.read(cx).mini_drag_anchor.is_some() {
+                        this.model.update(cx, |m, cx| {
+                            m.mini_drag_anchor = None;
+                            cx.notify();
+                        });
+                    }
+                    if this.mini_hovered
+                        && ev.pressed_button.is_none()
+                        && (lx < shell_left - 2.0
+                            || lx > shell_left + shell_w + 2.0
+                            || ly < shell_top - 2.0
+                            || ly > shell_top + shell_h + 2.0)
+                    {
+                        this.mini_hovered = false;
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        if this.model.read(cx).mini_drag_anchor.is_some() {
+                            this.model.update(cx, |m, cx| {
+                                m.mini_drag_anchor = None;
+                                cx.notify();
+                            });
+                        }
+                    }),
+                )
+                .child(
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            let view = view_weak.clone();
+                            window.on_mouse_event(move |ev: &MouseExitEvent, phase, window, cx| {
+                                if phase == DispatchPhase::Bubble && ev.pressed_button.is_none() {
+                                    let _ = view.update(cx, |this, cx| {
+                                        if this.model.read(cx).mini_drag_anchor.is_some() {
+                                            return;
+                                        }
+                                        if this.mini_hovered {
+                                            this.mini_hovered = false;
+                                            cx.notify();
+                                            window.refresh();
+                                        }
+                                    });
+                                }
+                            });
+                        },
+                    )
+                    .w(px(0.))
+                    .h(px(0.)),
+                )
+            })
+            .on_key_down(move |ev: &KeyDownEvent, _, cx| {
+                let key = ev.keystroke.key.as_str();
+                let ctrl = ev.keystroke.modifiers.control;
+                let alt = ev.keystroke.modifiers.alt;
+                if (ctrl && key == "m") || (alt && key == "f") {
+                    m_keys.update(cx, |m, cx| m.toggle_mini_mode(!m.is_mini_mode, cx));
+                    return;
+                }
+                match key {
+                    "escape" => {
+                        m_keys.update(cx, |m, cx| {
+                            if m.is_mini_mode {
+                                m.toggle_mini_mode(false, cx);
+                            } else if m.active_modal.is_some() {
+                                m.active_modal = None;
+                                cx.notify();
+                            } else if m.timer_task_menu_open {
+                                m.timer_task_menu_open = false;
+                                cx.notify();
+                            }
+                        });
+                    }
+                    "1" => m_keys.update(cx, |m, cx| m.set_tab(DesktopTab::Timer, cx)),
+                    "2" => m_keys.update(cx, |m, cx| m.set_tab(DesktopTab::Tasks, cx)),
+                    "3" => m_keys.update(cx, |m, cx| m.set_tab(DesktopTab::Reports, cx)),
+                    "4" => m_keys.update(cx, |m, cx| m.set_tab(DesktopTab::Settings, cx)),
+                    "[" | "left" | "{" => m_keys.update(cx, |m, cx| {
+                        if m.current_tab == DesktopTab::Reports {
+                            if key == "{"
+                                || (ev.keystroke.modifiers.shift && (key == "[" || key == "left"))
+                            {
+                                let prev = match m.report_period {
+                                    crate::ui::state::ReportPeriod::Daily => {
+                                        crate::ui::state::ReportPeriod::All
+                                    }
+                                    crate::ui::state::ReportPeriod::Weekly => {
+                                        crate::ui::state::ReportPeriod::Daily
+                                    }
+                                    crate::ui::state::ReportPeriod::Monthly => {
+                                        crate::ui::state::ReportPeriod::Weekly
+                                    }
+                                    crate::ui::state::ReportPeriod::All => {
+                                        crate::ui::state::ReportPeriod::Monthly
+                                    }
+                                };
+                                m.switch_report_period(prev, cx);
+                            } else {
+                                m.step_report_offset(-1, cx);
+                            }
+                        }
+                    }),
+                    "]" | "right" | "}" => m_keys.update(cx, |m, cx| {
+                        if m.current_tab == DesktopTab::Reports {
+                            if key == "}"
+                                || (ev.keystroke.modifiers.shift && (key == "]" || key == "right"))
+                            {
+                                let next = match m.report_period {
+                                    crate::ui::state::ReportPeriod::Daily => {
+                                        crate::ui::state::ReportPeriod::Weekly
+                                    }
+                                    crate::ui::state::ReportPeriod::Weekly => {
+                                        crate::ui::state::ReportPeriod::Monthly
+                                    }
+                                    crate::ui::state::ReportPeriod::Monthly => {
+                                        crate::ui::state::ReportPeriod::All
+                                    }
+                                    crate::ui::state::ReportPeriod::All => {
+                                        crate::ui::state::ReportPeriod::Daily
+                                    }
+                                };
+                                m.switch_report_period(next, cx);
+                            } else {
+                                m.step_report_offset(1, cx);
+                            }
+                        }
+                    }),
+                    _ => {}
+                }
+            })
+            .child(
+                div()
+                    .id("ws-morph-shell")
+                    .relative()
+                    .w(px(shell_w))
+                    .h(px(shell_h))
+                    .ml(px(shell_left))
+                    .mt(px(shell_top))
+                    .rounded(px(shell_r))
+                    .overflow_hidden()
+                    .opacity(1.0 - 0.24 * eff_idle * (1.0 - morph_t))
+                    .flex()
+                    .justify_center()
+                    .bg({
+                        let bg_t = ((morph_t - 0.15) / 0.65).clamp(0.0, 1.0);
+                        let a = palette.glass_thick;
+                        let b = palette.bg_background;
+                        hsla(
+                            a.h + (b.h - a.h) * bg_t,
+                            a.s + (b.s - a.s) * bg_t,
+                            a.l + (b.l - a.l) * bg_t,
+                            a.a + (b.a - a.a) * bg_t,
+                        )
+                    })
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        if this.mini_hovered != *hovered {
+                            this.mini_hovered = *hovered;
+                            cx.notify();
+                        }
+                    }))
+                    .when(morph_t < 0.99, |s| {
+                        let base_alpha = if palette.is_dark { 115.0 } else { 32.0 };
+                        let shadow_alpha = (base_alpha * (1.0 - 0.35 * eff_idle)).round() as u8;
+                        let shadow_blur = (18.0 + expand_t * 6.0 - 5.0 * eff_idle).max(8.0);
+                        s.border_1()
+                            .border_color(palette.glass_rim)
+                            .shadow(vec![BoxShadow {
+                                color: rgba_u8(0, 0, 0, shadow_alpha),
+                                offset: point(px(0.), px(6.0 - 2.0 * eff_idle)),
+                                blur_radius: px(shadow_blur),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }])
+                    })
+                    .when(morph_t >= 0.60, |shell| {
+                        shell.child(
+                            v_flex()
+                                .w(px(full_w))
+                                .h(px(full_h))
+                                .flex_shrink_0()
+                                .opacity(full_content_alpha)
+                                .child(top_dock)
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .overflow_hidden()
+                                        .when(!is_timer_tab, |d| {
+                                            d.px(px(pad_x)).pt(px(16.)).pb(px(20.))
+                                        })
+                                        .opacity(tab_opacity)
+                                        .child(tab_body),
+                                ),
+                        )
+                    })
+                    .when(morph_t <= 0.82, |shell| {
+                        shell.child(div().absolute().inset_0().child(render_mini_island_content(
+                            MiniIslandProps {
+                                model: self.model.clone(),
+                                palette: &palette,
+                                accent: mini_accent,
+                                is_mini_mode,
+                                is_running,
+                                prog,
+                                display_label,
+                                time_text: mini_time_text,
+                                expand_t,
+                                idle_t,
+                                content_alpha: mini_content_alpha,
+                                center_x,
+                                top_y,
+                            },
+                        )))
+                    }),
+            );
+
+        // Toast overlay (10px radius obsidian bar, 6px Undo/Review button)
+        if let Some(toast) = active_toast {
+            if toast.created_at.elapsed().as_secs_f32() < toast.duration_secs {
+                let m_undo = self.model.clone();
+                let undo_opt = toast.undo.clone();
+                let accent_dot = match toast.kind {
+                    ToastKind::Success => rgba_u8(76, 169, 118, 255),
+                    ToastKind::Info => rgba_u8(239, 236, 230, 255),
+                    ToastKind::Warning => rgba_u8(232, 146, 66, 255),
+                };
+                root = root.child(
+                    div()
+                        .absolute()
+                        .bottom(px(16.))
+                        .left(px(0.))
+                        .right(px(0.))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .h(px(40.))
+                                .px(px(14.))
+                                .rounded(px(10.))
+                                .bg(rgba_u8(20, 19, 17, 255))
+                                .border_1()
+                                .border_color(rgba_u8(44, 41, 37, 255))
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(accent_dot))
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(rgba_u8(239, 236, 230, 255))
+                                        .child(toast.message),
+                                )
+                                .when_some(undo_opt, |row, act| {
+                                    let lbl = match act {
+                                        UndoAction::RestoreTask(_) => "Undo",
+                                        UndoAction::ReviewSync => "Review",
+                                    };
+                                    row.child(
+                                        div()
+                                            .id("toast-undo-btn")
+                                            .h(px(28.))
+                                            .px(px(12.))
+                                            .rounded(px(6.))
+                                            .bg(rgba_u8(38, 36, 33, 255))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .text_size(px(12.))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgba_u8(239, 236, 230, 255))
+                                            .hover(|s| s.bg(rgba_u8(52, 49, 45, 255)))
+                                            .on_click(move |_, _, cx| {
+                                                m_undo.update(cx, |m, cx| {
+                                                    m.active_toast = None;
+                                                    match &act {
+                                                        UndoAction::RestoreTask(tid) => {
+                                                            m.toggle_task_completed(tid, false, cx);
+                                                        }
+                                                        UndoAction::ReviewSync => {
+                                                            m.active_modal =
+                                                                Some(ActiveModal::SyncReview);
+                                                            cx.notify();
+                                                        }
+                                                    }
+                                                });
+                                            })
+                                            .child(lbl),
+                                    )
+                                }),
+                        ),
+                );
+            }
+        }
+
+        // Confirmation / SyncReview modal
+        if let Some(modal) = active_modal {
+            let m_cancel = self.model.clone();
+            let m_confirm = self.model.clone();
+            let modal_card = match modal {
+                ActiveModal::Confirmation {
+                    title,
+                    message,
+                    confirm_label,
+                    destructive,
+                    action,
+                } => liquid_glass_card(palette, 18.0)
+                    .w(px(380.))
+                    .p(px(22.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .text_size(px(17.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(palette.fg_primary)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .text_color(palette.fg_secondary)
+                            .child(message),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .justify_end()
+                            .gap(px(10.))
+                            .child(pill_button(
+                                "modal-cancel-btn",
+                                "Cancel",
+                                ButtonVariant::Secondary,
+                                ButtonSize::Default,
+                                palette,
+                                move |_, _, cx| {
+                                    m_cancel.update(cx, |m, cx| {
+                                        m.active_modal = None;
+                                        cx.notify();
+                                    });
+                                },
+                            ))
+                            .child(pill_button(
+                                "modal-confirm-btn",
+                                confirm_label,
+                                if destructive {
+                                    ButtonVariant::DangerFilled
+                                } else {
+                                    ButtonVariant::Primary
+                                },
+                                ButtonSize::Default,
+                                palette,
+                                move |_, _, cx| {
+                                    m_confirm.update(cx, |m, cx| {
+                                        m.active_modal = None;
+                                        match &action {
+                                            ConfirmAction::DeleteTask(tid) => {
+                                                m.execute_delete_task(tid, cx);
+                                            }
+                                            ConfirmAction::UnpairDevice => {
+                                                m.unpair_device(cx);
+                                            }
+                                        }
+                                    });
+                                },
+                            )),
+                    ),
+                ActiveModal::SyncReview => {
+                    let m_close = self.model.clone();
+                    let snap = self
+                        .model
+                        .read(cx)
+                        .sync_server_state
+                        .pending_review_snapshot();
+                    let count = snap.as_ref().map(|s| s.diffs.len()).unwrap_or(0);
+                    liquid_glass_card(palette, 18.0)
+                        .w(px(420.))
+                        .p(px(22.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.))
+                        .child(
+                            div()
+                                .text_size(px(17.))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(palette.fg_primary)
+                                .child(format!("Sync Differences ({})", count)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.5))
+                                .text_color(palette.fg_secondary)
+                                .child(
+                                "Review incoming Android sync changes or keep local desktop state.",
+                            ),
+                        )
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .justify_end()
+                                .gap(px(10.))
+                                .child(pill_button(
+                                    "sync-dismiss-btn",
+                                    "Dismiss",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Default,
+                                    palette,
+                                    move |_, _, cx| {
+                                        m_close.update(cx, |m, cx| {
+                                            m.sync_server_state.clear_pending_review();
+                                            m.active_modal = None;
+                                            cx.notify();
+                                        });
+                                    },
+                                )),
+                        )
+                }
+            };
+
+            root = root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(with_alpha(hsla(0., 0., 0., 1.), 0.35))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(modal_card),
+            );
+        }
+
+        root
+    }
+}

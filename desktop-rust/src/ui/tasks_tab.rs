@@ -1,16 +1,21 @@
+use std::time::Duration;
+
 use gpui::{
     div, hsla, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, App,
-    AppContext, Entity, InteractiveElement, IntoElement, ParentElement, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window,
+    AppContext, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Window,
 };
-use gpui_base::{h_flex, input::InputState, v_flex, Input};
+use gpui_base::{
+    h_flex, input::InputState, spring, transition, v_flex, Easing, Input, Spring, Transition,
+};
 
 use crate::data::models::SubtaskItem;
 use crate::ui::components::{apple_checkbox, pill_button, ButtonSize, ButtonVariant};
 use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::model::FocusModel;
 use crate::ui::state::{
-    ensure_contrast_hex, ActiveModal, ConfirmAction, TaskViewFilter, GENERAL_CATEGORY_HEX,
+    ensure_contrast_hex, is_task_pinned, ActiveModal, ConfirmAction, TaskViewFilter,
+    GENERAL_CATEGORY_HEX,
 };
 use crate::ui::theme::{parse_hex_color, rgba_u8, with_alpha, FocusPalette};
 
@@ -60,6 +65,8 @@ pub fn render_tasks_tab(
         is_adding_proj,
         selected_id,
         custom_dur_open_for,
+        hovered_task_id,
+        last_pinned_toggle,
     ) = model.update(cx, |m, _| {
         let _ = m.get_or_build_tasks_view();
         let view = m.cached_tasks_view.clone().unwrap();
@@ -77,6 +84,8 @@ pub fn render_tasks_tab(
             m.is_adding_project,
             m.selected_task_id.clone(),
             m.custom_task_dur_open_for.clone(),
+            m.hovered_task_id.clone(),
+            m.last_pinned_toggle.clone(),
         )
     });
 
@@ -367,148 +376,311 @@ pub fn render_tasks_tab(
         rgba_u8(250, 248, 244, 255) // #FAF8F4
     };
 
-    let mut queue_rows = v_flex().w_full().gap(px(6.));
+    let mut pinned_indices = Vec::new();
+    let mut unpinned_indices = Vec::new();
     for &idx in &view.filtered_indices {
-        let Some(t) = tasks_snapshot.get(idx) else {
-            continue;
-        };
-        let is_sel = selected_id.as_deref() == Some(t.id.as_str());
-        let tid = t.id.clone();
-        let tid_chk = t.id.clone();
-        let title = t.title.clone();
-        let completed = t.completed;
-        let dur_label = format!("{}m", t.duration_minutes.unwrap_or(25));
-        let proj_info = t
-            .project_id
-            .as_deref()
-            .and_then(|pid| view.project_lookup.get(pid))
-            .cloned();
-        let meta_text = if completed {
-            match &proj_info {
-                Some((pname, _)) => format!("{} · Completed", pname),
-                None => "Completed".to_string(),
+        if let Some(t) = tasks_snapshot.get(idx) {
+            if is_task_pinned(&t.priority) {
+                pinned_indices.push(idx);
+            } else {
+                unpinned_indices.push(idx);
             }
-        } else {
-            match &proj_info {
-                Some((pname, _)) => {
-                    format!(
-                        "{} · {}/{} pomodoros",
-                        pname, t.completed_pomos, t.estimated_pomos
-                    )
-                }
-                None => format!("{}/{} pomodoros", t.completed_pomos, t.estimated_pomos),
-            }
-        };
-        let dot_color = if is_sel {
-            palette.primary_fg
-        } else {
-            proj_info
-                .as_ref()
-                .map(|(_, hex)| {
-                    let g = ensure_contrast_hex(hex, card_bg_rgb, 3.0, palette.is_dark);
-                    parse_hex_color(&g)
-                })
-                .unwrap_or(palette.fg_muted)
-        };
+        }
+    }
+    let has_pinned = !pinned_indices.is_empty();
+    let has_unpinned = !unpinned_indices.is_empty();
+    let pin_hdr_t = transition(
+        "pinned-group-header",
+        if has_pinned { 1.0_f32 } else { 0.0_f32 },
+        Transition::new(Duration::from_millis(220)).easing(Easing::EaseOut),
+        window,
+        cx,
+    );
 
-        let m_sel = model.clone();
-        let m_chk = model.clone();
-        let row_h = if compact_h { 56.0_f32 } else { 62.0_f32 };
-
+    let mut queue_rows = v_flex().w_full().gap(px(6.));
+    if pin_hdr_t > 0.01 {
         queue_rows = queue_rows.child(
-            div()
-                .id(SharedString::from(format!("task-row-{}", tid)))
+            h_flex()
                 .w_full()
-                .h(px(row_h))
-                .flex_shrink_0()
-                .px(px(16.))
-                .rounded(px(10.))
-                .bg(if is_sel {
-                    palette.primary
-                } else {
-                    row_bg_inactive
-                })
-                .border_1()
-                .border_color(if is_sel {
-                    palette.primary
-                } else {
-                    palette.border
-                })
-                .flex()
+                .h(px(22. * pin_hdr_t))
+                .px(px(4.))
+                .gap(px(6.))
                 .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .cursor_pointer()
-                .when(!is_sel, |d| d.hover(|s| s.bg(palette.bg_background)))
-                .on_click(move |_, _, cx| {
-                    m_sel.update(cx, |m, cx| {
-                        m.selected_task_id = Some(tid.clone());
-                        cx.notify();
-                    });
-                })
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(apple_checkbox(
-                            SharedString::from(format!("task-chk-{}", tid_chk)),
-                            completed,
-                            palette,
-                            move |next, _, _, cx| {
-                                m_chk.update(cx, |m, cx| {
-                                    m.toggle_task_completed(&tid_chk, next, cx);
-                                });
-                            },
-                        ))
-                        .child(
-                            v_flex()
-                                .gap(px(3.))
-                                .child(
-                                    div()
-                                        .text_size(px(if compact_w { 14. } else { 15. }))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(if is_sel {
-                                            palette.primary_fg
-                                        } else if completed {
-                                            palette.fg_muted
-                                        } else {
-                                            palette.fg_primary
-                                        })
-                                        .child(title),
-                                )
-                                .child(
-                                    h_flex()
-                                        .gap(px(6.))
-                                        .items_center()
-                                        .child(
-                                            div().w(px(6.)).h(px(6.)).rounded_full().bg(dot_color),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(12.))
-                                                .text_color(if is_sel {
-                                                    with_alpha(palette.primary_fg, 0.72)
-                                                } else {
-                                                    palette.fg_secondary
-                                                })
-                                                .child(meta_text),
-                                        ),
-                                ),
-                        ),
-                )
+                .overflow_hidden()
+                .opacity(pin_hdr_t)
+                .child(lucide_icon(LucideIcon::Pin, 11.5, palette.fg_muted))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(11.5))
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(if is_sel {
-                            palette.primary_fg
-                        } else {
-                            palette.fg_secondary
-                        })
-                        .child(dur_label),
+                        .text_color(palette.fg_muted)
+                        .child("Pinned"),
                 ),
         );
+    }
+
+    let ordered_groups: [(bool, &[usize]); 2] =
+        [(true, &pinned_indices), (false, &unpinned_indices)];
+    for (group_pinned, indices) in ordered_groups {
+        if !group_pinned && has_pinned && has_unpinned {
+            queue_rows = queue_rows.child(
+                h_flex()
+                    .w_full()
+                    .h(px(22.))
+                    .mt(px(4.))
+                    .px(px(4.))
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.fg_muted)
+                            .child("Tasks"),
+                    ),
+            );
+        }
+
+        for &idx in indices {
+            let Some(t) = tasks_snapshot.get(idx) else {
+                continue;
+            };
+            let is_sel = selected_id.as_deref() == Some(t.id.as_str());
+            let is_hovered = hovered_task_id.as_deref() == Some(t.id.as_str());
+            let tid = t.id.clone();
+            let tid_chk = t.id.clone();
+            let tid_hov = t.id.clone();
+            let tid_pin = t.id.clone();
+            let title = t.title.clone();
+            let completed = t.completed;
+            let dur_label = format!("{}m", t.duration_minutes.unwrap_or(25));
+            let proj_info = t
+                .project_id
+                .as_deref()
+                .and_then(|pid| view.project_lookup.get(pid))
+                .cloned();
+            let meta_text = if completed {
+                match &proj_info {
+                    Some((pname, _)) => format!("{} · Completed", pname),
+                    None => "Completed".to_string(),
+                }
+            } else {
+                match &proj_info {
+                    Some((pname, _)) => {
+                        format!(
+                            "{} · {}/{} pomodoros",
+                            pname, t.completed_pomos, t.estimated_pomos
+                        )
+                    }
+                    None => format!("{}/{} pomodoros", t.completed_pomos, t.estimated_pomos),
+                }
+            };
+            let dot_color = if is_sel {
+                palette.primary_fg
+            } else {
+                proj_info
+                    .as_ref()
+                    .map(|(_, hex)| {
+                        let g = ensure_contrast_hex(hex, card_bg_rgb, 3.0, palette.is_dark);
+                        parse_hex_color(&g)
+                    })
+                    .unwrap_or(palette.fg_muted)
+            };
+
+            let glide_t = match &last_pinned_toggle {
+                Some((last_id, gen)) if last_id == &tid => spring(
+                    SharedString::from(format!("pin-glide-{}-{}", tid, gen)),
+                    1.0_f32,
+                    Spring::new(Duration::from_millis(320)).with_damping(0.78),
+                    window,
+                    cx,
+                ),
+                _ => 1.0_f32,
+            };
+            let glide_dy = (if group_pinned { 14.0_f32 } else { -14.0_f32 }) * (1.0 - glide_t);
+            let show_trigger = group_pinned || is_hovered || is_sel;
+            let trigger_t = transition(
+                SharedString::from(format!("pin-trig-{}", tid)),
+                if show_trigger { 1.0_f32 } else { 0.0_f32 },
+                Transition::new(Duration::from_millis(160)).easing(Easing::EaseOut),
+                window,
+                cx,
+            );
+
+            let m_sel = model.clone();
+            let m_chk = model.clone();
+            let m_hov = model.clone();
+            let m_pin = model.clone();
+            let row_h = if compact_h { 56.0_f32 } else { 62.0_f32 };
+            let pin_icon = if group_pinned && is_hovered {
+                LucideIcon::PinOff
+            } else {
+                LucideIcon::Pin
+            };
+            let pin_fg = if is_sel {
+                palette.primary_fg
+            } else if group_pinned {
+                palette.fg_primary
+            } else {
+                palette.fg_secondary
+            };
+            let pin_hover_bg = if is_sel {
+                with_alpha(palette.primary_fg, 0.16)
+            } else {
+                palette.bg_muted
+            };
+
+            queue_rows = queue_rows.child(
+                div()
+                    .id(SharedString::from(format!("task-row-{}", tid)))
+                    .relative()
+                    .top(px(glide_dy))
+                    .opacity(0.45 + 0.55 * glide_t)
+                    .w_full()
+                    .h(px(row_h))
+                    .flex_shrink_0()
+                    .px(px(16.))
+                    .rounded(px(10.))
+                    .bg(if is_sel {
+                        palette.primary
+                    } else {
+                        row_bg_inactive
+                    })
+                    .border_1()
+                    .border_color(if is_sel {
+                        palette.primary
+                    } else {
+                        palette.border
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .when(!is_sel, |d| d.hover(|s| s.bg(palette.bg_background)))
+                    .on_hover(move |hovered, _, cx| {
+                        m_hov.update(cx, |m, cx| {
+                            if *hovered {
+                                if m.hovered_task_id.as_deref() != Some(tid_hov.as_str()) {
+                                    m.hovered_task_id = Some(tid_hov.clone());
+                                    cx.notify();
+                                }
+                            } else if m.hovered_task_id.as_deref() == Some(tid_hov.as_str()) {
+                                m.hovered_task_id = None;
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .on_click(move |_, _, cx| {
+                        m_sel.update(cx, |m, cx| {
+                            m.selected_task_id = Some(tid.clone());
+                            cx.notify();
+                        });
+                    })
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .items_center()
+                            .gap(px(12.))
+                            .child(apple_checkbox(
+                                SharedString::from(format!("task-chk-{}", tid_chk)),
+                                completed,
+                                palette,
+                                move |next, _, _, cx| {
+                                    m_chk.update(cx, |m, cx| {
+                                        m.toggle_task_completed(&tid_chk, next, cx);
+                                    });
+                                },
+                            ))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .gap(px(3.))
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(if compact_w { 14. } else { 15. }))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(if is_sel {
+                                                palette.primary_fg
+                                            } else if completed {
+                                                palette.fg_muted
+                                            } else {
+                                                palette.fg_primary
+                                            })
+                                            .child(title),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .gap(px(6.))
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .w(px(6.))
+                                                    .h(px(6.))
+                                                    .flex_shrink_0()
+                                                    .rounded_full()
+                                                    .bg(dot_color),
+                                            )
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_size(px(12.))
+                                                    .text_color(if is_sel {
+                                                        with_alpha(palette.primary_fg, 0.72)
+                                                    } else {
+                                                        palette.fg_secondary
+                                                    })
+                                                    .child(meta_text),
+                                            ),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(if is_sel {
+                                        palette.primary_fg
+                                    } else {
+                                        palette.fg_secondary
+                                    })
+                                    .child(dur_label),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("task-pin-{}", tid_pin)))
+                                    .w(px(30.))
+                                    .h(px(30.))
+                                    .flex_shrink_0()
+                                    .rounded(px(8.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .opacity(trigger_t)
+                                    .when(show_trigger, |b| {
+                                        b.cursor_pointer()
+                                            .hover(move |s| s.bg(pin_hover_bg))
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                            })
+                                            .on_click(move |_, _, cx| {
+                                                m_pin.update(cx, |m, cx| {
+                                                    m.toggle_task_pin(&tid_pin, cx);
+                                                });
+                                            })
+                                    })
+                                    .child(lucide_icon(pin_icon, 14.0, pin_fg)),
+                            ),
+                    ),
+            );
+        }
     }
 
     let is_queue_empty = view.filtered_indices.is_empty();
@@ -670,12 +842,18 @@ pub fn render_tasks_tab(
             .as_deref()
             .and_then(|pid| view.project_lookup.get(pid))
             .cloned();
-        let insp_meta = match &proj_info {
+        let is_pinned = is_task_pinned(&t.priority);
+        let base_meta = match &proj_info {
             Some((pname, _)) => format!(
                 "{} · {} of {} pomodoros",
                 pname, t.completed_pomos, t.estimated_pomos
             ),
             None => format!("{} of {} pomodoros", t.completed_pomos, t.estimated_pomos),
+        };
+        let insp_meta = if is_pinned {
+            format!("{} · Pinned", base_meta)
+        } else {
+            base_meta
         };
         let insp_dot = proj_info
             .as_ref()
@@ -754,30 +932,6 @@ pub fn render_tasks_tab(
             )
             .px(px(if compact_w { 9. } else { 11. })),
         );
-
-        // Priority presets (6px radius)
-        let mut prio_row = h_flex().gap(px(6.));
-        for (lbl, pval) in [("Low", "low"), ("Medium", "medium"), ("High", "high")] {
-            let active = t.priority.eq_ignore_ascii_case(pval);
-            let m_p = model.clone();
-            let tid_p = tid.clone();
-            prio_row = prio_row.child(pill_button(
-                SharedString::from(format!("insp-prio-{}", pval)),
-                lbl,
-                if active {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Secondary
-                },
-                ButtonSize::Sm,
-                palette,
-                move |_, _, cx| {
-                    m_p.update(cx, |m, cx| {
-                        m.update_task(&tid_p, |tk| tk.priority = pval.to_string(), cx);
-                    });
-                },
-            ));
-        }
 
         // Pomodoros stepper
         let m_pomo_dec = model.clone();
@@ -959,16 +1113,71 @@ pub fn render_tasks_tab(
         let tid_sub_add = tid.clone();
         let cur_subs_add = subtasks;
 
+        let m_insp_pin = model.clone();
+        let tid_insp_pin = tid.clone();
+
         inspector = inspector
             .child(
                 v_flex()
                     .gap(px(4.))
                     .child(
-                        div()
-                            .text_size(px(if compact_w { 20. } else { 22. }))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(palette.fg_primary)
-                            .child(t.title.clone()),
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_size(px(if compact_w { 20. } else { 22. }))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(palette.fg_primary)
+                                    .child(t.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .id("insp-pin-toggle")
+                                    .w(px(30.))
+                                    .h(px(30.))
+                                    .flex_shrink_0()
+                                    .rounded(px(8.))
+                                    .bg(if is_pinned {
+                                        palette.primary
+                                    } else {
+                                        palette.bg_background
+                                    })
+                                    .border_1()
+                                    .border_color(if is_pinned {
+                                        palette.primary
+                                    } else {
+                                        palette.border
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .when(!is_pinned, |d| d.hover(|s| s.bg(palette.bg_muted)))
+                                    .on_click(move |_, _, cx| {
+                                        m_insp_pin.update(cx, |m, cx| {
+                                            m.toggle_task_pin(&tid_insp_pin, cx);
+                                        });
+                                    })
+                                    .child(lucide_icon(
+                                        if is_pinned {
+                                            LucideIcon::PinOff
+                                        } else {
+                                            LucideIcon::Pin
+                                        },
+                                        14.0,
+                                        if is_pinned {
+                                            palette.primary_fg
+                                        } else {
+                                            palette.fg_secondary
+                                        },
+                                    )),
+                            ),
                     )
                     .child(
                         h_flex()
@@ -1077,17 +1286,6 @@ pub fn render_tasks_tab(
                                 ),
                         )
                     }),
-            )
-            .child(
-                v_flex()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(palette.fg_secondary)
-                            .child("Priority"),
-                    )
-                    .child(prio_row),
             )
             .child(div().w_full().h(px(1.)).bg(palette.border))
             .child(

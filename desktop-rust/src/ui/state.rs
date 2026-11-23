@@ -416,11 +416,23 @@ pub fn compute_streak_from_dates(dates: &HashSet<NaiveDate>, today: NaiveDate) -
     streak
 }
 
+pub fn is_task_pinned(priority: &str) -> bool {
+    priority.eq_ignore_ascii_case("high") || priority.eq_ignore_ascii_case("pinned")
+}
+
 pub fn timer_dropdown_candidates(tasks: &[TaskItem]) -> Vec<&TaskItem> {
-    tasks
+    let mut out: Vec<&TaskItem> = tasks
         .iter()
         .filter(|t| !t.is_deleted && !t.completed)
-        .collect()
+        .collect();
+    out.sort_by_key(|t| {
+        if is_task_pinned(&t.priority) {
+            0u8
+        } else {
+            1u8
+        }
+    });
+    out
 }
 
 pub fn build_tasks_view(

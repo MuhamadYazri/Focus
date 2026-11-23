@@ -4,20 +4,22 @@ use gpui::{
     div, prelude::FluentBuilder as _, px, App, Entity, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
 };
-use gpui_base::{h_flex, spring, v_flex, Spring};
+use gpui_base::{
+    h_flex, input::InputState, spring, transition, v_flex, Easing, Input, Spring, Transition,
+};
 
 use crate::service::timer::TimerMode;
-use crate::ui::components::{
-    chevron_icon, liquid_glass_card, pill_button, ButtonSize, ButtonVariant,
-};
+use crate::ui::components::{liquid_glass_card, pill_button, ButtonSize, ButtonVariant};
+use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::model::FocusModel;
 use crate::ui::state::{
-    ensure_contrast_hex, parse_subtasks, timer_dropdown_candidates, truncate_chars,
+    ensure_contrast_hex, is_task_pinned, parse_subtasks, timer_dropdown_candidates, truncate_chars,
 };
-use crate::ui::theme::{parse_hex_color, FocusPalette};
+use crate::ui::theme::{parse_hex_color, with_alpha, FocusPalette};
 
 pub fn render_timer_tab(
     model: Entity<FocusModel>,
+    combobox_search: &Entity<InputState>,
     palette: FocusPalette,
     window: &mut Window,
     cx: &mut App,
@@ -114,21 +116,31 @@ pub fn render_timer_tab(
         });
 
     let menu_open = m.timer_task_menu_open;
-    let candidates: Vec<(String, String, Option<i32>, String)> =
+    let dropdown_gen = m.task_dropdown_gen;
+    let combobox_hovered_idx = m.combobox_hovered_idx;
+    let swap_gen = m.active_task_swap_gen;
+    let candidates: Vec<(String, String, Option<i32>, String, String, bool)> =
         timer_dropdown_candidates(&m.cached_tasks)
             .into_iter()
             .map(|t| {
-                let color = t
-                    .project_id
-                    .as_deref()
-                    .and_then(|pid| {
-                        m.cached_projects
-                            .iter()
-                            .find(|p| p.id == pid && !p.is_deleted)
-                    })
+                let proj = t.project_id.as_deref().and_then(|pid| {
+                    m.cached_projects
+                        .iter()
+                        .find(|p| p.id == pid && !p.is_deleted)
+                });
+                let color = proj
                     .map(|p| p.color.clone())
                     .unwrap_or_else(|| "#171513".to_string());
-                (t.id.clone(), t.title.clone(), t.duration_minutes, color)
+                let proj_name = proj.map(|p| p.name.clone()).unwrap_or_default();
+                let pinned = is_task_pinned(&t.priority);
+                (
+                    t.id.clone(),
+                    t.title.clone(),
+                    t.duration_minutes,
+                    color,
+                    proj_name,
+                    pinned,
+                )
             })
             .collect();
 
@@ -210,21 +222,37 @@ pub fn render_timer_tab(
                         .max_w_full()
                         .items_start()
                         .gap(px(4.))
-                        .child(
+                        .child({
+                            let swap_t = transition(
+                                SharedString::from(format!("timer-title-swap-{}", swap_gen)),
+                                1.0_f32,
+                                Transition::new(Duration::from_millis(320)).easing(Easing::EaseOut),
+                                window,
+                                cx,
+                            );
+                            let search_ent_open = combobox_search.clone();
                             h_flex()
                                 .id("timer-task-selector")
                                 .max_w_full()
                                 .gap(px(10.))
                                 .items_center()
                                 .cursor_pointer()
-                                .on_click(move |_, _, cx| {
+                                .on_click(move |_, win, cx| {
+                                    let next_open =
+                                        !model_menu_toggle.read(cx).timer_task_menu_open;
+                                    if next_open {
+                                        search_ent_open
+                                            .update(cx, |s, cx| s.set_value("", win, cx));
+                                    }
                                     model_menu_toggle.update(cx, |m, cx| {
-                                        m.timer_task_menu_open = !m.timer_task_menu_open;
-                                        cx.notify();
+                                        m.set_timer_task_menu_open(next_open, cx);
                                     });
                                 })
                                 .child(
                                     div()
+                                        .relative()
+                                        .top(px(6.0 * (1.0 - swap_t)))
+                                        .opacity(swap_t.clamp(0.0, 1.0))
                                         .min_w(px(0.))
                                         .truncate()
                                         .text_size(px(if compact_h { 24. } else { 28. }))
@@ -232,13 +260,12 @@ pub fn render_timer_tab(
                                         .text_color(palette.fg_primary)
                                         .child(active_title),
                                 )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .pt(px(3.))
-                                        .child(chevron_icon(menu_open, palette.fg_muted)),
-                                ),
-                        )
+                                .child(div().flex_shrink_0().pt(px(2.)).child(lucide_icon(
+                                    LucideIcon::ChevronsUpDown,
+                                    16.0,
+                                    palette.fg_muted,
+                                )))
+                        })
                         .child(
                             div()
                                 .max_w_full()
@@ -504,177 +531,359 @@ pub fn render_timer_tab(
                     .w(px(92.)),
                 ),
         )
-        // 4. Floating Task Dropdown Popover (anchored under TaskSelector)
-        .when(menu_open, |this| {
+        // 4. Floating Animated Combobox Popover (anchored under TaskSelector)
+        .child({
             let drop_t = spring(
-                "timer-task-dropdown-open",
-                1.0_f32,
-                Spring::new(Duration::from_millis(240)).with_damping(0.75),
+                "timer-combobox-open",
+                if menu_open { 1.0_f32 } else { 0.0_f32 },
+                Spring::new(Duration::from_millis(220)).with_damping(0.86),
                 window,
                 cx,
             );
-            let is_none = active_task_id.is_none();
-            let card_bg_rgb = if palette.is_dark {
-                (28, 26, 24)
-            } else {
-                (245, 242, 236)
-            };
-            let mut rows = v_flex()
-                .id("timer-task-picker-list")
-                .w_full()
-                .max_h(px(220.))
-                .overflow_y_scroll()
-                .gap(px(4.))
-                .pb(px(2.))
-                .child(
-                    h_flex()
-                        .id("timer-drop-none")
-                        .w_full()
-                        .h(px(36.))
-                        .flex_shrink_0()
-                        .px(px(12.))
-                        .rounded(px(8.))
-                        .items_center()
-                        .justify_between()
-                        .cursor_pointer()
-                        .bg(if is_none {
-                            palette.primary
-                        } else {
-                            palette.bg_background
-                        })
-                        .when(!is_none, |d| d.hover(|s| s.bg(palette.bg_muted)))
-                        .on_click(move |_, _, cx| {
-                            model_no_task.update(cx, |m, cx| m.select_active_task(None, cx));
-                        })
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(if is_none {
-                                    gpui::FontWeight::MEDIUM
-                                } else {
-                                    gpui::FontWeight::NORMAL
-                                })
-                                .text_color(if is_none {
-                                    palette.primary_fg
-                                } else {
-                                    palette.fg_secondary
-                                })
-                                .child("No task · Free focus"),
-                        ),
+            let show_popup = menu_open || drop_t > 0.01;
+            div().when(show_popup, |wrap| {
+                let query_raw = combobox_search.read(cx).value().to_string();
+                let query = query_raw.trim().to_lowercase();
+                let query_empty = query.is_empty();
+                let filtered: Vec<(String, String, Option<i32>, String, String, bool)> = candidates
+                    .into_iter()
+                    .filter(|(_, title, _, _, proj_name, _)| {
+                        query_empty
+                            || title.to_lowercase().contains(&query)
+                            || proj_name.to_lowercase().contains(&query)
+                    })
+                    .collect();
+
+                let is_none = active_task_id.is_none();
+                let card_bg_rgb = if palette.is_dark {
+                    (28, 26, 24)
+                } else {
+                    (245, 242, 236)
+                };
+                let stagger_master = transition(
+                    SharedString::from(format!("timer-cb-stagger-{}", dropdown_gen)),
+                    1.0_f32,
+                    Transition::new(Duration::from_millis(380)).easing(Easing::Linear),
+                    window,
+                    cx,
+                );
+                let active_key = active_task_id.as_deref().unwrap_or("none");
+                let check_t = spring(
+                    SharedString::from(format!("combobox-check-{}", active_key)),
+                    1.0_f32,
+                    Spring::new(Duration::from_millis(240)).with_damping(0.72),
+                    window,
+                    cx,
                 );
 
-            for (tid, title, dur, hex) in candidates {
-                let is_sel = active_task_id.as_deref() == Some(tid.as_str());
-                let model_pick = model.clone();
-                let tid_clone = tid.clone();
-                let dot_col = if is_sel {
-                    palette.primary_fg
+                let show_free_focus = query_empty || "free focus no task".contains(&query);
+                let total_rows = (if show_free_focus { 1 } else { 0 }) + filtered.len();
+                let clamped_hov = if total_rows == 0 {
+                    0
                 } else {
-                    let guarded = ensure_contrast_hex(&hex, card_bg_rgb, 3.0, palette.is_dark);
-                    parse_hex_color(&guarded)
+                    combobox_hovered_idx.min(total_rows - 1)
                 };
-                rows = rows.child(
-                    h_flex()
-                        .id(SharedString::from(format!("timer-drop-{}", tid)))
-                        .w_full()
-                        .h(px(36.))
-                        .flex_shrink_0()
-                        .px(px(12.))
-                        .rounded(px(8.))
-                        .items_center()
-                        .justify_between()
-                        .cursor_pointer()
-                        .bg(if is_sel {
-                            palette.primary
-                        } else {
-                            gpui::hsla(0., 0., 0., 0.)
-                        })
-                        .when(!is_sel, |d| d.hover(|s| s.bg(palette.bg_muted)))
-                        .on_click(move |_, _, cx| {
-                            model_pick.update(cx, |m, cx| {
-                                let found =
-                                    m.cached_tasks.iter().find(|t| t.id == tid_clone).cloned();
-                                m.select_active_task(found, cx);
-                            });
-                        })
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .gap(px(8.))
-                                .items_center()
-                                .child(
-                                    div()
-                                        .w(px(8.))
-                                        .h(px(8.))
-                                        .flex_shrink_0()
-                                        .rounded_full()
-                                        .bg(dot_col),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .truncate()
-                                        .text_size(px(13.))
-                                        .font_weight(if is_sel {
-                                            gpui::FontWeight::MEDIUM
-                                        } else {
-                                            gpui::FontWeight::NORMAL
-                                        })
-                                        .text_color(if is_sel {
-                                            palette.primary_fg
-                                        } else {
-                                            palette.fg_primary
-                                        })
-                                        .child(truncate_chars(&title, 24)),
-                                ),
-                        )
-                        .when_some(dur, |r, d| {
-                            r.child(
+                let hl_idx = spring(
+                    "combobox-hl-idx",
+                    clamped_hov as f32,
+                    Spring::new(Duration::from_millis(180)).with_damping(0.88),
+                    window,
+                    cx,
+                );
+
+                let stagger_for = |row_idx: usize| -> (f32, f32) {
+                    if !query_empty {
+                        return (0.0, 1.0);
+                    }
+                    let denom = (total_rows.max(10)) as f32;
+                    let delay_s = (row_idx as f32) * 0.033 * (10.0 / denom).sqrt();
+                    let raw = ((stagger_master * 0.38 - delay_s) / 0.18).clamp(0.0, 1.0);
+                    let eased = 1.0 - (1.0 - raw).powi(3);
+                    (8.0 * (1.0 - eased), eased)
+                };
+
+                let mut rows_inner = v_flex().relative().w_full().gap(px(4.));
+                if total_rows > 0 {
+                    rows_inner = rows_inner.child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .right(px(0.))
+                            .top(px(hl_idx * 40.0))
+                            .h(px(36.))
+                            .rounded(px(8.))
+                            .bg(with_alpha(palette.bg_muted, 0.85)),
+                    );
+                }
+
+                let mut row_cursor = 0usize;
+                if show_free_focus {
+                    let (ml_px, row_op) = stagger_for(row_cursor);
+                    let idx_here = row_cursor;
+                    row_cursor += 1;
+                    let m_hov0 = model.clone();
+                    rows_inner = rows_inner.child(
+                        h_flex()
+                            .id("timer-drop-none")
+                            .relative()
+                            .w_full()
+                            .h(px(36.))
+                            .ml(px(ml_px))
+                            .opacity(row_op)
+                            .flex_shrink_0()
+                            .px(px(12.))
+                            .rounded(px(8.))
+                            .items_center()
+                            .justify_between()
+                            .cursor_pointer()
+                            .when(is_none, |d| d.bg(palette.primary))
+                            .on_hover(move |hov, _, cx| {
+                                if *hov {
+                                    m_hov0.update(cx, |m, cx| {
+                                        if m.combobox_hovered_idx != idx_here {
+                                            m.combobox_hovered_idx = idx_here;
+                                            cx.notify();
+                                        }
+                                    });
+                                }
+                            })
+                            .on_click(move |_, _, cx| {
+                                model_no_task.update(cx, |m, cx| m.select_active_task(None, cx));
+                            })
+                            .child(
                                 div()
-                                    .text_size(px(12.))
-                                    .font_weight(if is_sel {
+                                    .text_size(px(13.))
+                                    .font_weight(if is_none {
                                         gpui::FontWeight::MEDIUM
                                     } else {
                                         gpui::FontWeight::NORMAL
                                     })
-                                    .text_color(if is_sel {
+                                    .text_color(if is_none {
                                         palette.primary_fg
                                     } else {
-                                        palette.fg_muted
+                                        palette.fg_secondary
                                     })
-                                    .child(format!("{}m", d)),
+                                    .child("No task · Free focus"),
                             )
-                        }),
-                );
-            }
+                            .when(is_none, |r| {
+                                r.child(div().opacity(check_t.clamp(0.0, 1.0)).child(lucide_icon(
+                                    LucideIcon::Check,
+                                    13.0,
+                                    palette.primary_fg,
+                                )))
+                            }),
+                    );
+                }
 
-            this.child(
-                liquid_glass_card(palette, 12.0)
-                    .occlude()
-                    .absolute()
-                    .left(px(pad_x))
-                    .top(px(
-                        (if compact_h { 62. } else { 68. }) + (1.0 - drop_t) * -6.0
-                    ))
-                    .w(px(320.))
-                    .p(px(8.))
-                    .gap(px(4.))
-                    .opacity(drop_t.clamp(0.0, 1.0))
-                    .child(
-                        div()
+                for (tid, title, dur, hex, _, pinned) in filtered {
+                    let is_sel = active_task_id.as_deref() == Some(tid.as_str());
+                    let model_pick = model.clone();
+                    let m_hov = model.clone();
+                    let tid_clone = tid.clone();
+                    let idx_here = row_cursor;
+                    let (ml_px, row_op) = stagger_for(row_cursor);
+                    row_cursor += 1;
+                    let dot_col = if is_sel {
+                        palette.primary_fg
+                    } else {
+                        let guarded = ensure_contrast_hex(&hex, card_bg_rgb, 3.0, palette.is_dark);
+                        parse_hex_color(&guarded)
+                    };
+                    rows_inner = rows_inner.child(
+                        h_flex()
+                            .id(SharedString::from(format!("timer-drop-{}", tid)))
+                            .relative()
+                            .w_full()
+                            .h(px(36.))
+                            .ml(px(ml_px))
+                            .opacity(row_op)
                             .flex_shrink_0()
-                            .px(px(8.))
-                            .pt(px(4.))
-                            .pb(px(2.))
-                            .text_size(px(12.))
-                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .px(px(12.))
+                            .rounded(px(8.))
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .cursor_pointer()
+                            .when(is_sel, |d| d.bg(palette.primary))
+                            .on_hover(move |hov, _, cx| {
+                                if *hov {
+                                    m_hov.update(cx, |m, cx| {
+                                        if m.combobox_hovered_idx != idx_here {
+                                            m.combobox_hovered_idx = idx_here;
+                                            cx.notify();
+                                        }
+                                    });
+                                }
+                            })
+                            .on_click(move |_, _, cx| {
+                                model_pick.update(cx, |m, cx| {
+                                    let found =
+                                        m.cached_tasks.iter().find(|t| t.id == tid_clone).cloned();
+                                    m.select_active_task(found, cx);
+                                });
+                            })
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .gap(px(8.))
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .w(px(8.))
+                                            .h(px(8.))
+                                            .flex_shrink_0()
+                                            .rounded_full()
+                                            .bg(dot_col),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .truncate()
+                                            .text_size(px(13.))
+                                            .font_weight(if is_sel {
+                                                gpui::FontWeight::MEDIUM
+                                            } else {
+                                                gpui::FontWeight::NORMAL
+                                            })
+                                            .text_color(if is_sel {
+                                                palette.primary_fg
+                                            } else {
+                                                palette.fg_primary
+                                            })
+                                            .child(truncate_chars(&title, 24)),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .when(pinned, |r| {
+                                        r.child(lucide_icon(
+                                            LucideIcon::Pin,
+                                            11.0,
+                                            if is_sel {
+                                                with_alpha(palette.primary_fg, 0.78)
+                                            } else {
+                                                palette.fg_muted
+                                            },
+                                        ))
+                                    })
+                                    .when_some(dur, |r, d| {
+                                        r.child(
+                                            div()
+                                                .text_size(px(12.))
+                                                .font_weight(if is_sel {
+                                                    gpui::FontWeight::MEDIUM
+                                                } else {
+                                                    gpui::FontWeight::NORMAL
+                                                })
+                                                .text_color(if is_sel {
+                                                    palette.primary_fg
+                                                } else {
+                                                    palette.fg_muted
+                                                })
+                                                .child(format!("{}m", d)),
+                                        )
+                                    })
+                                    .when(is_sel, |r| {
+                                        r.child(div().opacity(check_t.clamp(0.0, 1.0)).child(
+                                            lucide_icon(
+                                                LucideIcon::Check,
+                                                13.0,
+                                                palette.primary_fg,
+                                            ),
+                                        ))
+                                    }),
+                            ),
+                    );
+                }
+
+                if total_rows == 0 {
+                    rows_inner = rows_inner.child(
+                        div()
+                            .w_full()
+                            .py(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(12.5))
                             .text_color(palette.fg_muted)
-                            .child("Switch task"),
-                    )
-                    .child(rows),
-            )
+                            .child("No tasks found."),
+                    );
+                }
+
+                let rows = div()
+                    .id("timer-task-picker-list")
+                    .w_full()
+                    .max_h(px(220.))
+                    .overflow_y_scroll()
+                    .pb(px(2.))
+                    .child(rows_inner);
+
+                let search_clear_ent = combobox_search.clone();
+                wrap.child(
+                    liquid_glass_card(palette, 12.0)
+                        .occlude()
+                        .absolute()
+                        .left(px(pad_x))
+                        .top(px(
+                            (if compact_h { 62. } else { 68. }) + (1.0 - drop_t) * -8.0
+                        ))
+                        .w(px(332.))
+                        .p(px(8.))
+                        .gap(px(6.))
+                        .opacity(drop_t.clamp(0.0, 1.0))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .h(px(34.))
+                                .px(px(10.))
+                                .gap(px(8.))
+                                .rounded(px(8.))
+                                .bg(palette.bg_background)
+                                .border_1()
+                                .border_color(palette.border)
+                                .items_center()
+                                .child(lucide_icon(LucideIcon::Search, 14.0, palette.fg_muted))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .text_size(px(13.))
+                                        .text_color(palette.fg_primary)
+                                        .child(Input::new(combobox_search)),
+                                )
+                                .when(!query_empty, |bar| {
+                                    bar.child(
+                                        div()
+                                            .id("timer-cb-clear")
+                                            .w(px(20.))
+                                            .h(px(20.))
+                                            .rounded(px(4.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(palette.bg_muted))
+                                            .on_click(move |_, win, cx| {
+                                                search_clear_ent.update(cx, |s, cx| {
+                                                    s.set_value("", win, cx);
+                                                });
+                                            })
+                                            .child(lucide_icon(
+                                                LucideIcon::X,
+                                                12.0,
+                                                palette.fg_muted,
+                                            )),
+                                    )
+                                }),
+                        )
+                        .child(rows),
+                )
+            })
         })
 }
 

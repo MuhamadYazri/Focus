@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use gpui::{
-    canvas, div, hsla, point, prelude::FluentBuilder as _, px, size, BoxShadow, Context,
-    DispatchPhase, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    canvas, div, hsla, point, prelude::FluentBuilder as _, px, size, AppContext, BoxShadow,
+    Context, DispatchPhase, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
@@ -24,6 +24,7 @@ use crate::ui::timer_tab::render_timer_tab;
 pub struct WorkspaceView {
     model: Entity<FocusModel>,
     tasks_inputs: Option<TasksInputs>,
+    combobox_search: Option<Entity<gpui_base::input::InputState>>,
     focus_handle: gpui::FocusHandle,
     focused_once: bool,
     mini_hovered: bool,
@@ -52,6 +53,7 @@ impl WorkspaceView {
         Self {
             model,
             tasks_inputs: None,
+            combobox_search: None,
             focus_handle: cx.focus_handle(),
             focused_once: false,
             mini_hovered: false,
@@ -119,6 +121,13 @@ impl Render for WorkspaceView {
         }
         if self.tasks_inputs.is_none() {
             self.tasks_inputs = Some(TasksInputs::new(window, cx));
+        }
+        if self.combobox_search.is_none() {
+            let ent = cx.new(|cx| {
+                gpui_base::input::InputState::new(window, cx).placeholder("Search tasks...")
+            });
+            cx.observe(&ent, |_, _, cx| cx.notify()).detach();
+            self.combobox_search = Some(ent);
         }
 
         let (
@@ -659,9 +668,14 @@ impl Render for WorkspaceView {
             );
 
         let tab_body = match self.display_tab {
-            DesktopTab::Timer => {
-                render_timer_tab(self.model.clone(), palette, window, cx).into_any_element()
-            }
+            DesktopTab::Timer => render_timer_tab(
+                self.model.clone(),
+                self.combobox_search.as_ref().unwrap(),
+                palette,
+                window,
+                cx,
+            )
+            .into_any_element(),
             DesktopTab::Tasks => render_tasks_tab(
                 self.model.clone(),
                 self.tasks_inputs.as_ref().unwrap(),

@@ -19,8 +19,8 @@ use crate::service::{
 };
 use crate::ui::state::{
     build_qr_render_image, build_report_view, build_tasks_view, compute_report_chart_key,
-    ActiveModal, CachedReportView, CachedTasksView, DesktopTab, ReportCacheKey, ReportChartKey,
-    ReportPeriod, TaskViewFilter, TasksCacheKey, ToastKind, ToastState, UndoAction,
+    is_task_pinned, ActiveModal, CachedReportView, CachedTasksView, DesktopTab, ReportCacheKey,
+    ReportChartKey, ReportPeriod, TaskViewFilter, TasksCacheKey, ToastKind, ToastState, UndoAction,
 };
 
 pub struct FocusModel {
@@ -58,9 +58,15 @@ pub struct FocusModel {
     pub mini_anchor_origin: Option<gpui::Point<gpui::Pixels>>,
     pub task_view_filter: TaskViewFilter,
     pub selected_task_id: Option<String>,
+    pub hovered_task_id: Option<String>,
+    pub last_pinned_toggle: Option<(String, u64)>,
+    pub pin_toggle_seq: u64,
     pub is_adding_project: bool,
     pub new_project_color: String,
     pub timer_task_menu_open: bool,
+    pub task_dropdown_gen: u64,
+    pub combobox_hovered_idx: usize,
+    pub active_task_swap_gen: u64,
 
     pub report_period: ReportPeriod,
     pub report_offset: i64,
@@ -212,9 +218,15 @@ impl FocusModel {
             mini_anchor_origin: None,
             task_view_filter: TaskViewFilter::Today,
             selected_task_id,
+            hovered_task_id: None,
+            last_pinned_toggle: None,
+            pin_toggle_seq: 0,
             is_adding_project: false,
             new_project_color: "#1F5E3B".to_string(),
             timer_task_menu_open: false,
+            task_dropdown_gen: 0,
+            combobox_hovered_idx: 0,
+            active_task_swap_gen: 0,
             report_period: ReportPeriod::Weekly,
             report_offset: 0,
             prev_report_chart_key: initial_chart_key,
@@ -528,8 +540,34 @@ impl FocusModel {
         cx.notify();
     }
 
+    pub fn set_timer_task_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if open && !self.timer_task_menu_open {
+            self.task_dropdown_gen = self.task_dropdown_gen.wrapping_add(1);
+            self.combobox_hovered_idx = 0;
+        }
+        self.timer_task_menu_open = open;
+        cx.notify();
+    }
+
+    pub fn toggle_task_pin(&mut self, task_id: &str, cx: &mut Context<Self>) {
+        self.pin_toggle_seq = self.pin_toggle_seq.wrapping_add(1);
+        self.last_pinned_toggle = Some((task_id.to_string(), self.pin_toggle_seq));
+        self.update_task(
+            task_id,
+            |tk| {
+                tk.priority = if is_task_pinned(&tk.priority) {
+                    "medium".to_string()
+                } else {
+                    "high".to_string()
+                };
+            },
+            cx,
+        );
+    }
+
     pub fn select_active_task(&mut self, task: Option<TaskItem>, cx: &mut Context<Self>) {
         self.timer_task_menu_open = false;
+        self.active_task_swap_gen = self.active_task_swap_gen.wrapping_add(1);
         if let Some(ref t) = task {
             self.selected_task_id = Some(t.id.clone());
         }
@@ -542,6 +580,7 @@ impl FocusModel {
 
     pub fn start_task(&mut self, task: TaskItem, cx: &mut Context<Self>) {
         self.selected_task_id = Some(task.id.clone());
+        self.active_task_swap_gen = self.active_task_swap_gen.wrapping_add(1);
         self.set_tab(DesktopTab::Timer, cx);
         let engine = self.timer_engine.clone();
         self.rt_handle.spawn(async move {

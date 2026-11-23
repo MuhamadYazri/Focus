@@ -107,10 +107,11 @@ pub fn pill_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
     let label: SharedString = label.into();
+    let is_single_char = label.chars().count() <= 1;
     let (h, px_pad, font_sz, radius) = match size {
-        ButtonSize::Sm => (28.0, 12.0, 12.0, 6.0),
-        ButtonSize::Default => (34.0, 16.0, 13.0, 8.0),
-        ButtonSize::Lg => (44.0, 22.0, 13.5, 8.0),
+        ButtonSize::Sm => (28.0, if is_single_char { 0.0 } else { 12.0 }, 12.0, 6.0),
+        ButtonSize::Default => (34.0, if is_single_char { 0.0 } else { 16.0 }, 13.0, 8.0),
+        ButtonSize::Lg => (44.0, if is_single_char { 0.0 } else { 22.0 }, 13.5, 8.0),
     };
     let (bg, hover_bg, fg, border_col) = match variant {
         ButtonVariant::Primary => (

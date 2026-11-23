@@ -177,16 +177,17 @@ pub fn render_tasks_tab(
                 .child(
                     div()
                         .id("tasks-toggle-add-project")
-                        .w(px(16.))
+                        .w(px(22.))
                         .h(px(22.))
+                        .flex_shrink_0()
                         .rounded(px(4.))
                         .flex()
                         .items_center()
-                        .justify_end()
+                        .justify_center()
                         .cursor_pointer()
                         .text_size(px(15.))
                         .text_color(palette.fg_secondary)
-                        .hover(|s| s.text_color(palette.fg_primary))
+                        .hover(|s| s.bg(palette.bg_muted).text_color(palette.fg_primary))
                         .on_click(move |_, _, cx| {
                             m_add_proj_toggle.update(cx, |m, cx| {
                                 m.is_adding_project = !m.is_adding_project;

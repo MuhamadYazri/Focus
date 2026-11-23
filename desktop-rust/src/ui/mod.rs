@@ -13,5 +13,5 @@ pub mod workspace;
 
 pub use app::launch_focus_app;
 pub use components::{ButtonSize, ButtonVariant};
-pub use icons::Icons;
+pub use icons::{lucide_icon, Icons, LucideIcon};
 pub use theme::FocusPalette;

@@ -1,12 +1,13 @@
 use std::time::Duration;
 
 use gpui::{
-    canvas, div, hsla, point, prelude::FluentBuilder as _, px, App, BoxShadow, ClickEvent, Div,
-    ElementId, InteractiveElement, IntoElement, ParentElement, PathBuilder, SharedString,
-    StatefulInteractiveElement, Styled, Window,
+    div, hsla, point, prelude::FluentBuilder as _, px, App, BoxShadow, ClickEvent, Div, ElementId,
+    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+    Styled, Window,
 };
 use gpui_base::{h_flex, spring, Button, Checkbox, CheckboxState, Spring, Switch};
 
+use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::theme::{rgba_u8, with_alpha, FocusPalette};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,57 +46,31 @@ pub fn liquid_glass_card(palette: FocusPalette, radius: f32) -> Div {
 }
 
 pub fn external_arrow_icon(color: gpui::Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let x0 = bounds.origin.x;
-            let y0 = bounds.origin.y;
-            let w = bounds.size.width;
-            let h = bounds.size.height;
-            let mut diag = PathBuilder::stroke(px(1.5));
-            diag.move_to(point(x0 + w * 0.2, y0 + h * 0.8));
-            diag.line_to(point(x0 + w * 0.8, y0 + h * 0.2));
-            if let Ok(path) = diag.build() {
-                window.paint_path(path, color);
-            }
-            let mut head = PathBuilder::stroke(px(1.5));
-            head.move_to(point(x0 + w * 0.4, y0 + h * 0.2));
-            head.line_to(point(x0 + w * 0.8, y0 + h * 0.2));
-            head.line_to(point(x0 + w * 0.8, y0 + h * 0.6));
-            if let Ok(path) = head.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .w(px(10.))
-    .h(px(10.))
+    lucide_icon(LucideIcon::ArrowUpRight, 13.0, color)
 }
 
 pub fn chevron_icon(up: bool, color: gpui::Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let x0 = bounds.origin.x;
-            let y0 = bounds.origin.y;
-            let w = bounds.size.width;
-            let h = bounds.size.height;
-            let mut p = PathBuilder::stroke(px(1.5));
-            if up {
-                p.move_to(point(x0, y0 + h * 0.85));
-                p.line_to(point(x0 + w * 0.5, y0 + h * 0.15));
-                p.line_to(point(x0 + w, y0 + h * 0.85));
-            } else {
-                p.move_to(point(x0, y0 + h * 0.15));
-                p.line_to(point(x0 + w * 0.5, y0 + h * 0.85));
-                p.line_to(point(x0 + w, y0 + h * 0.15));
-            }
-            if let Ok(path) = p.build() {
-                window.paint_path(path, color);
-            }
+    lucide_icon(
+        if up {
+            LucideIcon::ChevronUp
+        } else {
+            LucideIcon::ChevronDown
         },
+        13.0,
+        color,
     )
-    .w(px(10.))
-    .h(px(6.))
+}
+
+fn glyph_to_lucide(label: &str) -> Option<LucideIcon> {
+    match label {
+        "+" => Some(LucideIcon::Plus),
+        "−" | "-" => Some(LucideIcon::Minus),
+        "‹" => Some(LucideIcon::ChevronLeft),
+        "›" => Some(LucideIcon::ChevronRight),
+        "×" => Some(LucideIcon::X),
+        "✓" => Some(LucideIcon::Check),
+        _ => None,
+    }
 }
 
 pub fn pill_button(
@@ -107,11 +82,30 @@ pub fn pill_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
     let label: SharedString = label.into();
-    let is_single_char = label.chars().count() <= 1;
-    let (h, px_pad, font_sz, radius) = match size {
-        ButtonSize::Sm => (28.0, if is_single_char { 0.0 } else { 12.0 }, 12.0, 6.0),
-        ButtonSize::Default => (34.0, if is_single_char { 0.0 } else { 16.0 }, 13.0, 8.0),
-        ButtonSize::Lg => (44.0, if is_single_char { 0.0 } else { 22.0 }, 13.5, 8.0),
+    let icon_opt = glyph_to_lucide(label.as_ref());
+    let is_single_char = icon_opt.is_some() || label.chars().count() <= 1;
+    let (h, px_pad, font_sz, icon_sz, radius) = match size {
+        ButtonSize::Sm => (
+            28.0,
+            if is_single_char { 0.0 } else { 12.0 },
+            12.0,
+            13.0,
+            6.0,
+        ),
+        ButtonSize::Default => (
+            34.0,
+            if is_single_char { 0.0 } else { 16.0 },
+            13.0,
+            14.0,
+            8.0,
+        ),
+        ButtonSize::Lg => (
+            44.0,
+            if is_single_char { 0.0 } else { 22.0 },
+            13.5,
+            15.0,
+            8.0,
+        ),
     };
     let (bg, hover_bg, fg, border_col) = match variant {
         ButtonVariant::Primary => (
@@ -146,7 +140,7 @@ pub fn pill_button(
         ),
     };
 
-    Button::new(id)
+    let btn = Button::new(id)
         .h(px(h))
         .px(px(px_pad))
         .rounded(px(radius))
@@ -161,8 +155,12 @@ pub fn pill_button(
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
-        .on_click(on_click)
-        .child(label)
+        .on_click(on_click);
+    if let Some(icon) = icon_opt {
+        btn.child(lucide_icon(icon, icon_sz, fg))
+    } else {
+        btn.child(label)
+    }
 }
 
 pub fn disabled_pill_button(
@@ -172,12 +170,32 @@ pub fn disabled_pill_button(
     palette: FocusPalette,
 ) -> gpui::Stateful<Div> {
     let label: SharedString = label.into();
-    let (h, px_pad, font_sz, radius) = match size {
-        ButtonSize::Sm => (28.0, 12.0, 12.0, 6.0),
-        ButtonSize::Default => (34.0, 16.0, 13.0, 8.0),
-        ButtonSize::Lg => (44.0, 22.0, 13.5, 8.0),
+    let icon_opt = glyph_to_lucide(label.as_ref());
+    let is_single_char = icon_opt.is_some() || label.chars().count() <= 1;
+    let (h, px_pad, font_sz, icon_sz, radius) = match size {
+        ButtonSize::Sm => (
+            28.0,
+            if is_single_char { 0.0 } else { 12.0 },
+            12.0,
+            13.0,
+            6.0,
+        ),
+        ButtonSize::Default => (
+            34.0,
+            if is_single_char { 0.0 } else { 16.0 },
+            13.0,
+            14.0,
+            8.0,
+        ),
+        ButtonSize::Lg => (
+            44.0,
+            if is_single_char { 0.0 } else { 22.0 },
+            13.5,
+            15.0,
+            8.0,
+        ),
     };
-    div()
+    let base = div()
         .id(id)
         .h(px(h))
         .px(px(px_pad))
@@ -192,8 +210,12 @@ pub fn disabled_pill_button(
         .flex()
         .items_center()
         .justify_center()
-        .cursor_default()
-        .child(label)
+        .cursor_default();
+    if let Some(icon) = icon_opt {
+        base.child(lucide_icon(icon, icon_sz, palette.fg_muted))
+    } else {
+        base.child(label)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -362,12 +384,6 @@ pub fn apple_checkbox(
             on_change(matches!(st, CheckboxState::Checked), ev, win, cx);
         })
         .when(checked, |this| {
-            this.child(
-                div()
-                    .text_size(px(11.))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(palette.primary_fg)
-                    .child("✓"),
-            )
+            this.child(lucide_icon(LucideIcon::Check, 12.0, palette.primary_fg))
         })
 }

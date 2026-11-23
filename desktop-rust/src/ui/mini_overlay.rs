@@ -5,6 +5,7 @@ use gpui::{
 use gpui_base::{h_flex, v_flex};
 
 use crate::ui::components::{pill_button, ButtonSize, ButtonVariant};
+use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::model::FocusModel;
 use crate::ui::theme::{with_alpha, FocusPalette};
 
@@ -166,7 +167,11 @@ pub fn render_mini_island_content(props: MiniIslandProps<'_>) -> impl IntoElemen
                                                 });
                                             })
                                     })
-                                    .child("↗"),
+                                    .child(lucide_icon(
+                                        LucideIcon::ArrowUpRight,
+                                        13.0,
+                                        palette.fg_secondary,
+                                    )),
                             )
                         }),
                 ),

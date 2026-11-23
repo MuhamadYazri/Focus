@@ -7,6 +7,7 @@ use gpui_base::{h_flex, input::InputState, v_flex, Input};
 
 use crate::data::models::SubtaskItem;
 use crate::ui::components::{apple_checkbox, pill_button, ButtonSize, ButtonVariant};
+use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::model::FocusModel;
 use crate::ui::state::{
     ensure_contrast_hex, ActiveModal, ConfirmAction, TaskViewFilter, GENERAL_CATEGORY_HEX,
@@ -194,7 +195,15 @@ pub fn render_tasks_tab(
                                 cx.notify();
                             });
                         })
-                        .child(if is_adding_proj { "−" } else { "+" }),
+                        .child(lucide_icon(
+                            if is_adding_proj {
+                                LucideIcon::Minus
+                            } else {
+                                LucideIcon::Plus
+                            },
+                            13.0,
+                            palette.fg_secondary,
+                        )),
                 ),
         );
 

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     canvas, div, hsla, point, prelude::FluentBuilder as _, px, size, AppContext, BoxShadow,
     Context, DispatchPhase, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Render, SharedString,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
 use gpui_base::{h_flex, spring, v_flex, Spring};
@@ -625,7 +625,7 @@ impl Render for WorkspaceView {
                 h_flex()
                     .items_center()
                     .gap(px(12.))
-                    .when(self.display_tab == DesktopTab::Timer, |row| {
+                    .when(cur_tab == DesktopTab::Timer, |row| {
                         row.child(segmented_pills(
                             "timer-mode-pills",
                             &["Focus", "Short", "Long"],
@@ -941,8 +941,6 @@ impl Render for WorkspaceView {
                                 .opacity(full_content_alpha)
                                 .child(top_dock)
                                 .child({
-                                    let chop_fill = palette.bg_background;
-                                    let chop_edge = with_alpha(palette.border, 0.90);
                                     let stage = div()
                                         .id("ws-tab-stage")
                                         .relative()
@@ -966,8 +964,11 @@ impl Render for WorkspaceView {
                                         stage
                                             .child(
                                                 div()
-                                                    .size_full()
-                                                    .ml(px(dx_out))
+                                                    .absolute()
+                                                    .top_0()
+                                                    .bottom_0()
+                                                    .left(px(dx_out))
+                                                    .w(px(full_w))
                                                     .opacity(
                                                         (1.0 - 0.35 * chop_ease).clamp(0.0, 1.0),
                                                     )
@@ -982,75 +983,21 @@ impl Render for WorkspaceView {
                                                     .w(px(clip_w))
                                                     .overflow_hidden()
                                                     .bg(palette.bg_background)
+                                                    .when(!chop_back, |d| {
+                                                        d.border_l_1().border_color(palette.border)
+                                                    })
+                                                    .when(chop_back, |d| {
+                                                        d.border_r_1().border_color(palette.border)
+                                                    })
                                                     .child(
                                                         div()
+                                                            .absolute()
+                                                            .top_0()
+                                                            .bottom_0()
+                                                            .left(px(inner_ml))
                                                             .w(px(full_w))
-                                                            .h_full()
-                                                            .ml(px(inner_ml))
                                                             .child(cur_tab_pane),
                                                     ),
-                                            )
-                                            .child(
-                                                canvas(
-                                                    |_, _, _| {},
-                                                    move |bounds, _, window, _| {
-                                                        let x0 = f32::from(bounds.origin.x);
-                                                        let y0 = f32::from(bounds.origin.y);
-                                                        let w = f32::from(bounds.size.width);
-                                                        let h = f32::from(bounds.size.height);
-                                                        let slant = w * 0.20;
-                                                        let seam_x = if !chop_back {
-                                                            w * (1.0 - chop_ease)
-                                                        } else {
-                                                            w * chop_ease
-                                                        };
-                                                        let half_s = slant * 0.5;
-                                                        let (cut_top, cut_bot) = if !chop_back {
-                                                            (seam_x + half_s, seam_x - half_s)
-                                                        } else {
-                                                            (seam_x - half_s, seam_x + half_s)
-                                                        };
-
-                                                        // Angled wedge along the seam hiding the vertical clip edge
-                                                        let mut fill = PathBuilder::fill();
-                                                        fill.move_to(point(
-                                                            px(x0 + seam_x),
-                                                            px(y0),
-                                                        ));
-                                                        fill.line_to(point(
-                                                            px(x0 + cut_top),
-                                                            px(y0),
-                                                        ));
-                                                        fill.line_to(point(
-                                                            px(x0 + cut_bot),
-                                                            px(y0 + h),
-                                                        ));
-                                                        fill.line_to(point(
-                                                            px(x0 + seam_x),
-                                                            px(y0 + h),
-                                                        ));
-                                                        fill.close();
-                                                        if let Ok(path) = fill.build() {
-                                                            window.paint_path(path, chop_fill);
-                                                        }
-
-                                                        let mut stroke =
-                                                            PathBuilder::stroke(px(1.5));
-                                                        stroke.move_to(point(
-                                                            px(x0 + cut_top),
-                                                            px(y0),
-                                                        ));
-                                                        stroke.line_to(point(
-                                                            px(x0 + cut_bot),
-                                                            px(y0 + h),
-                                                        ));
-                                                        if let Ok(path) = stroke.build() {
-                                                            window.paint_path(path, chop_edge);
-                                                        }
-                                                    },
-                                                )
-                                                .absolute()
-                                                .inset_0(),
                                             )
                                     } else {
                                         stage.child(cur_tab_pane)

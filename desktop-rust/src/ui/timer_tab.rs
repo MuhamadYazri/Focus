@@ -191,6 +191,19 @@ pub fn render_timer_tab(
     let sec_fsize = (min_fsize * 0.948).clamp(124.0, 220.0);
     let min_crop_mb = -(min_fsize * 0.24);
 
+    let drop_target = if menu_open { 1.0_f32 } else { 0.0_f32 };
+    let drop_t = spring(
+        "timer-combobox-open",
+        drop_target,
+        Spring::new(Duration::from_millis(220)).with_damping(0.86),
+        window,
+        cx,
+    );
+    if (drop_t - drop_target).abs() > 0.005 {
+        window.request_animation_frame();
+    }
+    let show_popup = menu_open || drop_t > 0.01;
+
     v_flex()
         .w_full()
         .flex_1()
@@ -530,88 +543,270 @@ pub fn render_timer_tab(
                     .w(px(92.)),
                 ),
         )
-        // 4. Floating Animated Combobox Popover (anchored under TaskSelector)
-        .child({
-            let drop_target = if menu_open { 1.0_f32 } else { 0.0_f32 };
-            let drop_t = spring(
-                "timer-combobox-open",
-                drop_target,
-                Spring::new(Duration::from_millis(220)).with_damping(0.86),
+        // 4. Floating Animated Combobox Popover (anchored directly on root relative v_flex)
+        .when(show_popup, |this| {
+            let query_raw = combobox_search.read(cx).value().to_string();
+            let query = query_raw.trim().to_lowercase();
+            let query_empty = query.is_empty();
+            let filtered: Vec<(String, String, Option<i32>, String, String, bool)> = candidates
+                .into_iter()
+                .filter(|(_, title, _, _, proj_name, _)| {
+                    query_empty
+                        || title.to_lowercase().contains(&query)
+                        || proj_name.to_lowercase().contains(&query)
+                })
+                .collect();
+
+            let is_none = active_task_id.is_none();
+            let card_bg_rgb = if palette.is_dark {
+                (28, 26, 24)
+            } else {
+                (245, 242, 236)
+            };
+            let open_elapsed = combobox_opened_at
+                .map(|t| t.elapsed().as_secs_f32())
+                .unwrap_or(1.0);
+            let check_elapsed = active_task_swapped_at
+                .map(|t| t.elapsed().as_secs_f32())
+                .unwrap_or(1.0);
+            let raw_check = (check_elapsed / 0.26).clamp(0.0, 1.0);
+            if raw_check < 1.0 {
+                window.request_animation_frame();
+            }
+            let check_t = 1.0 - (1.0 - raw_check).powi(3);
+
+            let show_free_focus = query_empty || "free focus no task".contains(&query);
+            let total_rows = (if show_free_focus { 1 } else { 0 }) + filtered.len();
+            let clamped_hov = if total_rows == 0 {
+                0
+            } else {
+                combobox_hovered_idx.min(total_rows - 1)
+            };
+            let hl_target = clamped_hov as f32;
+            let hl_idx = spring(
+                "combobox-hl-idx",
+                hl_target,
+                Spring::new(Duration::from_millis(180)).with_damping(0.88),
                 window,
                 cx,
             );
-            if (drop_t - drop_target).abs() > 0.005 {
+            if (hl_idx - hl_target).abs() > 0.005 {
                 window.request_animation_frame();
             }
-            let show_popup = menu_open || drop_t > 0.01;
-            div().when(show_popup, |wrap| {
-                let query_raw = combobox_search.read(cx).value().to_string();
-                let query = query_raw.trim().to_lowercase();
-                let query_empty = query.is_empty();
-                let filtered: Vec<(String, String, Option<i32>, String, String, bool)> = candidates
-                    .into_iter()
-                    .filter(|(_, title, _, _, proj_name, _)| {
-                        query_empty
-                            || title.to_lowercase().contains(&query)
-                            || proj_name.to_lowercase().contains(&query)
-                    })
-                    .collect();
 
-                let is_none = active_task_id.is_none();
-                let card_bg_rgb = if palette.is_dark {
-                    (28, 26, 24)
-                } else {
-                    (245, 242, 236)
-                };
-                let open_elapsed = combobox_opened_at
-                    .map(|t| t.elapsed().as_secs_f32())
-                    .unwrap_or(1.0);
-                let check_elapsed = active_task_swapped_at
-                    .map(|t| t.elapsed().as_secs_f32())
-                    .unwrap_or(1.0);
-                let raw_check = (check_elapsed / 0.26).clamp(0.0, 1.0);
-                if raw_check < 1.0 {
-                    window.request_animation_frame();
+            let mut any_row_animating = false;
+            let mut stagger_for = |row_idx: usize| -> (f32, f32) {
+                if !query_empty {
+                    return (0.0, 1.0);
                 }
-                let check_t = 1.0 - (1.0 - raw_check).powi(3);
+                let denom = (total_rows.max(10)) as f32;
+                let delay_s = (row_idx as f32) * 0.033 * (10.0 / denom).sqrt();
+                let raw = ((open_elapsed - delay_s) / 0.26).clamp(0.0, 1.0);
+                if raw < 1.0 {
+                    any_row_animating = true;
+                }
+                let eased = 1.0 - (1.0 - raw).powi(3);
+                (10.0 * (1.0 - eased), eased)
+            };
 
-                let show_free_focus = query_empty || "free focus no task".contains(&query);
-                let total_rows = (if show_free_focus { 1 } else { 0 }) + filtered.len();
-                let clamped_hov = if total_rows == 0 {
-                    0
-                } else {
-                    combobox_hovered_idx.min(total_rows - 1)
-                };
-                let hl_target = clamped_hov as f32;
-                let hl_idx = spring(
-                    "combobox-hl-idx",
-                    hl_target,
-                    Spring::new(Duration::from_millis(180)).with_damping(0.88),
-                    window,
-                    cx,
+            let mut rows_inner = v_flex().relative().w_full().gap(px(4.));
+
+            let mut row_cursor = 0usize;
+            if show_free_focus {
+                let (ml_px, row_op) = stagger_for(row_cursor);
+                let idx_here = row_cursor;
+                row_cursor += 1;
+                let m_hov0 = model.clone();
+                rows_inner = rows_inner.child(
+                    h_flex()
+                        .id("timer-drop-none")
+                        .relative()
+                        .w_full()
+                        .h(px(36.))
+                        .ml(px(ml_px))
+                        .opacity(row_op)
+                        .flex_shrink_0()
+                        .px(px(12.))
+                        .rounded(px(8.))
+                        .items_center()
+                        .justify_between()
+                        .cursor_pointer()
+                        .on_hover(move |hov, _, cx| {
+                            if *hov {
+                                m_hov0.update(cx, |m, cx| {
+                                    if m.combobox_hovered_idx != idx_here {
+                                        m.combobox_hovered_idx = idx_here;
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                        })
+                        .on_click(move |_, _, cx| {
+                            model_no_task.update(cx, |m, cx| m.select_active_task(None, cx));
+                        })
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(if is_none {
+                                    gpui::FontWeight::MEDIUM
+                                } else {
+                                    gpui::FontWeight::NORMAL
+                                })
+                                .text_color(if is_none {
+                                    palette.fg_primary
+                                } else {
+                                    palette.fg_secondary
+                                })
+                                .child("No task · Free focus"),
+                        )
+                        .when(is_none, |r| {
+                            r.child(
+                                div()
+                                    .relative()
+                                    .top(px(3.0 * (1.0 - check_t)))
+                                    .opacity(check_t)
+                                    .child(lucide_icon(
+                                        LucideIcon::Check,
+                                        13.5,
+                                        palette.fg_primary,
+                                    )),
+                            )
+                        }),
                 );
-                if (hl_idx - hl_target).abs() > 0.005 {
-                    window.request_animation_frame();
-                }
+            }
 
-                let mut any_row_animating = false;
-                let mut stagger_for = |row_idx: usize| -> (f32, f32) {
-                    if !query_empty {
-                        return (0.0, 1.0);
-                    }
-                    let denom = (total_rows.max(10)) as f32;
-                    let delay_s = (row_idx as f32) * 0.033 * (10.0 / denom).sqrt();
-                    let raw = ((open_elapsed - delay_s) / 0.26).clamp(0.0, 1.0);
-                    if raw < 1.0 {
-                        any_row_animating = true;
-                    }
-                    let eased = 1.0 - (1.0 - raw).powi(3);
-                    (10.0 * (1.0 - eased), eased)
-                };
+            for (tid, title, dur, hex, _, pinned) in filtered {
+                let is_sel = active_task_id.as_deref() == Some(tid.as_str());
+                let model_pick = model.clone();
+                let m_hov = model.clone();
+                let tid_clone = tid.clone();
+                let idx_here = row_cursor;
+                let (ml_px, row_op) = stagger_for(row_cursor);
+                row_cursor += 1;
+                let guarded = ensure_contrast_hex(&hex, card_bg_rgb, 3.0, palette.is_dark);
+                let dot_col = parse_hex_color(&guarded);
+                rows_inner = rows_inner.child(
+                    h_flex()
+                        .id(SharedString::from(format!("timer-drop-{}", tid)))
+                        .relative()
+                        .w_full()
+                        .h(px(36.))
+                        .ml(px(ml_px))
+                        .opacity(row_op)
+                        .flex_shrink_0()
+                        .px(px(12.))
+                        .rounded(px(8.))
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .cursor_pointer()
+                        .on_hover(move |hov, _, cx| {
+                            if *hov {
+                                m_hov.update(cx, |m, cx| {
+                                    if m.combobox_hovered_idx != idx_here {
+                                        m.combobox_hovered_idx = idx_here;
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                        })
+                        .on_click(move |_, _, cx| {
+                            model_pick.update(cx, |m, cx| {
+                                let found =
+                                    m.cached_tasks.iter().find(|t| t.id == tid_clone).cloned();
+                                m.select_active_task(found, cx);
+                            });
+                        })
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .gap(px(8.))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .w(px(8.))
+                                        .h(px(8.))
+                                        .flex_shrink_0()
+                                        .rounded_full()
+                                        .bg(dot_col),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .truncate()
+                                        .text_size(px(13.))
+                                        .font_weight(if is_sel {
+                                            gpui::FontWeight::MEDIUM
+                                        } else {
+                                            gpui::FontWeight::NORMAL
+                                        })
+                                        .text_color(palette.fg_primary)
+                                        .child(truncate_chars(&title, 24)),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap(px(6.))
+                                .when(pinned, |r| {
+                                    r.child(lucide_icon(LucideIcon::Pin, 11.0, palette.fg_muted))
+                                })
+                                .when_some(dur, |r, d| {
+                                    r.child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .font_weight(if is_sel {
+                                                gpui::FontWeight::MEDIUM
+                                            } else {
+                                                gpui::FontWeight::NORMAL
+                                            })
+                                            .text_color(palette.fg_muted)
+                                            .child(format!("{}m", d)),
+                                    )
+                                })
+                                .when(is_sel, |r| {
+                                    r.child(
+                                        div()
+                                            .relative()
+                                            .top(px(3.0 * (1.0 - check_t)))
+                                            .opacity(check_t)
+                                            .child(lucide_icon(
+                                                LucideIcon::Check,
+                                                13.5,
+                                                palette.fg_primary,
+                                            )),
+                                    )
+                                }),
+                        ),
+                );
+            }
 
-                let mut rows_inner = v_flex().relative().w_full().gap(px(4.));
-                if total_rows > 0 {
-                    rows_inner = rows_inner.child(
+            if any_row_animating {
+                window.request_animation_frame();
+            }
+
+            if total_rows == 0 {
+                rows_inner = rows_inner.child(
+                    div()
+                        .w_full()
+                        .py(px(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(12.5))
+                        .text_color(palette.fg_muted)
+                        .child("No tasks found."),
+                );
+            }
+
+            let rows_container = div()
+                .relative()
+                .w_full()
+                .when(total_rows > 0, |c| {
+                    c.child(
                         div()
                             .absolute()
                             .left(px(0.))
@@ -620,273 +815,80 @@ pub fn render_timer_tab(
                             .h(px(36.))
                             .rounded(px(8.))
                             .bg(with_alpha(palette.bg_muted, 0.92)),
-                    );
-                }
+                    )
+                })
+                .child(rows_inner);
 
-                let mut row_cursor = 0usize;
-                if show_free_focus {
-                    let (ml_px, row_op) = stagger_for(row_cursor);
-                    let idx_here = row_cursor;
-                    row_cursor += 1;
-                    let m_hov0 = model.clone();
-                    rows_inner = rows_inner.child(
+            let rows = div()
+                .id("timer-task-picker-list")
+                .w_full()
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .pb(px(2.))
+                .child(rows_container);
+
+            let search_clear_ent = combobox_search.clone();
+            let m_backdrop = model.clone();
+            this.child(div().id("timer-cb-backdrop").absolute().inset_0().on_click(
+                move |_, _, cx| {
+                    m_backdrop.update(cx, |m, cx| m.set_timer_task_menu_open(false, cx));
+                },
+            ))
+            .child(
+                liquid_glass_card(palette, 12.0)
+                    .occlude()
+                    .absolute()
+                    .left(px(pad_x))
+                    .top(px(
+                        (if compact_h { 62. } else { 68. }) + (1.0 - drop_t) * -8.0
+                    ))
+                    .w(px(332.))
+                    .p(px(8.))
+                    .gap(px(6.))
+                    .opacity(drop_t.clamp(0.0, 1.0))
+                    .child(
                         h_flex()
-                            .id("timer-drop-none")
-                            .relative()
                             .w_full()
-                            .h(px(36.))
-                            .ml(px(ml_px))
-                            .opacity(row_op)
-                            .flex_shrink_0()
-                            .px(px(12.))
+                            .h(px(34.))
+                            .px(px(10.))
+                            .gap(px(8.))
                             .rounded(px(8.))
+                            .bg(palette.bg_background)
+                            .border_1()
+                            .border_color(palette.border)
                             .items_center()
-                            .justify_between()
-                            .cursor_pointer()
-                            .on_hover(move |hov, _, cx| {
-                                if *hov {
-                                    m_hov0.update(cx, |m, cx| {
-                                        if m.combobox_hovered_idx != idx_here {
-                                            m.combobox_hovered_idx = idx_here;
-                                            cx.notify();
-                                        }
-                                    });
-                                }
-                            })
-                            .on_click(move |_, _, cx| {
-                                model_no_task.update(cx, |m, cx| m.select_active_task(None, cx));
-                            })
+                            .child(lucide_icon(LucideIcon::Search, 14.0, palette.fg_muted))
                             .child(
                                 div()
-                                    .text_size(px(13.))
-                                    .font_weight(if is_none {
-                                        gpui::FontWeight::MEDIUM
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    })
-                                    .text_color(if is_none {
-                                        palette.fg_primary
-                                    } else {
-                                        palette.fg_secondary
-                                    })
-                                    .child("No task · Free focus"),
-                            )
-                            .when(is_none, |r| {
-                                r.child(
-                                    div()
-                                        .relative()
-                                        .top(px(3.0 * (1.0 - check_t)))
-                                        .opacity(check_t)
-                                        .child(lucide_icon(
-                                            LucideIcon::Check,
-                                            13.5,
-                                            palette.fg_primary,
-                                        )),
-                                )
-                            }),
-                    );
-                }
-
-                for (tid, title, dur, hex, _, pinned) in filtered {
-                    let is_sel = active_task_id.as_deref() == Some(tid.as_str());
-                    let model_pick = model.clone();
-                    let m_hov = model.clone();
-                    let tid_clone = tid.clone();
-                    let idx_here = row_cursor;
-                    let (ml_px, row_op) = stagger_for(row_cursor);
-                    row_cursor += 1;
-                    let guarded = ensure_contrast_hex(&hex, card_bg_rgb, 3.0, palette.is_dark);
-                    let dot_col = parse_hex_color(&guarded);
-                    rows_inner = rows_inner.child(
-                        h_flex()
-                            .id(SharedString::from(format!("timer-drop-{}", tid)))
-                            .relative()
-                            .w_full()
-                            .h(px(36.))
-                            .ml(px(ml_px))
-                            .opacity(row_op)
-                            .flex_shrink_0()
-                            .px(px(12.))
-                            .rounded(px(8.))
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.))
-                            .cursor_pointer()
-                            .on_hover(move |hov, _, cx| {
-                                if *hov {
-                                    m_hov.update(cx, |m, cx| {
-                                        if m.combobox_hovered_idx != idx_here {
-                                            m.combobox_hovered_idx = idx_here;
-                                            cx.notify();
-                                        }
-                                    });
-                                }
-                            })
-                            .on_click(move |_, _, cx| {
-                                model_pick.update(cx, |m, cx| {
-                                    let found =
-                                        m.cached_tasks.iter().find(|t| t.id == tid_clone).cloned();
-                                    m.select_active_task(found, cx);
-                                });
-                            })
-                            .child(
-                                h_flex()
                                     .flex_1()
                                     .min_w(px(0.))
-                                    .gap(px(8.))
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .w(px(8.))
-                                            .h(px(8.))
-                                            .flex_shrink_0()
-                                            .rounded_full()
-                                            .bg(dot_col),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.))
-                                            .truncate()
-                                            .text_size(px(13.))
-                                            .font_weight(if is_sel {
-                                                gpui::FontWeight::MEDIUM
-                                            } else {
-                                                gpui::FontWeight::NORMAL
-                                            })
-                                            .text_color(palette.fg_primary)
-                                            .child(truncate_chars(&title, 24)),
-                                    ),
+                                    .text_size(px(13.))
+                                    .text_color(palette.fg_primary)
+                                    .child(Input::new(combobox_search)),
                             )
-                            .child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .when(pinned, |r| {
-                                        r.child(lucide_icon(
-                                            LucideIcon::Pin,
-                                            11.0,
-                                            palette.fg_muted,
-                                        ))
-                                    })
-                                    .when_some(dur, |r, d| {
-                                        r.child(
-                                            div()
-                                                .text_size(px(12.))
-                                                .font_weight(if is_sel {
-                                                    gpui::FontWeight::MEDIUM
-                                                } else {
-                                                    gpui::FontWeight::NORMAL
-                                                })
-                                                .text_color(palette.fg_muted)
-                                                .child(format!("{}m", d)),
-                                        )
-                                    })
-                                    .when(is_sel, |r| {
-                                        r.child(
-                                            div()
-                                                .relative()
-                                                .top(px(3.0 * (1.0 - check_t)))
-                                                .opacity(check_t)
-                                                .child(lucide_icon(
-                                                    LucideIcon::Check,
-                                                    13.5,
-                                                    palette.fg_primary,
-                                                )),
-                                        )
-                                    }),
-                            ),
-                    );
-                }
-
-                if any_row_animating {
-                    window.request_animation_frame();
-                }
-
-                if total_rows == 0 {
-                    rows_inner = rows_inner.child(
-                        div()
-                            .w_full()
-                            .py(px(18.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(12.5))
-                            .text_color(palette.fg_muted)
-                            .child("No tasks found."),
-                    );
-                }
-
-                let rows = div()
-                    .id("timer-task-picker-list")
-                    .w_full()
-                    .max_h(px(220.))
-                    .overflow_y_scroll()
-                    .pb(px(2.))
-                    .child(rows_inner);
-
-                let search_clear_ent = combobox_search.clone();
-                wrap.child(
-                    liquid_glass_card(palette, 12.0)
-                        .occlude()
-                        .absolute()
-                        .left(px(pad_x))
-                        .top(px(
-                            (if compact_h { 62. } else { 68. }) + (1.0 - drop_t) * -8.0
-                        ))
-                        .w(px(332.))
-                        .p(px(8.))
-                        .gap(px(6.))
-                        .opacity(drop_t.clamp(0.0, 1.0))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .h(px(34.))
-                                .px(px(10.))
-                                .gap(px(8.))
-                                .rounded(px(8.))
-                                .bg(palette.bg_background)
-                                .border_1()
-                                .border_color(palette.border)
-                                .items_center()
-                                .child(lucide_icon(LucideIcon::Search, 14.0, palette.fg_muted))
-                                .child(
+                            .when(!query_empty, |bar| {
+                                bar.child(
                                     div()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .text_size(px(13.))
-                                        .text_color(palette.fg_primary)
-                                        .child(Input::new(combobox_search)),
+                                        .id("timer-cb-clear")
+                                        .w(px(20.))
+                                        .h(px(20.))
+                                        .rounded(px(4.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(palette.bg_muted))
+                                        .on_click(move |_, win, cx| {
+                                            search_clear_ent.update(cx, |s, cx| {
+                                                s.set_value("", win, cx);
+                                            });
+                                        })
+                                        .child(lucide_icon(LucideIcon::X, 12.0, palette.fg_muted)),
                                 )
-                                .when(!query_empty, |bar| {
-                                    bar.child(
-                                        div()
-                                            .id("timer-cb-clear")
-                                            .w(px(20.))
-                                            .h(px(20.))
-                                            .rounded(px(4.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .hover(|s| s.bg(palette.bg_muted))
-                                            .on_click(move |_, win, cx| {
-                                                search_clear_ent.update(cx, |s, cx| {
-                                                    s.set_value("", win, cx);
-                                                });
-                                            })
-                                            .child(lucide_icon(
-                                                LucideIcon::X,
-                                                12.0,
-                                                palette.fg_muted,
-                                            )),
-                                    )
-                                }),
-                        )
-                        .child(rows),
-                )
-            })
+                            }),
+                    )
+                    .child(rows),
+            )
         })
 }
 

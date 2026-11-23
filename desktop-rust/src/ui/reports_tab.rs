@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, App, Entity,
-    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, Window,
+    InteractiveElement, IntoElement, MouseMoveEvent, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window,
 };
 use gpui_base::{h_flex, spring, v_flex, Spring};
 
@@ -22,6 +22,23 @@ const BAR_LABEL_H: f32 = 16.0;
 const BAR_LABEL_GAP: f32 = 6.0;
 const AXIS_LABEL_H: f32 = 16.0;
 const AXIS_GUTTER_W: f32 = 48.0;
+
+fn parse_cursor_follow_tip(tip: &str) -> (String, String) {
+    let parts: Vec<&str> = tip
+        .split(" · ")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    match parts.as_slice() {
+        [] => (String::new(), String::new()),
+        [only] => ((*only).to_string(), String::new()),
+        [ctx, val] => ((*val).to_string(), (*ctx).to_string()),
+        [ctx, val, rest @ ..] => (
+            (*val).to_string(),
+            format!("{} · {}", ctx, rest.join(" · ")),
+        ),
+    }
+}
 
 pub fn render_reports_tab(
     model: Entity<FocusModel>,
@@ -64,6 +81,11 @@ pub fn render_reports_tab(
         daily_goal_hours,
         hover_bar,
         hover_cell,
+        hover_color,
+        cursor_pos,
+        follow_pos,
+        last_hover,
+        ws_origin,
         other_open,
         scroll_handle,
     ) = model.update(cx, |m, _| {
@@ -76,6 +98,11 @@ pub fn render_reports_tab(
             m.cached_settings.daily_goal_hours,
             m.report_hover_bar.clone(),
             m.report_hover_cell.clone(),
+            m.report_hover_color.clone(),
+            m.report_cursor_pos,
+            m.report_follow_pos,
+            m.report_last_hover.clone(),
+            m.last_workspace_origin,
             m.report_other_open,
             m.report_scroll.clone(),
         )
@@ -285,6 +312,11 @@ pub fn render_reports_tab(
 
         let m_hover = model.clone();
         let tip = slot.tooltip_text.clone();
+        let slot_top_hex = slot
+            .segments
+            .iter()
+            .max_by_key(|a| a.mins)
+            .map(|s| s.hex_color.clone());
         let show_top_lbl = has_data
             && (period != ReportPeriod::Daily || !compact_w || slot.is_current || is_hovered);
         let label_bottom = (visible_bar_h + 4.0).min(max_bar_h + 4.0);
@@ -310,7 +342,10 @@ pub fn render_reports_tab(
                 })
                 .on_hover(move |hovered, _, cx| {
                     let tip_val = if *hovered { Some(tip.clone()) } else { None };
-                    m_hover.update(cx, |m, cx| m.set_report_bar_hover(tip_val, cx));
+                    let col_val = if *hovered { slot_top_hex.clone() } else { None };
+                    m_hover.update(cx, |m, cx| {
+                        m.set_report_bar_hover_with_color(tip_val, col_val, cx)
+                    });
                 })
                 .child(
                     div()
@@ -1168,7 +1203,7 @@ pub fn render_reports_tab(
                     )
                 })
                 // D1: Absolute overlay hover chip (zero layout shift)
-                .when_some(hover_bar, |wrap, hint| {
+                .when_some(hover_bar.clone(), |wrap, hint| {
                     wrap.child(
                         div()
                             .absolute()
@@ -1369,6 +1404,61 @@ pub fn render_reports_tab(
             recent_col.into_any_element()
         });
 
+    let active_tip = hover_cell.as_deref().or(hover_bar.as_deref());
+    let has_hover_data = active_tip.is_some();
+    let display_hover: Option<(String, String, Option<String>)> = if let Some(tip) = active_tip {
+        let (prim, ctx) = parse_cursor_follow_tip(tip);
+        let next = (prim, ctx, hover_color.clone());
+        model.update(cx, |m, _| {
+            m.report_last_hover = Some(next.clone());
+        });
+        Some(next)
+    } else {
+        last_hover
+    };
+
+    let pad_x_ws = if compact_w { 20.0_f32 } else { 28.0_f32 };
+    let origin_x = ws_origin.map(|p| f32::from(p.x)).unwrap_or(0.0);
+    let origin_y = ws_origin.map(|p| f32::from(p.y)).unwrap_or(0.0);
+    let content_w = (vw - pad_x_ws * 2.0).max(260.0);
+    let content_h = (vh - 88.0).max(220.0);
+
+    let (fx, fy) = if let Some((tx, ty)) = cursor_pos {
+        let dest_x = (tx + 15.0).clamp(8.0, (content_w - 224.0).max(8.0));
+        let dest_y = (ty + 15.0).clamp(8.0, (content_h - 46.0).max(8.0));
+        let (cur_x, cur_y) = follow_pos;
+        let nx = cur_x + (dest_x - cur_x) * 0.24;
+        let ny = cur_y + (dest_y - cur_y) * 0.24;
+        let dist = (dest_x - nx).abs() + (dest_y - ny).abs();
+        let (final_x, final_y) = if dist > 0.5 {
+            window.request_animation_frame();
+            (nx, ny)
+        } else {
+            (dest_x, dest_y)
+        };
+        model.update(cx, |m, _| {
+            m.report_follow_pos = (final_x, final_y);
+        });
+        (final_x, final_y)
+    } else {
+        follow_pos
+    };
+
+    let pop_t = spring(
+        "reports-cursor-follow-pop",
+        if has_hover_data && cursor_pos.is_some() {
+            1.0_f32
+        } else {
+            0.0_f32
+        },
+        Spring::new(Duration::from_millis(220)).with_damping(0.76),
+        window,
+        cx,
+    )
+    .clamp(0.0, 1.0);
+
+    let m_cursor = model.clone();
+
     div()
         .relative()
         .w_full()
@@ -1381,6 +1471,11 @@ pub fn render_reports_tab(
                 .gap(px(gap))
                 .overflow_y_scroll()
                 .track_scroll(&scroll_handle)
+                .on_mouse_move(move |ev: &MouseMoveEvent, _, cx| {
+                    let lx = f32::from(ev.position.x) - origin_x - pad_x_ws;
+                    let ly = f32::from(ev.position.y) - origin_y - 68.0;
+                    m_cursor.update(cx, |m, cx| m.set_report_cursor_pos(lx, ly, cx));
+                })
                 // 1. Asymmetric Header Bar
                 .child(if wrap_nav_row {
                     v_flex()
@@ -1498,5 +1593,52 @@ pub fn render_reports_tab(
                         linear_color_stop(palette.bg_background, 1.0),
                     )),
             )
+        })
+        .when(pop_t > 0.02, |wrap| {
+            if let Some((prim_val, ctx_lbl, col_hex)) = display_hover {
+                let dot_col = col_hex
+                    .as_deref()
+                    .map(resolve_cat_color)
+                    .unwrap_or(palette.primary);
+                wrap.child(
+                    liquid_glass_card(palette, 10.0)
+                        .absolute()
+                        .left(px(fx))
+                        .top(px(fy + (1.0 - pop_t) * 6.0))
+                        .px(px(11.))
+                        .py(px(7.))
+                        .opacity(pop_t)
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap(px(7.))
+                                .child(
+                                    div()
+                                        .w(px(7.))
+                                        .h(px(7.))
+                                        .flex_shrink_0()
+                                        .rounded_full()
+                                        .bg(dot_col),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(palette.fg_primary)
+                                        .child(prim_val),
+                                )
+                                .when(!ctx_lbl.is_empty(), |row| {
+                                    row.child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(palette.fg_secondary)
+                                            .child(ctx_lbl),
+                                    )
+                                }),
+                        ),
+                )
+            } else {
+                wrap
+            }
         })
 }

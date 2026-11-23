@@ -74,6 +74,10 @@ pub struct FocusModel {
     pub report_anim_gen: u64,
     pub report_hover_bar: Option<String>,
     pub report_hover_cell: Option<String>,
+    pub report_hover_color: Option<String>,
+    pub report_cursor_pos: Option<(f32, f32)>,
+    pub report_follow_pos: (f32, f32),
+    pub report_last_hover: Option<(String, String, Option<String>)>,
     pub report_other_open: bool,
     pub report_scroll: gpui::ScrollHandle,
 
@@ -238,6 +242,10 @@ impl FocusModel {
             custom_daily_goal_open: false,
             report_hover_bar: None,
             report_hover_cell: None,
+            report_hover_color: None,
+            report_cursor_pos: None,
+            report_follow_pos: (0.0, 0.0),
+            report_last_hover: None,
             report_other_open: false,
             report_scroll: gpui::ScrollHandle::new(),
             custom_task_dur_open_for: None,
@@ -383,12 +391,28 @@ impl FocusModel {
     pub fn clear_report_hover(&mut self) {
         self.report_hover_bar = None;
         self.report_hover_cell = None;
+        self.report_hover_color = None;
+        self.report_cursor_pos = None;
         self.report_other_open = false;
     }
 
     pub fn set_report_bar_hover(&mut self, next: Option<String>, cx: &mut Context<Self>) {
-        if self.report_hover_bar != next {
+        self.set_report_bar_hover_with_color(next, None, cx);
+    }
+
+    pub fn set_report_bar_hover_with_color(
+        &mut self,
+        next: Option<String>,
+        color: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.report_hover_bar != next || self.report_hover_color != color {
             self.report_hover_bar = next;
+            if self.report_hover_bar.is_some() {
+                self.report_hover_color = color;
+            } else if self.report_hover_cell.is_none() {
+                self.report_hover_color = None;
+            }
             cx.notify();
         }
     }
@@ -396,6 +420,20 @@ impl FocusModel {
     pub fn set_report_cell_hover(&mut self, next: Option<String>, cx: &mut Context<Self>) {
         if self.report_hover_cell != next {
             self.report_hover_cell = next;
+            if self.report_hover_cell.is_some() {
+                self.report_hover_color = None;
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn set_report_cursor_pos(&mut self, lx: f32, ly: f32, cx: &mut Context<Self>) {
+        let was_none = self.report_cursor_pos.is_none();
+        self.report_cursor_pos = Some((lx, ly));
+        if was_none {
+            self.report_follow_pos = (lx + 15.0, ly + 15.0);
+        }
+        if self.report_hover_bar.is_some() || self.report_hover_cell.is_some() {
             cx.notify();
         }
     }

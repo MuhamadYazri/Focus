@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::{
     canvas, div, hsla, point, prelude::FluentBuilder as _, px, size, AppContext, BoxShadow,
     Context, DispatchPhase, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Render, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
 use gpui_base::{h_flex, spring, transition, v_flex, Easing, Spring, Transition};
@@ -21,6 +21,15 @@ use crate::ui::tasks_tab::{render_tasks_tab, TasksInputs};
 use crate::ui::theme::{rgba_u8, with_alpha, FocusPalette};
 use crate::ui::timer_tab::render_timer_tab;
 
+fn tab_index(tab: DesktopTab) -> usize {
+    match tab {
+        DesktopTab::Timer => 0,
+        DesktopTab::Tasks => 1,
+        DesktopTab::Reports => 2,
+        DesktopTab::Settings => 3,
+    }
+}
+
 pub struct WorkspaceView {
     model: Entity<FocusModel>,
     tasks_inputs: Option<TasksInputs>,
@@ -36,7 +45,8 @@ pub struct WorkspaceView {
     last_input_region: Option<(i32, i32, i32, i32)>,
     last_recorded_ws_size: (f32, f32),
     display_tab: DesktopTab,
-    tab_fading_out: bool,
+    tab_chop_active: bool,
+    tab_nav_back: bool,
     fade_gen: u64,
     last_seen_switch_gen: u64,
     bounds_observed: bool,
@@ -65,7 +75,8 @@ impl WorkspaceView {
             last_input_region: None,
             last_recorded_ws_size: (1120.0, 740.0),
             display_tab: cur_tab,
-            tab_fading_out: false,
+            tab_chop_active: false,
+            tab_nav_back: false,
             fade_gen: 0,
             last_seen_switch_gen: switch_gen,
             bounds_observed: false,
@@ -187,37 +198,50 @@ impl Render for WorkspaceView {
         if switch_gen != self.last_seen_switch_gen {
             self.last_seen_switch_gen = switch_gen;
             if self.display_tab != cur_tab {
-                self.tab_fading_out = true;
+                self.tab_nav_back = tab_index(cur_tab) < tab_index(self.display_tab);
+                self.tab_chop_active = true;
                 self.fade_gen = self.fade_gen.wrapping_add(1);
             }
         }
 
-        let tab_opacity = if self.tab_fading_out {
-            let out_t = transition(
-                SharedString::from(format!("tab-fade-out-{}", self.fade_gen)),
+        let (chop_t, tab_dx_frac, tab_opacity) = if self.tab_chop_active {
+            let t = transition(
+                SharedString::from(format!("tab-chop-{}", self.fade_gen)),
                 1.0_f32,
-                Transition::new(Duration::from_millis(140)).easing(Easing::EaseIn),
-                window,
-                cx,
-            );
-            if out_t >= 0.99 {
-                self.tab_fading_out = false;
-                self.display_tab = cur_tab;
-                self.fade_gen = self.fade_gen.wrapping_add(1);
-                0.0
-            } else {
-                (1.0 - out_t).clamp(0.0, 1.0)
-            }
-        } else {
-            transition(
-                SharedString::from(format!("tab-fade-in-{}", self.fade_gen)),
-                1.0_f32,
-                Transition::new(Duration::from_millis(200)).easing(Easing::EaseOut),
+                Transition::new(Duration::from_millis(360)).easing(Easing::EaseInOut),
                 window,
                 cx,
             )
-            .clamp(0.0, 1.0)
+            .clamp(0.0, 1.0);
+            if t < 0.45 {
+                let p = (t / 0.45).clamp(0.0, 1.0);
+                let dx = if self.tab_nav_back {
+                    0.06 * p
+                } else {
+                    -0.06 * p
+                };
+                (t, dx, (1.0 - 0.25 * p).clamp(0.0, 1.0))
+            } else {
+                if self.display_tab != cur_tab {
+                    self.display_tab = cur_tab;
+                }
+                let p = ((t - 0.45) / 0.55).clamp(0.0, 1.0);
+                let ease_out = 1.0 - (1.0 - p).powi(2);
+                let dx = if self.tab_nav_back {
+                    -0.04 * (1.0 - ease_out)
+                } else {
+                    0.04 * (1.0 - ease_out)
+                };
+                if t >= 0.995 {
+                    self.tab_chop_active = false;
+                }
+                (t, dx, (0.75 + 0.25 * ease_out).clamp(0.0, 1.0))
+            }
+        } else {
+            (1.0_f32, 0.0_f32, 1.0_f32)
         };
+        let chop_active = self.tab_chop_active;
+        let chop_back = self.tab_nav_back;
 
         let viewport = window.viewport_size();
         let vw: f32 = viewport.width.into();
@@ -919,19 +943,141 @@ impl Render for WorkspaceView {
                                 .flex_shrink_0()
                                 .opacity(full_content_alpha)
                                 .child(top_dock)
-                                .child(
+                                .child({
+                                    let tab_dx_px = full_w * tab_dx_frac;
+                                    let chop_fill = palette.bg_background;
+                                    let chop_edge = with_alpha(palette.border, 0.85);
                                     div()
+                                        .id("ws-tab-stage")
+                                        .relative()
                                         .w_full()
                                         .flex_1()
-                                        .flex()
-                                        .flex_col()
                                         .overflow_hidden()
-                                        .when(!is_timer_tab, |d| {
-                                            d.px(px(pad_x)).pt(px(16.)).pb(px(20.))
+                                        .child(
+                                            div()
+                                                .size_full()
+                                                .ml(px(tab_dx_px))
+                                                .flex()
+                                                .flex_col()
+                                                .overflow_hidden()
+                                                .when(!is_timer_tab, |d| {
+                                                    d.px(px(pad_x)).pt(px(16.)).pb(px(20.))
+                                                })
+                                                .opacity(tab_opacity)
+                                                .child(tab_body),
+                                        )
+                                        .when(chop_active, |stage| {
+                                            stage.child(
+                                                canvas(
+                                                    |_, _, _| {},
+                                                    move |bounds, _, window, _| {
+                                                        let x0 = f32::from(bounds.origin.x);
+                                                        let y0 = f32::from(bounds.origin.y);
+                                                        let w = f32::from(bounds.size.width);
+                                                        let h = f32::from(bounds.size.height);
+                                                        let slant = w * 0.20;
+
+                                                        let (poly, edge) = if chop_t < 0.45 {
+                                                            let p = (chop_t / 0.45).clamp(0.0, 1.0);
+                                                            if !chop_back {
+                                                                // Forward outgoing: blade sweeps right -> left covering outgoing tab
+                                                                let cut_top =
+                                                                    w + slant - p * (w + slant);
+                                                                let cut_bot = cut_top - slant;
+                                                                (
+                                                                    [
+                                                                        (cut_top, 0.0),
+                                                                        (w + slant, 0.0),
+                                                                        (w + slant, h),
+                                                                        (cut_bot, h),
+                                                                    ],
+                                                                    ((cut_top, 0.0), (cut_bot, h)),
+                                                                )
+                                                            } else {
+                                                                // Backward outgoing: blade sweeps left -> right covering outgoing tab
+                                                                let cut_top =
+                                                                    -slant + p * (w + slant);
+                                                                let cut_bot = cut_top + slant;
+                                                                (
+                                                                    [
+                                                                        (-slant, 0.0),
+                                                                        (cut_top, 0.0),
+                                                                        (cut_bot, h),
+                                                                        (-slant, h),
+                                                                    ],
+                                                                    ((cut_top, 0.0), (cut_bot, h)),
+                                                                )
+                                                            }
+                                                        } else {
+                                                            let p = ((chop_t - 0.45) / 0.55)
+                                                                .clamp(0.0, 1.0);
+                                                            if !chop_back {
+                                                                // Forward incoming: blade finishes sweeping right -> left revealing incoming tab
+                                                                let cut_top = w + slant
+                                                                    - p * (w + 2.0 * slant);
+                                                                let cut_bot = cut_top - slant;
+                                                                (
+                                                                    [
+                                                                        (-slant, 0.0),
+                                                                        (cut_top, 0.0),
+                                                                        (cut_bot, h),
+                                                                        (-slant, h),
+                                                                    ],
+                                                                    ((cut_top, 0.0), (cut_bot, h)),
+                                                                )
+                                                            } else {
+                                                                // Backward incoming: blade finishes sweeping left -> right revealing incoming tab
+                                                                let cut_top =
+                                                                    -slant + p * (w + 2.0 * slant);
+                                                                let cut_bot = cut_top + slant;
+                                                                (
+                                                                    [
+                                                                        (cut_top, 0.0),
+                                                                        (w + slant, 0.0),
+                                                                        (w + slant, h),
+                                                                        (cut_bot, h),
+                                                                    ],
+                                                                    ((cut_top, 0.0), (cut_bot, h)),
+                                                                )
+                                                            }
+                                                        };
+
+                                                        let mut fill = PathBuilder::fill();
+                                                        fill.move_to(point(
+                                                            px(x0 + poly[0].0),
+                                                            px(y0 + poly[0].1),
+                                                        ));
+                                                        for &(px_x, px_y) in &poly[1..] {
+                                                            fill.line_to(point(
+                                                                px(x0 + px_x),
+                                                                px(y0 + px_y),
+                                                            ));
+                                                        }
+                                                        fill.close();
+                                                        if let Ok(path) = fill.build() {
+                                                            window.paint_path(path, chop_fill);
+                                                        }
+
+                                                        let mut stroke =
+                                                            PathBuilder::stroke(px(1.5));
+                                                        stroke.move_to(point(
+                                                            px(x0 + edge.0 .0),
+                                                            px(y0 + edge.0 .1),
+                                                        ));
+                                                        stroke.line_to(point(
+                                                            px(x0 + edge.1 .0),
+                                                            px(y0 + edge.1 .1),
+                                                        ));
+                                                        if let Ok(path) = stroke.build() {
+                                                            window.paint_path(path, chop_edge);
+                                                        }
+                                                    },
+                                                )
+                                                .absolute()
+                                                .inset_0(),
+                                            )
                                         })
-                                        .opacity(tab_opacity)
-                                        .child(tab_body),
-                                ),
+                                }),
                         )
                     })
                     .when(morph_t <= 0.82, |shell| {

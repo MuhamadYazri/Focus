@@ -140,6 +140,12 @@ pub fn render_tasks_tab(
                 )
                 .child(
                     div()
+                        .w(px(22.))
+                        .h(px(20.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .text_size(px(12.))
                         .text_color(if is_sel {
                             with_alpha(palette.primary_fg, 0.72)
@@ -322,7 +328,12 @@ pub fn render_tasks_tab(
                 )
                 .child(
                     div()
+                        .w(px(22.))
+                        .h(px(20.))
                         .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .text_size(px(12.))
                         .text_color(if is_sel {
                             with_alpha(palette.primary_fg, 0.72)
@@ -773,11 +784,11 @@ pub fn render_tasks_tab(
             format!("Subtasks · {} of {}", done_subs, subtasks.len())
         };
 
+        let has_subtasks = !subtasks.is_empty();
         let mut sub_list = v_flex()
             .id("tasks-subtasks-scroll")
             .w_full()
-            .flex_1()
-            .min_h(px(64.))
+            .max_h(px(if compact_h { 116. } else { 156. }))
             .overflow_y_scroll()
             .pr(px(4.))
             .gap(px(8.));
@@ -1148,13 +1159,15 @@ pub fn render_tasks_tab(
                     .overflow_hidden()
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_size(px(12.))
                             .text_color(palette.fg_secondary)
                             .child(sub_hdr),
                     )
-                    .child(sub_list)
+                    .when(has_subtasks, |c| c.child(sub_list))
                     .child(
                         h_flex()
+                            .flex_shrink_0()
                             .gap(px(6.))
                             .items_center()
                             .child(

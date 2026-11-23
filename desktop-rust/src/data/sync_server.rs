@@ -549,6 +549,53 @@ async fn handle_diff(
         .swap(false, Ordering::SeqCst);
     let client_ip = client_addr.map(|a| a.0.ip().to_string());
 
+    let already_connected = {
+        let storage = state.storage.read().await;
+        storage.sync_baseline.has_baseline
+    };
+
+    if already_connected {
+        let merged = {
+            let storage = state.storage.read().await;
+            let mut m = SyncMergeEngine::merge(
+                &storage.tasks,
+                &storage.projects,
+                &storage.sessions,
+                &storage.settings,
+                incoming.clone(),
+            );
+            if !incoming_has_daily_goal {
+                m.merged_settings.daily_goal_hours = storage.settings.daily_goal_hours;
+            }
+            m
+        };
+        let sync_ts = now_ms();
+        let outgoing = state
+            .persist_resolved_state(
+                merged,
+                incoming.device_name,
+                incoming.device_id,
+                client_ip,
+                sync_ts,
+            )
+            .await;
+
+        state.clear_pending_review();
+        if requested_by_desktop {
+            state.desktop_sync_ok_seq.fetch_add(1, Ordering::Relaxed);
+            state.wake_ui();
+        }
+
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "status": "applied",
+                "autoSyncedCount": 0,
+                "packet": outgoing
+            })),
+        );
+    }
+
     let plan = {
         let storage = state.storage.read().await;
         SyncMergeEngine::compute_sync_plan(

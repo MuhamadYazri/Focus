@@ -1094,76 +1094,229 @@ impl Render for WorkspaceView {
                             )),
                     ),
                 ActiveModal::SyncReview => {
-                    let m_close = self.model.clone();
-                    let snap = self
-                        .model
-                        .read(cx)
-                        .sync_server_state
-                        .pending_review_snapshot();
+                    let m_cancel = self.model.clone();
+                    let m_apply = self.model.clone();
+                    let m_all_desk = self.model.clone();
+                    let m_all_mob = self.model.clone();
+                    let (snap, cur_choices) = {
+                        let m = self.model.read(cx);
+                        (
+                            m.sync_server_state.pending_review_snapshot(),
+                            m.sync_review_choices.clone(),
+                        )
+                    };
                     let diffs = snap.as_ref().map(|s| s.diffs.clone()).unwrap_or_default();
                     let count = diffs.len();
                     let mut diff_list = v_flex()
                         .id("sync-review-scroll")
                         .w_full()
-                        .max_h(px(220.))
+                        .max_h(px(260.))
                         .overflow_y_scroll()
+                        .pr(px(4.))
                         .gap(px(6.));
                     for (idx, d) in diffs.iter().enumerate() {
-                        let status_str = format!("{} ↔ {}", d.desktop.label, d.android.label);
+                        let picked = cur_choices
+                            .get(&d.key)
+                            .copied()
+                            .unwrap_or(crate::data::models::SyncChoice::Desktop);
+                        let is_desk = picked == crate::data::models::SyncChoice::Desktop;
+                        let key_d = d.key.clone();
+                        let key_m = d.key.clone();
+                        let m_d = self.model.clone();
+                        let m_m = self.model.clone();
+                        let summary_str =
+                            format!("Desktop: {} · Mobile: {}", d.desktop.label, d.android.label);
                         diff_list = diff_list.child(
                             h_flex()
                                 .id(SharedString::from(format!("sync-diff-row-{}", idx)))
                                 .w_full()
                                 .flex_shrink_0()
                                 .px(px(10.))
-                                .py(px(7.))
+                                .py(px(8.))
                                 .rounded(px(8.))
                                 .bg(palette.bg_background)
                                 .border_1()
                                 .border_color(palette.border)
                                 .items_center()
                                 .justify_between()
-                                .gap(px(8.))
+                                .gap(px(10.))
                                 .child(
-                                    div()
+                                    v_flex()
                                         .flex_1()
                                         .min_w(px(0.))
-                                        .truncate()
-                                        .text_size(px(12.5))
-                                        .text_color(palette.fg_primary)
-                                        .child(d.title.clone()),
+                                        .gap(px(2.))
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(12.5))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(palette.fg_primary)
+                                                .child(d.title.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(11.))
+                                                .text_color(palette.fg_muted)
+                                                .child(summary_str),
+                                        ),
                                 )
                                 .child(
-                                    div()
+                                    h_flex()
                                         .flex_shrink_0()
-                                        .text_size(px(11.))
-                                        .text_color(palette.fg_muted)
-                                        .child(status_str),
+                                        .gap(px(4.))
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "sync-pick-desk-{}",
+                                                    idx
+                                                )))
+                                                .h(px(26.))
+                                                .px(px(8.))
+                                                .rounded(px(6.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .bg(if is_desk {
+                                                    palette.primary
+                                                } else {
+                                                    palette.bg_card
+                                                })
+                                                .border_1()
+                                                .border_color(if is_desk {
+                                                    palette.primary
+                                                } else {
+                                                    palette.border
+                                                })
+                                                .text_size(px(11.))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(if is_desk {
+                                                    palette.primary_fg
+                                                } else {
+                                                    palette.fg_secondary
+                                                })
+                                                .on_click(move |_, _, cx| {
+                                                    m_d.update(cx, |m, cx| {
+                                                        m.set_sync_review_choice(
+                                                            key_d.clone(),
+                                                            crate::data::models::SyncChoice::Desktop,
+                                                            cx,
+                                                        );
+                                                    });
+                                                })
+                                                .child("Desktop"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "sync-pick-mob-{}",
+                                                    idx
+                                                )))
+                                                .h(px(26.))
+                                                .px(px(8.))
+                                                .rounded(px(6.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .bg(if !is_desk {
+                                                    palette.primary
+                                                } else {
+                                                    palette.bg_card
+                                                })
+                                                .border_1()
+                                                .border_color(if !is_desk {
+                                                    palette.primary
+                                                } else {
+                                                    palette.border
+                                                })
+                                                .text_size(px(11.))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(if !is_desk {
+                                                    palette.primary_fg
+                                                } else {
+                                                    palette.fg_secondary
+                                                })
+                                                .on_click(move |_, _, cx| {
+                                                    m_m.update(cx, |m, cx| {
+                                                        m.set_sync_review_choice(
+                                                            key_m.clone(),
+                                                            crate::data::models::SyncChoice::Android,
+                                                            cx,
+                                                        );
+                                                    });
+                                                })
+                                                .child("Mobile"),
+                                        ),
                                 ),
                         );
                     }
                     liquid_glass_card(palette, 18.0)
-                        .w(px(440.))
+                        .w(px(520.))
                         .p(px(22.))
                         .flex()
                         .flex_col()
                         .gap(px(12.))
                         .child(
-                            div()
+                            h_flex()
                                 .flex_shrink_0()
-                                .text_size(px(17.))
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(palette.fg_primary)
-                                .child(format!("Sync Differences ({})", count)),
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .text_size(px(17.))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(palette.fg_primary)
+                                        .child(format!("Initial Sync Review ({})", count)),
+                                )
+                                .when(!diffs.is_empty(), |row| {
+                                    row.child(
+                                        h_flex()
+                                            .gap(px(6.))
+                                            .child(pill_button(
+                                                "sync-all-desk-btn",
+                                                "All Desktop",
+                                                ButtonVariant::Secondary,
+                                                ButtonSize::Sm,
+                                                palette,
+                                                move |_, _, cx| {
+                                                    m_all_desk.update(cx, |m, cx| {
+                                                        m.set_all_sync_review_choices(
+                                                            crate::data::models::SyncChoice::Desktop,
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            ))
+                                            .child(pill_button(
+                                                "sync-all-mob-btn",
+                                                "All Mobile",
+                                                ButtonVariant::Secondary,
+                                                ButtonSize::Sm,
+                                                palette,
+                                                move |_, _, cx| {
+                                                    m_all_mob.update(cx, |m, cx| {
+                                                        m.set_all_sync_review_choices(
+                                                            crate::data::models::SyncChoice::Android,
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            )),
+                                    )
+                                }),
                         )
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(13.))
+                                .text_size(px(12.5))
                                 .text_color(palette.fg_secondary)
                                 .child(
-                                "Review incoming Android sync changes or keep local desktop state.",
-                            ),
+                                    "Choose which version to keep for first-time sync. Future changes will auto-sync.",
+                                ),
                         )
                         .when(!diffs.is_empty(), |card| card.child(diff_list))
                         .child(
@@ -1173,19 +1326,30 @@ impl Render for WorkspaceView {
                                 .justify_end()
                                 .gap(px(10.))
                                 .child(pill_button(
-                                    "sync-dismiss-btn",
-                                    "Dismiss",
+                                    "sync-cancel-btn",
+                                    "Cancel",
                                     ButtonVariant::Secondary,
                                     ButtonSize::Default,
                                     palette,
                                     move |_, _, cx| {
-                                        m_close.update(cx, |m, cx| {
-                                            m.sync_server_state.clear_pending_review();
+                                        m_cancel.update(cx, |m, cx| {
                                             m.active_modal = None;
                                             cx.notify();
                                         });
                                     },
-                                )),
+                                ))
+                                .when(!diffs.is_empty(), |row| {
+                                    row.child(pill_button(
+                                        "sync-apply-btn",
+                                        "Apply Sync",
+                                        ButtonVariant::Primary,
+                                        ButtonSize::Default,
+                                        palette,
+                                        move |_, _, cx| {
+                                            m_apply.update(cx, |m, cx| m.apply_sync_review(cx));
+                                        },
+                                    ))
+                                }),
                         )
                 }
             };

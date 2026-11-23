@@ -471,7 +471,10 @@ pub fn render_settings_tab(
                                 .when(pending_count > 0, |r| {
                                     r.child(pill_button(
                                         "sync-review-btn",
-                                        SharedString::from(format!("Review ({})", pending_count)),
+                                        SharedString::from(format!(
+                                            "Review & Apply ({})",
+                                            pending_count
+                                        )),
                                         ButtonVariant::Primary,
                                         ButtonSize::Sm,
                                         palette,

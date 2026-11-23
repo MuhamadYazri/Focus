@@ -7,7 +7,9 @@ use gpui::{Context, RenderImage};
 use tokio::sync::RwLock;
 
 use crate::data::{
-    models::{now_ms, DesktopSettings, ProjectItem, SessionItem, SyncStateItem, TaskItem},
+    models::{
+        now_ms, DesktopSettings, ProjectItem, SessionItem, SyncChoice, SyncStateItem, TaskItem,
+    },
     storage::DesktopStorage,
     sync_server::SyncServerState,
 };
@@ -18,7 +20,7 @@ use crate::service::{
 use crate::ui::state::{
     build_qr_render_image, build_report_view, build_tasks_view, compute_report_chart_key,
     ActiveModal, CachedReportView, CachedTasksView, DesktopTab, ReportCacheKey, ReportChartKey,
-    ReportPeriod, SyncChoice, TaskViewFilter, TasksCacheKey, ToastKind, ToastState, UndoAction,
+    ReportPeriod, TaskViewFilter, TasksCacheKey, ToastKind, ToastState, UndoAction,
 };
 
 pub struct FocusModel {
@@ -761,6 +763,7 @@ impl FocusModel {
     pub fn unpair_device(&mut self, cx: &mut Context<Self>) {
         self.cached_sync_state = SyncStateItem::default();
         self.last_known_paired_id = None;
+        self.sync_review_choices.clear();
         self.sync_server_state.clear_pending_review();
         self.data_revision = self.data_revision.wrapping_add(1);
         let storage = self.storage.clone();
@@ -769,6 +772,53 @@ impl FocusModel {
             st.clear_sync_state();
         });
         self.show_toast("Device unpaired.", ToastKind::Info, None);
+        cx.notify();
+    }
+
+    pub fn set_sync_review_choice(
+        &mut self,
+        key: String,
+        choice: SyncChoice,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_review_choices.insert(key, choice);
+        cx.notify();
+    }
+
+    pub fn set_all_sync_review_choices(&mut self, choice: SyncChoice, cx: &mut Context<Self>) {
+        if let Some(snap) = self.sync_server_state.pending_review_snapshot() {
+            for d in snap.diffs {
+                self.sync_review_choices.insert(d.key, choice);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn apply_sync_review(&mut self, cx: &mut Context<Self>) {
+        let Some(snap) = self.sync_server_state.pending_review_snapshot() else {
+            self.active_modal = None;
+            cx.notify();
+            return;
+        };
+        let mut choices = HashMap::with_capacity(snap.diffs.len());
+        for d in &snap.diffs {
+            let picked = self
+                .sync_review_choices
+                .get(&d.key)
+                .copied()
+                .unwrap_or(SyncChoice::Desktop);
+            choices.insert(d.key.clone(), picked);
+        }
+        let review_id = snap.review_id;
+        let sync = self.sync_server_state.clone();
+        self.sync_review_choices.clear();
+        self.active_modal = None;
+        self.rt_handle.spawn(async move {
+            let _ = sync
+                .commit_sync_review(Some(&review_id), choices, true)
+                .await;
+        });
+        self.show_toast("Sync review applied.", ToastKind::Success, None);
         cx.notify();
     }
 

@@ -342,7 +342,7 @@ fn task_json(id: &str, title: &str, priority: &str, updated_at: i64) -> serde_js
 }
 
 #[tokio::test]
-async fn test_api_diff_detects_desktop_deletion_and_commit_resolves() {
+async fn test_api_first_connect_reviews_then_already_connected_auto_syncs() {
     let tmp_dir = std::env::temp_dir().join("focus_test_api_diff_commit");
     let _ = std::fs::remove_dir_all(&tmp_dir);
     let storage = Arc::new(RwLock::new(DesktopStorage::with_dir(tmp_dir.clone())));
@@ -354,75 +354,21 @@ async fn test_api_diff_detects_desktop_deletion_and_commit_resolves() {
         st.save_settings(settings);
         st.save_tasks(vec![
             make_task("t-keep", "Keep me", 1000),
-            make_task("t-del", "Delete on Desktop", 1000),
+            make_task("t-desk-only", "Desktop initial task", 1000),
         ]);
     }
 
     let state = Arc::new(SyncServerState::new(storage.clone(), 54321));
     let app = create_sync_router(state.clone());
 
-    let android_base = json!({
+    // 1. First connect (!has_baseline) with differences -> needs_review
+    let android_first = json!({
         "deviceId": "android-1",
         "deviceName": "Pixel 8",
         "timestamp": 2000,
         "tasks": [
             task_json("t-keep", "Keep me", "MEDIUM", 1000),
-            task_json("t-del", "Delete on Desktop", "MEDIUM", 1000)
-        ],
-        "projects": [],
-        "sessions": [],
-        "settings": {
-            "workDuration": 25,
-            "shortBreakDuration": 5,
-            "longBreakDuration": 15,
-            "autoStartBreaks": false,
-            "autoStartPomodoros": false,
-            "longBreakInterval": 4,
-            "strictMode": false,
-            "soundscape": "none",
-            "soundVolume": 0.5,
-            "isDarkTheme": false,
-            "dailyGoalHours": 4.0,
-            "updatedAt": 1000
-        }
-    });
-
-    // Establish initial baseline
-    let base_resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/sync/exchange")
-                .header("Content-Type", "application/json")
-                .body(Body::from(android_base.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(base_resp.status(), StatusCode::OK);
-
-    // Desktop physically deletes t-del from storage
-    {
-        let mut st = storage.write().await;
-        let remaining: Vec<TaskItem> = st
-            .tasks
-            .iter()
-            .filter(|t| t.id != "t-del")
-            .cloned()
-            .collect();
-        st.save_tasks(remaining);
-    }
-
-    // Android sends baseline tasks + a clean new task t-new
-    let android_next = json!({
-        "deviceId": "android-1",
-        "deviceName": "Pixel 8",
-        "timestamp": 3000,
-        "tasks": [
-            task_json("t-keep", "Keep me", "MEDIUM", 1000),
-            task_json("t-del", "Delete on Desktop", "MEDIUM", 1000),
-            task_json("t-new", "Fresh from phone", "HIGH", 3000)
+            task_json("t-phone-only", "Phone initial task", "HIGH", 2000)
         ],
         "projects": [],
         "sessions": [],
@@ -449,7 +395,7 @@ async fn test_api_diff_detects_desktop_deletion_and_commit_resolves() {
                 .method("POST")
                 .uri("/api/sync/diff")
                 .header("Content-Type", "application/json")
-                .body(Body::from(android_next.to_string()))
+                .body(Body::from(android_first.to_string()))
                 .unwrap(),
         )
         .await
@@ -460,26 +406,25 @@ async fn test_api_diff_detects_desktop_deletion_and_commit_resolves() {
         .unwrap();
     let diff_json: serde_json::Value = serde_json::from_slice(&diff_bytes).unwrap();
     assert_eq!(diff_json["status"], "needs_review");
-    assert_eq!(diff_json["autoAddCount"], 1);
     let diffs = diff_json["diffs"].as_array().unwrap();
-    assert_eq!(diffs.len(), 1);
-    assert_eq!(diffs[0]["key"], "task:t-del");
-    assert_eq!(diffs[0]["desktop"]["exists"], false);
-    assert_eq!(diffs[0]["android"]["exists"], true);
+    assert!(diffs.iter().any(|d| d["key"] == "task:t-desk-only"));
+    assert!(diffs.iter().any(|d| d["key"] == "task:t-phone-only"));
 
-    // Ensure t-del was NOT prematurely restored on Desktop before user confirms
-    {
-        let st = storage.read().await;
-        assert!(st.tasks.iter().all(|t| t.id != "t-del"));
-    }
-
-    // Commit choosing Desktop's deletion
+    // Commit first-connect review keeping Desktop's t-desk-only and Android's t-phone-only
     let review_id = diff_json["reviewId"].as_str().unwrap().to_string();
+    let mut choices_map = serde_json::Map::new();
+    for d in diffs {
+        let key = d["key"].as_str().unwrap().to_string();
+        let side = if key == "task:t-phone-only" {
+            "android"
+        } else {
+            "desktop"
+        };
+        choices_map.insert(key, json!(side));
+    }
     let commit_body = json!({
         "reviewId": review_id,
-        "choices": {
-            "task:t-del": "desktop"
-        }
+        "choices": choices_map
     });
     let commit_resp = app
         .clone()
@@ -499,31 +444,37 @@ async fn test_api_diff_detects_desktop_deletion_and_commit_resolves() {
         .unwrap();
     let commit_json: serde_json::Value = serde_json::from_slice(&commit_bytes).unwrap();
     assert_eq!(commit_json["status"], "applied");
+    {
+        let st = storage.read().await;
+        assert!(st.sync_baseline.has_baseline);
+    }
 
-    let packet_tasks = commit_json["packet"]["tasks"].as_array().unwrap();
-    assert!(packet_tasks
-        .iter()
-        .any(|t| t["id"] == "t-keep" && t["isDeleted"] == false));
-    assert!(packet_tasks
-        .iter()
-        .any(|t| t["id"] == "t-new" && t["isDeleted"] == false));
-    assert!(packet_tasks
-        .iter()
-        .any(|t| t["id"] == "t-del" && t["isDeleted"] == true));
+    // 2. Already connected (has_baseline == true): Desktop soft-deletes t-desk-only
+    //    AND Android edits t-keep + settings -> auto-syncs immediately with status == "applied"
+    {
+        let mut st = storage.write().await;
+        let mut tasks = st.tasks.clone();
+        if let Some(t) = tasks.iter_mut().find(|t| t.id == "t-desk-only") {
+            t.is_deleted = true;
+            t.updated_at = 5000;
+        }
+        st.save_tasks(tasks);
+    }
 
-    // Subsequent sync after both sides reflect resolution auto-applies with zero diffs
-    let android_synced = json!({
+    let newer_ts = focus_desktop::data::models::now_ms() + 60_000;
+    let android_changes = json!({
         "deviceId": "android-1",
         "deviceName": "Pixel 8",
-        "timestamp": 4000,
+        "timestamp": newer_ts,
         "tasks": [
-            task_json("t-keep", "Keep me", "MEDIUM", 1000),
-            task_json("t-new", "Fresh from phone", "HIGH", 3000)
+            task_json("t-keep", "Edited on Phone", "HIGH", newer_ts),
+            task_json("t-desk-only", "Desktop initial task", "MEDIUM", 1000),
+            task_json("t-phone-only", "Phone initial task", "HIGH", 2000)
         ],
         "projects": [],
         "sessions": [],
         "settings": {
-            "workDuration": 25,
+            "workDuration": 30,
             "shortBreakDuration": 5,
             "longBreakDuration": 15,
             "autoStartBreaks": false,
@@ -534,26 +485,34 @@ async fn test_api_diff_detects_desktop_deletion_and_commit_resolves() {
             "soundVolume": 0.5,
             "isDarkTheme": false,
             "dailyGoalHours": 4.0,
-            "updatedAt": 1000
+            "updatedAt": newer_ts
         }
     });
-    let clean_resp = app
+    let auto_resp = app
         .oneshot(
             Request::builder()
                 .method("POST")
                 .uri("/api/sync/diff")
                 .header("Content-Type", "application/json")
-                .body(Body::from(android_synced.to_string()))
+                .body(Body::from(android_changes.to_string()))
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(clean_resp.status(), StatusCode::OK);
-    let clean_bytes = axum::body::to_bytes(clean_resp.into_body(), usize::MAX)
+    assert_eq!(auto_resp.status(), StatusCode::OK);
+    let auto_bytes = axum::body::to_bytes(auto_resp.into_body(), usize::MAX)
         .await
         .unwrap();
-    let clean_json: serde_json::Value = serde_json::from_slice(&clean_bytes).unwrap();
-    assert_eq!(clean_json["status"], "applied");
+    let auto_json: serde_json::Value = serde_json::from_slice(&auto_bytes).unwrap();
+    assert_eq!(auto_json["status"], "applied");
+    let merged_tasks = auto_json["packet"]["tasks"].as_array().unwrap();
+    assert!(merged_tasks
+        .iter()
+        .any(|t| t["id"] == "t-keep" && t["title"] == "Edited on Phone"));
+    assert!(merged_tasks
+        .iter()
+        .any(|t| t["id"] == "t-desk-only" && t["isDeleted"] == true));
+    assert_eq!(auto_json["packet"]["settings"]["workDuration"], 30);
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }

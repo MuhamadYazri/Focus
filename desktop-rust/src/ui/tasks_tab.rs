@@ -5,9 +5,7 @@ use gpui::{
     AppContext, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, ScrollHandle,
     SharedString, StatefulInteractiveElement, Styled, Window,
 };
-use gpui_base::{
-    h_flex, input::InputState, spring, transition, v_flex, Easing, Input, Spring, Transition,
-};
+use gpui_base::{h_flex, input::InputState, transition, v_flex, Easing, Input, Transition};
 
 use crate::data::models::SubtaskItem;
 use crate::ui::components::{apple_checkbox, pill_button, ButtonSize, ButtonVariant};
@@ -66,7 +64,7 @@ pub fn render_tasks_tab(
         selected_id,
         custom_dur_open_for,
         hovered_task_id,
-        last_pinned_toggle,
+        last_pinned_toggled_at,
     ) = model.update(cx, |m, _| {
         let _ = m.get_or_build_tasks_view();
         let view = m.cached_tasks_view.clone().unwrap();
@@ -85,7 +83,7 @@ pub fn render_tasks_tab(
             m.selected_task_id.clone(),
             m.custom_task_dur_open_for.clone(),
             m.hovered_task_id.clone(),
-            m.last_pinned_toggle.clone(),
+            m.last_pinned_toggled_at.clone(),
         )
     });
 
@@ -486,17 +484,17 @@ pub fn render_tasks_tab(
                     .unwrap_or(palette.fg_muted)
             };
 
-            let glide_t = match &last_pinned_toggle {
-                Some((last_id, gen)) if last_id == &tid => spring(
-                    SharedString::from(format!("pin-glide-{}-{}", tid, gen)),
-                    1.0_f32,
-                    Spring::new(Duration::from_millis(320)).with_damping(0.78),
-                    window,
-                    cx,
-                ),
+            let glide_t = match &last_pinned_toggled_at {
+                Some((last_id, toggled_at)) if last_id == &tid => {
+                    let raw = (toggled_at.elapsed().as_secs_f32() / 0.32).clamp(0.0, 1.0);
+                    if raw < 1.0 {
+                        window.request_animation_frame();
+                    }
+                    1.0 - (1.0 - raw).powi(3)
+                }
                 _ => 1.0_f32,
             };
-            let glide_dy = (if group_pinned { 14.0_f32 } else { -14.0_f32 }) * (1.0 - glide_t);
+            let glide_dy = (if group_pinned { 18.0_f32 } else { -18.0_f32 }) * (1.0 - glide_t);
             let show_trigger = group_pinned || is_hovered || is_sel;
             let trigger_t = transition(
                 SharedString::from(format!("pin-trig-{}", tid)),

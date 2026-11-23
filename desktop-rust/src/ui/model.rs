@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use chrono::Local;
 use gpui::{Context, RenderImage};
@@ -19,8 +20,9 @@ use crate::service::{
 };
 use crate::ui::state::{
     build_qr_render_image, build_report_view, build_tasks_view, compute_report_chart_key,
-    is_task_pinned, ActiveModal, CachedReportView, CachedTasksView, DesktopTab, ReportCacheKey,
-    ReportChartKey, ReportPeriod, TaskViewFilter, TasksCacheKey, ToastKind, ToastState, UndoAction,
+    is_task_pinned, timer_dropdown_candidates, ActiveModal, CachedReportView, CachedTasksView,
+    DesktopTab, ReportCacheKey, ReportChartKey, ReportPeriod, TaskViewFilter, TasksCacheKey,
+    ToastKind, ToastState, UndoAction,
 };
 
 pub struct FocusModel {
@@ -59,14 +61,14 @@ pub struct FocusModel {
     pub task_view_filter: TaskViewFilter,
     pub selected_task_id: Option<String>,
     pub hovered_task_id: Option<String>,
-    pub last_pinned_toggle: Option<(String, u64)>,
-    pub pin_toggle_seq: u64,
+    pub last_pinned_toggled_at: Option<(String, Instant)>,
     pub is_adding_project: bool,
     pub new_project_color: String,
     pub timer_task_menu_open: bool,
-    pub task_dropdown_gen: u64,
+    pub combobox_opened_at: Option<Instant>,
     pub combobox_hovered_idx: usize,
-    pub active_task_swap_gen: u64,
+    pub combobox_close_gen: u64,
+    pub active_task_swapped_at: Option<Instant>,
 
     pub report_period: ReportPeriod,
     pub report_offset: i64,
@@ -223,14 +225,14 @@ impl FocusModel {
             task_view_filter: TaskViewFilter::Today,
             selected_task_id,
             hovered_task_id: None,
-            last_pinned_toggle: None,
-            pin_toggle_seq: 0,
+            last_pinned_toggled_at: None,
             is_adding_project: false,
             new_project_color: "#1F5E3B".to_string(),
             timer_task_menu_open: false,
-            task_dropdown_gen: 0,
+            combobox_opened_at: None,
             combobox_hovered_idx: 0,
-            active_task_swap_gen: 0,
+            combobox_close_gen: 0,
+            active_task_swapped_at: None,
             report_period: ReportPeriod::Weekly,
             report_offset: 0,
             prev_report_chart_key: initial_chart_key,
@@ -578,18 +580,30 @@ impl FocusModel {
         cx.notify();
     }
 
+    fn active_combobox_index(&self, task_id: Option<&str>) -> usize {
+        match task_id {
+            None => 0,
+            Some(id) => timer_dropdown_candidates(&self.cached_tasks)
+                .iter()
+                .position(|t| t.id == id)
+                .map(|p| p + 1)
+                .unwrap_or(0),
+        }
+    }
+
     pub fn set_timer_task_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.combobox_close_gen = self.combobox_close_gen.wrapping_add(1);
         if open && !self.timer_task_menu_open {
-            self.task_dropdown_gen = self.task_dropdown_gen.wrapping_add(1);
-            self.combobox_hovered_idx = 0;
+            self.combobox_opened_at = Some(Instant::now());
+            let active_id = self.timer_state.active_task.as_ref().map(|t| t.id.clone());
+            self.combobox_hovered_idx = self.active_combobox_index(active_id.as_deref());
         }
         self.timer_task_menu_open = open;
         cx.notify();
     }
 
     pub fn toggle_task_pin(&mut self, task_id: &str, cx: &mut Context<Self>) {
-        self.pin_toggle_seq = self.pin_toggle_seq.wrapping_add(1);
-        self.last_pinned_toggle = Some((task_id.to_string(), self.pin_toggle_seq));
+        self.last_pinned_toggled_at = Some((task_id.to_string(), Instant::now()));
         self.update_task(
             task_id,
             |tk| {
@@ -604,8 +618,11 @@ impl FocusModel {
     }
 
     pub fn select_active_task(&mut self, task: Option<TaskItem>, cx: &mut Context<Self>) {
-        self.timer_task_menu_open = false;
-        self.active_task_swap_gen = self.active_task_swap_gen.wrapping_add(1);
+        let chosen_id = task.as_ref().map(|t| t.id.clone());
+        let chosen_idx = self.active_combobox_index(chosen_id.as_deref());
+        self.timer_state.active_task = task.clone();
+        self.active_task_swapped_at = Some(Instant::now());
+        self.combobox_hovered_idx = chosen_idx;
         if let Some(ref t) = task {
             self.selected_task_id = Some(t.id.clone());
         }
@@ -613,12 +630,28 @@ impl FocusModel {
         self.rt_handle.spawn(async move {
             engine.set_active_task(task).await;
         });
+        if self.timer_task_menu_open {
+            self.combobox_close_gen = self.combobox_close_gen.wrapping_add(1);
+            let close_gen = self.combobox_close_gen;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(140))
+                    .await;
+                let _ = this.update(cx, |m, cx| {
+                    if m.combobox_close_gen == close_gen && m.timer_task_menu_open {
+                        m.timer_task_menu_open = false;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         cx.notify();
     }
 
     pub fn start_task(&mut self, task: TaskItem, cx: &mut Context<Self>) {
         self.selected_task_id = Some(task.id.clone());
-        self.active_task_swap_gen = self.active_task_swap_gen.wrapping_add(1);
+        self.active_task_swapped_at = Some(Instant::now());
         self.set_tab(DesktopTab::Timer, cx);
         let engine = self.timer_engine.clone();
         self.rt_handle.spawn(async move {

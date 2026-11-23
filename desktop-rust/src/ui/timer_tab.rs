@@ -4,9 +4,7 @@ use gpui::{
     div, prelude::FluentBuilder as _, px, App, Entity, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
 };
-use gpui_base::{
-    h_flex, input::InputState, spring, transition, v_flex, Easing, Input, Spring, Transition,
-};
+use gpui_base::{h_flex, input::InputState, spring, v_flex, Input, Spring};
 
 use crate::service::timer::TimerMode;
 use crate::ui::components::{liquid_glass_card, pill_button, ButtonSize, ButtonVariant};
@@ -116,9 +114,9 @@ pub fn render_timer_tab(
         });
 
     let menu_open = m.timer_task_menu_open;
-    let dropdown_gen = m.task_dropdown_gen;
+    let combobox_opened_at = m.combobox_opened_at;
     let combobox_hovered_idx = m.combobox_hovered_idx;
-    let swap_gen = m.active_task_swap_gen;
+    let active_task_swapped_at = m.active_task_swapped_at;
     let candidates: Vec<(String, String, Option<i32>, String, String, bool)> =
         timer_dropdown_candidates(&m.cached_tasks)
             .into_iter()
@@ -223,13 +221,14 @@ pub fn render_timer_tab(
                         .items_start()
                         .gap(px(4.))
                         .child({
-                            let swap_t = transition(
-                                SharedString::from(format!("timer-title-swap-{}", swap_gen)),
-                                1.0_f32,
-                                Transition::new(Duration::from_millis(320)).easing(Easing::EaseOut),
-                                window,
-                                cx,
-                            );
+                            let swap_elapsed = active_task_swapped_at
+                                .map(|t| t.elapsed().as_secs_f32())
+                                .unwrap_or(1.0);
+                            let raw_swap = (swap_elapsed / 0.34).clamp(0.0, 1.0);
+                            if raw_swap < 1.0 {
+                                window.request_animation_frame();
+                            }
+                            let swap_t = 1.0 - (1.0 - raw_swap).powi(3);
                             let search_ent_open = combobox_search.clone();
                             h_flex()
                                 .id("timer-task-selector")
@@ -251,7 +250,7 @@ pub fn render_timer_tab(
                                 .child(
                                     div()
                                         .relative()
-                                        .top(px(6.0 * (1.0 - swap_t)))
+                                        .top(px(7.0 * (1.0 - swap_t)))
                                         .opacity(swap_t.clamp(0.0, 1.0))
                                         .min_w(px(0.))
                                         .truncate()
@@ -533,13 +532,17 @@ pub fn render_timer_tab(
         )
         // 4. Floating Animated Combobox Popover (anchored under TaskSelector)
         .child({
+            let drop_target = if menu_open { 1.0_f32 } else { 0.0_f32 };
             let drop_t = spring(
                 "timer-combobox-open",
-                if menu_open { 1.0_f32 } else { 0.0_f32 },
+                drop_target,
                 Spring::new(Duration::from_millis(220)).with_damping(0.86),
                 window,
                 cx,
             );
+            if (drop_t - drop_target).abs() > 0.005 {
+                window.request_animation_frame();
+            }
             let show_popup = menu_open || drop_t > 0.01;
             div().when(show_popup, |wrap| {
                 let query_raw = combobox_search.read(cx).value().to_string();
@@ -560,21 +563,17 @@ pub fn render_timer_tab(
                 } else {
                     (245, 242, 236)
                 };
-                let stagger_master = transition(
-                    SharedString::from(format!("timer-cb-stagger-{}", dropdown_gen)),
-                    1.0_f32,
-                    Transition::new(Duration::from_millis(380)).easing(Easing::Linear),
-                    window,
-                    cx,
-                );
-                let active_key = active_task_id.as_deref().unwrap_or("none");
-                let check_t = spring(
-                    SharedString::from(format!("combobox-check-{}", active_key)),
-                    1.0_f32,
-                    Spring::new(Duration::from_millis(240)).with_damping(0.72),
-                    window,
-                    cx,
-                );
+                let open_elapsed = combobox_opened_at
+                    .map(|t| t.elapsed().as_secs_f32())
+                    .unwrap_or(1.0);
+                let check_elapsed = active_task_swapped_at
+                    .map(|t| t.elapsed().as_secs_f32())
+                    .unwrap_or(1.0);
+                let raw_check = (check_elapsed / 0.26).clamp(0.0, 1.0);
+                if raw_check < 1.0 {
+                    window.request_animation_frame();
+                }
+                let check_t = 1.0 - (1.0 - raw_check).powi(3);
 
                 let show_free_focus = query_empty || "free focus no task".contains(&query);
                 let total_rows = (if show_free_focus { 1 } else { 0 }) + filtered.len();
@@ -583,23 +582,31 @@ pub fn render_timer_tab(
                 } else {
                     combobox_hovered_idx.min(total_rows - 1)
                 };
+                let hl_target = clamped_hov as f32;
                 let hl_idx = spring(
                     "combobox-hl-idx",
-                    clamped_hov as f32,
+                    hl_target,
                     Spring::new(Duration::from_millis(180)).with_damping(0.88),
                     window,
                     cx,
                 );
+                if (hl_idx - hl_target).abs() > 0.005 {
+                    window.request_animation_frame();
+                }
 
-                let stagger_for = |row_idx: usize| -> (f32, f32) {
+                let mut any_row_animating = false;
+                let mut stagger_for = |row_idx: usize| -> (f32, f32) {
                     if !query_empty {
                         return (0.0, 1.0);
                     }
                     let denom = (total_rows.max(10)) as f32;
                     let delay_s = (row_idx as f32) * 0.033 * (10.0 / denom).sqrt();
-                    let raw = ((stagger_master * 0.38 - delay_s) / 0.18).clamp(0.0, 1.0);
+                    let raw = ((open_elapsed - delay_s) / 0.26).clamp(0.0, 1.0);
+                    if raw < 1.0 {
+                        any_row_animating = true;
+                    }
                     let eased = 1.0 - (1.0 - raw).powi(3);
-                    (8.0 * (1.0 - eased), eased)
+                    (10.0 * (1.0 - eased), eased)
                 };
 
                 let mut rows_inner = v_flex().relative().w_full().gap(px(4.));
@@ -612,7 +619,7 @@ pub fn render_timer_tab(
                             .top(px(hl_idx * 40.0))
                             .h(px(36.))
                             .rounded(px(8.))
-                            .bg(with_alpha(palette.bg_muted, 0.85)),
+                            .bg(with_alpha(palette.bg_muted, 0.92)),
                     );
                 }
 
@@ -636,7 +643,6 @@ pub fn render_timer_tab(
                             .items_center()
                             .justify_between()
                             .cursor_pointer()
-                            .when(is_none, |d| d.bg(palette.primary))
                             .on_hover(move |hov, _, cx| {
                                 if *hov {
                                     m_hov0.update(cx, |m, cx| {
@@ -659,18 +665,24 @@ pub fn render_timer_tab(
                                         gpui::FontWeight::NORMAL
                                     })
                                     .text_color(if is_none {
-                                        palette.primary_fg
+                                        palette.fg_primary
                                     } else {
                                         palette.fg_secondary
                                     })
                                     .child("No task · Free focus"),
                             )
                             .when(is_none, |r| {
-                                r.child(div().opacity(check_t.clamp(0.0, 1.0)).child(lucide_icon(
-                                    LucideIcon::Check,
-                                    13.0,
-                                    palette.primary_fg,
-                                )))
+                                r.child(
+                                    div()
+                                        .relative()
+                                        .top(px(3.0 * (1.0 - check_t)))
+                                        .opacity(check_t)
+                                        .child(lucide_icon(
+                                            LucideIcon::Check,
+                                            13.5,
+                                            palette.fg_primary,
+                                        )),
+                                )
                             }),
                     );
                 }
@@ -683,12 +695,8 @@ pub fn render_timer_tab(
                     let idx_here = row_cursor;
                     let (ml_px, row_op) = stagger_for(row_cursor);
                     row_cursor += 1;
-                    let dot_col = if is_sel {
-                        palette.primary_fg
-                    } else {
-                        let guarded = ensure_contrast_hex(&hex, card_bg_rgb, 3.0, palette.is_dark);
-                        parse_hex_color(&guarded)
-                    };
+                    let guarded = ensure_contrast_hex(&hex, card_bg_rgb, 3.0, palette.is_dark);
+                    let dot_col = parse_hex_color(&guarded);
                     rows_inner = rows_inner.child(
                         h_flex()
                             .id(SharedString::from(format!("timer-drop-{}", tid)))
@@ -704,7 +712,6 @@ pub fn render_timer_tab(
                             .justify_between()
                             .gap(px(8.))
                             .cursor_pointer()
-                            .when(is_sel, |d| d.bg(palette.primary))
                             .on_hover(move |hov, _, cx| {
                                 if *hov {
                                     m_hov.update(cx, |m, cx| {
@@ -747,11 +754,7 @@ pub fn render_timer_tab(
                                             } else {
                                                 gpui::FontWeight::NORMAL
                                             })
-                                            .text_color(if is_sel {
-                                                palette.primary_fg
-                                            } else {
-                                                palette.fg_primary
-                                            })
+                                            .text_color(palette.fg_primary)
                                             .child(truncate_chars(&title, 24)),
                                     ),
                             )
@@ -764,11 +767,7 @@ pub fn render_timer_tab(
                                         r.child(lucide_icon(
                                             LucideIcon::Pin,
                                             11.0,
-                                            if is_sel {
-                                                with_alpha(palette.primary_fg, 0.78)
-                                            } else {
-                                                palette.fg_muted
-                                            },
+                                            palette.fg_muted,
                                         ))
                                     })
                                     .when_some(dur, |r, d| {
@@ -780,25 +779,29 @@ pub fn render_timer_tab(
                                                 } else {
                                                     gpui::FontWeight::NORMAL
                                                 })
-                                                .text_color(if is_sel {
-                                                    palette.primary_fg
-                                                } else {
-                                                    palette.fg_muted
-                                                })
+                                                .text_color(palette.fg_muted)
                                                 .child(format!("{}m", d)),
                                         )
                                     })
                                     .when(is_sel, |r| {
-                                        r.child(div().opacity(check_t.clamp(0.0, 1.0)).child(
-                                            lucide_icon(
-                                                LucideIcon::Check,
-                                                13.0,
-                                                palette.primary_fg,
-                                            ),
-                                        ))
+                                        r.child(
+                                            div()
+                                                .relative()
+                                                .top(px(3.0 * (1.0 - check_t)))
+                                                .opacity(check_t)
+                                                .child(lucide_icon(
+                                                    LucideIcon::Check,
+                                                    13.5,
+                                                    palette.fg_primary,
+                                                )),
+                                        )
                                     }),
                             ),
                     );
+                }
+
+                if any_row_animating {
+                    window.request_animation_frame();
                 }
 
                 if total_rows == 0 {

@@ -7,7 +7,9 @@ use gpui::{
 use gpui_base::{h_flex, input::InputState, spring, v_flex, Input, Spring};
 
 use crate::service::timer::TimerMode;
-use crate::ui::components::{liquid_glass_card, pill_button, ButtonSize, ButtonVariant};
+use crate::ui::components::{
+    liquid_glass_card, pill_button, with_scroll_fade_masks, ButtonSize, ButtonVariant,
+};
 use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::model::FocusModel;
 use crate::ui::state::{
@@ -609,7 +611,7 @@ pub fn render_timer_tab(
                 (10.0 * (1.0 - eased), eased)
             };
 
-            let mut rows_inner = v_flex().relative().w_full().gap(px(4.));
+            let mut rows_inner = v_flex().relative().w_full().gap(px(8.));
 
             let mut row_cursor = 0usize;
             if show_free_focus {
@@ -805,13 +807,15 @@ pub fn render_timer_tab(
             let rows_container = div()
                 .relative()
                 .w_full()
+                .pt(px(4.))
+                .pb(px(if total_rows > 5 { 18. } else { 4. }))
                 .when(total_rows > 0, |c| {
                     c.child(
                         div()
                             .absolute()
                             .left(px(0.))
                             .right(px(0.))
-                            .top(px(hl_idx * 40.0))
+                            .top(px(4.0 + hl_idx * 44.0))
                             .h(px(36.))
                             .rounded(px(8.))
                             .bg(with_alpha(palette.bg_muted, 0.92)),
@@ -819,13 +823,21 @@ pub fn render_timer_tab(
                 })
                 .child(rows_inner);
 
-            let rows = div()
+            let has_cb_overflow = total_rows > 5;
+            let rows_scroll = div()
                 .id("timer-task-picker-list")
                 .w_full()
-                .max_h(px(220.))
+                .max_h(px(244.))
                 .overflow_y_scroll()
-                .pb(px(2.))
                 .child(rows_container);
+            let rows = with_scroll_fade_masks(
+                rows_scroll,
+                has_cb_overflow,
+                has_cb_overflow,
+                palette.bg_card,
+                14.0,
+                28.0,
+            );
 
             let search_clear_ent = combobox_search.clone();
             let m_backdrop = model.clone();

@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use gpui::{
-    div, hsla, point, prelude::FluentBuilder as _, px, App, BoxShadow, ClickEvent, Div, ElementId,
-    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, Window,
+    div, hsla, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, App,
+    BoxShadow, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_base::{h_flex, spring, Button, Checkbox, CheckboxState, Spring, Switch};
 
@@ -24,6 +24,53 @@ pub enum ButtonSize {
     Sm,
     Default,
     Lg,
+}
+
+pub fn with_scroll_fade_masks(
+    scroll_el: impl IntoElement,
+    show_top: bool,
+    show_bottom: bool,
+    fade_color: gpui::Hsla,
+    top_h: f32,
+    bottom_h: f32,
+) -> Div {
+    div()
+        .relative()
+        .w_full()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .child(scroll_el)
+        .when(show_top, |wrap| {
+            wrap.child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .right(px(0.))
+                    .top(px(0.))
+                    .h(px(top_h))
+                    .bg(linear_gradient(
+                        180.0,
+                        linear_color_stop(fade_color, 0.0),
+                        linear_color_stop(with_alpha(fade_color, 0.0), 1.0),
+                    )),
+            )
+        })
+        .when(show_bottom, |wrap| {
+            wrap.child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .right(px(0.))
+                    .bottom(px(0.))
+                    .h(px(bottom_h))
+                    .bg(linear_gradient(
+                        180.0,
+                        linear_color_stop(with_alpha(fade_color, 0.0), 0.0),
+                        linear_color_stop(fade_color, 1.0),
+                    )),
+            )
+        })
 }
 
 pub fn liquid_glass_card(palette: FocusPalette, radius: f32) -> Div {

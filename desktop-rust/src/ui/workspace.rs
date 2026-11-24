@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, hsla, point, prelude::FluentBuilder as _, px, size, AppContext, BoxShadow,
-    Context, DispatchPhase, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window,
+    canvas, div, hsla, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px,
+    size, AppContext, BoxShadow, Context, DispatchPhase, Entity, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_base::{h_flex, spring, v_flex, Spring};
 
@@ -45,7 +45,6 @@ pub struct WorkspaceView {
     last_input_region: Option<(i32, i32, i32, i32)>,
     last_recorded_ws_size: (f32, f32),
     display_tab: DesktopTab,
-    prev_display_tab: DesktopTab,
     tab_chop_started_at: Option<Instant>,
     tab_nav_back: bool,
     last_seen_switch_gen: u64,
@@ -75,7 +74,6 @@ impl WorkspaceView {
             last_input_region: None,
             last_recorded_ws_size: (1120.0, 740.0),
             display_tab: cur_tab,
-            prev_display_tab: cur_tab,
             tab_chop_started_at: None,
             tab_nav_back: false,
             last_seen_switch_gen: switch_gen,
@@ -198,30 +196,43 @@ impl Render for WorkspaceView {
         if switch_gen != self.last_seen_switch_gen {
             self.last_seen_switch_gen = switch_gen;
             if self.display_tab != cur_tab {
-                self.prev_display_tab = self.display_tab;
                 self.tab_nav_back = tab_index(cur_tab) < tab_index(self.display_tab);
-                self.display_tab = cur_tab;
                 self.tab_chop_started_at = Some(Instant::now());
             }
         }
 
-        let (chop_active, chop_ease) = if let Some(started) = self.tab_chop_started_at {
-            let raw = (started.elapsed().as_secs_f32() / 0.44).clamp(0.0, 1.0);
-            if raw < 1.0 {
-                window.request_animation_frame();
-                let eased = if raw < 0.5 {
-                    4.0 * raw * raw * raw
+        let (chop_active, chop_raw, tab_dx_px, tab_opacity) =
+            if let Some(started) = self.tab_chop_started_at {
+                let raw = (started.elapsed().as_secs_f32() / 0.24).clamp(0.0, 1.0);
+                if raw < 1.0 {
+                    window.request_animation_frame();
+                    if raw < 0.45 {
+                        let p = (raw / 0.45).clamp(0.0, 1.0);
+                        let ease_in = p * p;
+                        let dx = (if self.tab_nav_back { 28.0 } else { -28.0 }) * ease_in;
+                        let op = (1.0 - 0.85 * ease_in).clamp(0.0, 1.0);
+                        (true, raw, dx, op)
+                    } else {
+                        if self.display_tab != cur_tab {
+                            self.display_tab = cur_tab;
+                        }
+                        let p = ((raw - 0.45) / 0.55).clamp(0.0, 1.0);
+                        let ease_out = 1.0 - (1.0 - p).powi(3);
+                        let dx = (if self.tab_nav_back { -28.0 } else { 28.0 }) * (1.0 - ease_out);
+                        let op = (0.15 + 0.85 * ease_out).clamp(0.0, 1.0);
+                        (true, raw, dx, op)
+                    }
                 } else {
-                    1.0 - (-2.0 * raw + 2.0).powi(3) / 2.0
-                };
-                (true, eased)
+                    self.display_tab = cur_tab;
+                    self.tab_chop_started_at = None;
+                    (false, 1.0_f32, 0.0_f32, 1.0_f32)
+                }
             } else {
-                self.tab_chop_started_at = None;
-                (false, 1.0_f32)
-            }
-        } else {
-            (false, 1.0_f32)
-        };
+                if self.display_tab != cur_tab {
+                    self.display_tab = cur_tab;
+                }
+                (false, 1.0_f32, 0.0_f32, 1.0_f32)
+            };
         let chop_back = self.tab_nav_back;
 
         let viewport = window.viewport_size();
@@ -709,11 +720,6 @@ impl Render for WorkspaceView {
         };
 
         let cur_tab_pane = render_tab_pane(self.display_tab, window, cx);
-        let prev_tab_pane = if chop_active && self.prev_display_tab != self.display_tab {
-            Some(render_tab_pane(self.prev_display_tab, window, cx))
-        } else {
-            None
-        };
         let view_weak = cx.entity().downgrade();
         let mut root = v_flex()
             .id("workspace-root")
@@ -948,57 +954,66 @@ impl Render for WorkspaceView {
                                         .flex_1()
                                         .overflow_hidden();
 
-                                    if let Some(prev_pane) = prev_tab_pane {
-                                        let dx_out = full_w
-                                            * (if chop_back { 0.06 } else { -0.06 })
-                                            * chop_ease;
-                                        let dx_in = full_w
-                                            * (if chop_back { -0.06 } else { 0.06 })
-                                            * (1.0 - chop_ease);
-                                        let (clip_left, clip_w, inner_ml) = if !chop_back {
-                                            let cl = full_w * (1.0 - chop_ease);
-                                            (cl, (full_w - cl).max(0.0), -cl + dx_in)
-                                        } else {
-                                            (0.0_f32, (full_w * chop_ease).max(0.0), dx_in)
-                                        };
+                                    if chop_active {
+                                        let (curtain_left, curtain_w, is_incoming_edge_left) =
+                                            if chop_raw < 0.45 {
+                                                let p = (chop_raw / 0.45).clamp(0.0, 1.0);
+                                                let ease_in = p * p;
+                                                let cw = (full_w * ease_in).max(0.0);
+                                                if !chop_back {
+                                                    (full_w - cw, cw, true)
+                                                } else {
+                                                    (0.0, cw, false)
+                                                }
+                                            } else {
+                                                let p = ((chop_raw - 0.45) / 0.55).clamp(0.0, 1.0);
+                                                let ease_out = 1.0 - (1.0 - p).powi(3);
+                                                let cw = (full_w * (1.0 - ease_out)).max(0.0);
+                                                if !chop_back {
+                                                    (0.0, cw, false)
+                                                } else {
+                                                    (full_w - cw, cw, true)
+                                                }
+                                            };
+
+                                        let grad_angle =
+                                            if is_incoming_edge_left { 90.0 } else { 270.0 };
+
                                         stage
                                             .child(
                                                 div()
                                                     .absolute()
                                                     .top_0()
                                                     .bottom_0()
-                                                    .left(px(dx_out))
+                                                    .left(px(tab_dx_px))
                                                     .w(px(full_w))
-                                                    .opacity(
-                                                        (1.0 - 0.35 * chop_ease).clamp(0.0, 1.0),
-                                                    )
-                                                    .child(prev_pane),
+                                                    .opacity(tab_opacity)
+                                                    .child(cur_tab_pane),
                                             )
-                                            .child(
-                                                div()
-                                                    .absolute()
-                                                    .top_0()
-                                                    .bottom_0()
-                                                    .left(px(clip_left))
-                                                    .w(px(clip_w))
-                                                    .overflow_hidden()
-                                                    .bg(palette.bg_background)
-                                                    .when(!chop_back, |d| {
-                                                        d.border_l_1().border_color(palette.border)
-                                                    })
-                                                    .when(chop_back, |d| {
-                                                        d.border_r_1().border_color(palette.border)
-                                                    })
-                                                    .child(
-                                                        div()
-                                                            .absolute()
-                                                            .top_0()
-                                                            .bottom_0()
-                                                            .left(px(inner_ml))
-                                                            .w(px(full_w))
-                                                            .child(cur_tab_pane),
-                                                    ),
-                                            )
+                                            .when(curtain_w > 1.0, |s| {
+                                                s.child(
+                                                    div()
+                                                        .absolute()
+                                                        .top_0()
+                                                        .bottom_0()
+                                                        .left(px(curtain_left))
+                                                        .w(px(curtain_w))
+                                                        .bg(linear_gradient(
+                                                            grad_angle,
+                                                            linear_color_stop(
+                                                                with_alpha(
+                                                                    palette.bg_background,
+                                                                    0.0,
+                                                                ),
+                                                                0.0,
+                                                            ),
+                                                            linear_color_stop(
+                                                                palette.bg_background,
+                                                                0.22,
+                                                            ),
+                                                        )),
+                                                )
+                                            })
                                     } else {
                                         stage.child(cur_tab_pane)
                                     }

@@ -8,8 +8,8 @@ use gpui::{
 use gpui_base::{h_flex, spring, v_flex, Spring};
 
 use crate::ui::components::{
-    disabled_pill_button, liquid_glass_card, pill_button, segmented_pills, ButtonSize,
-    ButtonVariant,
+    disabled_pill_button, liquid_glass_card, pill_button, segmented_pills, with_scroll_fade_masks,
+    ButtonSize, ButtonVariant,
 };
 use crate::ui::model::FocusModel;
 use crate::ui::state::{
@@ -1352,7 +1352,18 @@ pub fn render_reports_tab(
                 .child("No focus sessions logged in this period")
                 .into_any_element()
         } else {
-            cat_col.into_any_element()
+            let has_cat_overflow = report.cat_stats.len() > 4;
+            with_scroll_fade_masks(
+                cat_col.pb(px(if has_cat_overflow { 16. } else { 0. })),
+                has_cat_overflow,
+                has_cat_overflow,
+                palette.bg_card,
+                12.0,
+                22.0,
+            )
+            .flex_1()
+            .min_h(px(0.))
+            .into_any_element()
         });
 
     let recent_card = v_flex()
@@ -1401,7 +1412,18 @@ pub fn render_reports_tab(
                 .child("No sessions in this period")
                 .into_any_element()
         } else {
-            recent_col.into_any_element()
+            let has_rec_overflow = report.recent_sessions.len() > 4;
+            with_scroll_fade_masks(
+                recent_col.pb(px(if has_rec_overflow { 16. } else { 0. })),
+                has_rec_overflow,
+                has_rec_overflow,
+                palette.bg_card,
+                12.0,
+                22.0,
+            )
+            .flex_1()
+            .min_h(px(0.))
+            .into_any_element()
         });
 
     let active_tip = hover_cell.as_deref().or(hover_bar.as_deref());

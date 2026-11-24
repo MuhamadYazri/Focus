@@ -8,7 +8,9 @@ use gpui::{
 use gpui_base::{h_flex, input::InputState, transition, v_flex, Easing, Input, Transition};
 
 use crate::data::models::SubtaskItem;
-use crate::ui::components::{apple_checkbox, pill_button, ButtonSize, ButtonVariant};
+use crate::ui::components::{
+    apple_checkbox, pill_button, with_scroll_fade_masks, ButtonSize, ButtonVariant,
+};
 use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::model::FocusModel;
 use crate::ui::state::{
@@ -361,7 +363,19 @@ pub fn render_tasks_tab(
                 ),
         );
     }
-    sidebar = sidebar.child(proj_scroll);
+    let has_proj_overflow = active_projects.len() > 6;
+    sidebar = sidebar.child(
+        with_scroll_fade_masks(
+            proj_scroll.pb(px(if has_proj_overflow { 16. } else { 2. })),
+            has_proj_overflow,
+            has_proj_overflow,
+            palette.bg_card,
+            14.0,
+            24.0,
+        )
+        .flex_1()
+        .min_h(px(0.)),
+    );
 
     // =========================================================================
     // Column 2: QueueCard (8px Add task bar + 10px Task rows + Empty state)
@@ -947,6 +961,7 @@ pub fn render_tasks_tab(
         };
 
         let has_subtasks = !subtasks.is_empty();
+        let has_sub_overflow = subtasks.len() > 3;
         let mut sub_list = v_flex()
             .id("tasks-subtasks-scroll")
             .w_full()
@@ -1370,7 +1385,16 @@ pub fn render_tasks_tab(
                             .text_color(palette.fg_secondary)
                             .child(sub_hdr),
                     )
-                    .when(has_subtasks, |c| c.child(sub_list))
+                    .when(has_subtasks, |c| {
+                        c.child(with_scroll_fade_masks(
+                            sub_list.pb(px(if has_sub_overflow { 14. } else { 0. })),
+                            has_sub_overflow,
+                            has_sub_overflow,
+                            palette.bg_card,
+                            12.0,
+                            22.0,
+                        ))
+                    })
                     .child(
                         h_flex()
                             .flex_shrink_0()

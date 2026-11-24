@@ -141,6 +141,7 @@ pub struct CachedHeatmapCell {
     pub tooltip_text: String,
     pub is_today: bool,
     pub is_future: bool,
+    pub is_selected: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -692,12 +693,14 @@ pub fn build_report_view(
     #[allow(clippy::needless_late_init)]
     let avg_divisor: f32;
     let heat_end_anchor: NaiveDate;
+    let selected_range: Option<(NaiveDate, NaiveDate)>;
     let min_offset: i64;
 
     match key.period {
         ReportPeriod::Daily => {
             let target = today + Duration::days(key.offset);
             heat_end_anchor = target;
+            selected_range = Some((target, target));
             min_offset = earliest_date
                 .map(|e| (e - today).num_days().min(0))
                 .unwrap_or(0);
@@ -779,6 +782,7 @@ pub fn build_report_view(
             let monday = monday_this + Duration::weeks(key.offset);
             let sunday = monday + Duration::days(6);
             heat_end_anchor = sunday;
+            selected_range = Some((monday, sunday));
             chart_title = "Focus this week".to_string();
             min_offset = earliest_date
                 .map(|e| {
@@ -869,6 +873,7 @@ pub fn build_report_view(
             } else {
                 last_of_month
             };
+            selected_range = Some((first, last_of_month));
             chart_title = "Focus by week".to_string();
             min_offset = earliest_date
                 .map(|e| {
@@ -978,6 +983,7 @@ pub fn build_report_view(
         }
         ReportPeriod::All => {
             heat_end_anchor = today;
+            selected_range = None;
             min_offset = 0;
             date_range_label = "All time".to_string();
             chart_title = "Focus by month".to_string();
@@ -1043,11 +1049,18 @@ pub fn build_report_view(
     };
 
     // 16x7 GitHub-style horizontal heatmap (16 week columns left->right, Mon–Sun rows top->bottom).
-    // Intensity scales against max(goal_mins, max_cell_mins_in_grid) so days above goal
-    // remain distinguishable and goal == 0 still produces a clean max-based gradation.
-    let end_sunday = heat_end_anchor
-        + Duration::days((6 - heat_end_anchor.weekday().num_days_from_monday()) as i64);
-    let start_heat = end_sunday - Duration::days(111);
+    // Keep the 16-week grid anchored to today whenever the selected period/date falls within
+    // the visible 16-week window so clicking any date in the heatmap never shifts the grid.
+    let today_end_sunday =
+        today + Duration::days((6 - today.weekday().num_days_from_monday()) as i64);
+    let today_start_heat = today_end_sunday - Duration::days(111);
+    let (start_heat, end_sunday) = if heat_end_anchor >= today_start_heat {
+        (today_start_heat, today_end_sunday)
+    } else {
+        let es = heat_end_anchor
+            + Duration::days((6 - heat_end_anchor.weekday().num_days_from_monday()) as i64);
+        (es - Duration::days(111), es)
+    };
     let heat_range_label =
         if start_heat.year() != end_sunday.year() || end_sunday.year() != today.year() {
             format!(
@@ -1112,6 +1125,7 @@ pub fn build_report_view(
                     format_hours_compact(cell_mins)
                 )
             };
+            let is_selected = selected_range.is_some_and(|(s, e)| d >= s && d <= e && !is_future);
             week_col.push(CachedHeatmapCell {
                 date: d,
                 cell_mins,
@@ -1119,6 +1133,7 @@ pub fn build_report_view(
                 tooltip_text,
                 is_today,
                 is_future,
+                is_selected,
             });
         }
         heat_month_markers.push(col_marker);
@@ -1472,8 +1487,28 @@ mod tests {
         };
         let report = build_report_view(key, &[], &[]);
         assert_eq!(report.date_range_label, "October 2026");
-        assert_eq!(report.heat_range_label, "Jul 13 – Nov 01");
+        // October 2026 falls within the last 16 weeks of Nov 17, so the heatmap stays stationary
+        assert_eq!(report.heat_range_label, "Aug 03 – Nov 22");
         assert!(report.heat_month_markers[0].is_some());
+        let oct_selected = report
+            .heatmap_rows
+            .iter()
+            .flatten()
+            .filter(|c| c.date.month() == 10)
+            .all(|c| c.is_selected);
+        assert!(oct_selected);
+
+        // Navigating older than 16 weeks ago (offset = -4 -> July 2026) shifts the heatmap window
+        let key_old = ReportCacheKey {
+            data_revision: 1,
+            period: ReportPeriod::Monthly,
+            offset: -4,
+            today,
+            daily_goal_bits: 4.0_f32.to_bits(),
+        };
+        let report_old = build_report_view(key_old, &[], &[]);
+        assert_eq!(report_old.date_range_label, "July 2026");
+        assert_eq!(report_old.heat_range_label, "Apr 13 – Aug 02");
     }
 
     #[test]

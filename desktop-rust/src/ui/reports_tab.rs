@@ -579,8 +579,13 @@ pub fn render_reports_tab(
     };
 
     let mut heat_month_row = h_flex().w_full().gap(px(h_gap)).pl(px(gutter_w + h_gap));
-    for marker_opt in &report.heat_month_markers {
+    for (m_idx, marker_opt) in report.heat_month_markers.iter().enumerate() {
         let lbl = marker_opt.as_deref().unwrap_or("");
+        let month_is_sel = period == ReportPeriod::Monthly
+            && report
+                .heatmap_rows
+                .get(m_idx)
+                .is_some_and(|col| col.iter().any(|c| c.is_selected));
         heat_month_row = heat_month_row.child(
             div()
                 .flex_1()
@@ -588,7 +593,16 @@ pub fn render_reports_tab(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_size(px(10.5))
-                .text_color(palette.fg_muted)
+                .font_weight(if month_is_sel {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .text_color(if month_is_sel {
+                    palette.fg_primary
+                } else {
+                    palette.fg_muted
+                })
                 .child(lbl.to_string()),
         );
     }
@@ -621,7 +635,20 @@ pub fn render_reports_tab(
         .child(weekday_gutter);
 
     for (w_idx, week_col) in report.heatmap_rows.iter().enumerate() {
-        let mut col_flex = v_flex().flex_1().min_w(px(0.)).h_full().gap(px(h_gap));
+        let week_is_selected =
+            period == ReportPeriod::Weekly && week_col.iter().any(|c| c.is_selected);
+        let mut col_flex = v_flex()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .gap(px(h_gap))
+            .when(week_is_selected, |col| {
+                col.p(px(1.5))
+                    .rounded(px(5.))
+                    .bg(with_alpha(palette.primary, 0.12))
+                    .border_1()
+                    .border_color(with_alpha(palette.primary, 0.65))
+            });
         for (d_idx, cell) in week_col.iter().enumerate() {
             let shade_idx = if cell.cell_mins <= 0 {
                 0
@@ -637,13 +664,19 @@ pub fn render_reports_tab(
             let is_hovered = hover_cell.as_deref() == Some(cell.tooltip_text.as_str());
             let m_cell_hover = model.clone();
             let cell_tip = cell.tooltip_text.clone();
+            let is_daily_sel = period == ReportPeriod::Daily && cell.is_selected;
+            let is_period_sel = (period == ReportPeriod::Weekly || period == ReportPeriod::Monthly)
+                && cell.is_selected;
+            let dim_outside_month =
+                period == ReportPeriod::Monthly && !cell.is_selected && !cell.is_future;
 
             let base_cell = div()
                 .id(SharedString::from(format!("heat-cell-{}-{}", w_idx, d_idx)))
                 .w_full()
                 .flex_1()
                 .min_h(px(8.))
-                .rounded(px(3.));
+                .rounded(px(3.))
+                .when(dim_outside_month, |c| c.opacity(0.42));
 
             let styled_cell = if cell.is_future {
                 base_cell
@@ -653,11 +686,33 @@ pub fn render_reports_tab(
                         palette.border,
                         if is_hovered { 0.85 } else { 0.35 },
                     ))
-            } else if cell.is_today {
+            } else if is_daily_sel {
                 base_cell
                     .bg(heat_shades[shade_idx])
                     .border_2()
-                    .border_color(palette.fg_primary)
+                    .border_color(palette.primary)
+            } else if cell.is_today {
+                if period == ReportPeriod::Daily {
+                    // When viewing a different day in Daily mode, keep today subtle so the selected date stands out
+                    base_cell
+                        .bg(heat_shades[shade_idx])
+                        .border_1()
+                        .border_color(with_alpha(palette.fg_primary, 0.55))
+                } else {
+                    base_cell
+                        .bg(heat_shades[shade_idx])
+                        .border_2()
+                        .border_color(palette.fg_primary)
+                }
+            } else if is_period_sel {
+                base_cell
+                    .bg(heat_shades[shade_idx])
+                    .border_1()
+                    .border_color(if is_hovered {
+                        palette.primary
+                    } else {
+                        with_alpha(palette.primary, 0.78)
+                    })
             } else {
                 base_cell
                     .bg(heat_shades[shade_idx])
@@ -711,9 +766,7 @@ pub fn render_reports_tab(
             .child("More"),
     );
 
-    let heat_subtitle = if let Some(ref tip) = hover_cell {
-        tip.clone()
-    } else if offset == 0 && period != ReportPeriod::Monthly {
+    let heat_subtitle = if offset == 0 && period != ReportPeriod::Monthly {
         "Last 16 weeks".to_string()
     } else {
         report.heat_range_label.clone()
@@ -1202,25 +1255,6 @@ pub fn render_reports_tab(
                             .child(goal_label),
                     )
                 })
-                // D1: Absolute overlay hover chip (zero layout shift)
-                .when_some(hover_bar.clone(), |wrap, hint| {
-                    wrap.child(
-                        div()
-                            .absolute()
-                            .top(px(0.))
-                            .right(px(0.))
-                            .px(px(8.))
-                            .py(px(2.))
-                            .rounded(px(5.))
-                            .bg(palette.bg_background)
-                            .border_1()
-                            .border_color(palette.border)
-                            .text_size(px(11.))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(palette.fg_primary)
-                            .child(hint),
-                    )
-                })
                 .child(
                     div()
                         .w_full()
@@ -1445,8 +1479,21 @@ pub fn render_reports_tab(
     let content_w = (vw - pad_x_ws * 2.0).max(260.0);
     let content_h = (vh - 88.0).max(220.0);
 
+    let (est_pill_w, flip_left) = if let Some((ref prim_val, ref ctx_lbl, _)) = display_hover {
+        let chars = prim_val.chars().count() + ctx_lbl.chars().count();
+        let w = (38.0 + (chars as f32) * 7.2).clamp(112.0, 228.0);
+        let flip = cursor_pos.is_some_and(|(tx, _)| tx + 15.0 + w > content_w - 8.0);
+        (w, flip)
+    } else {
+        (160.0_f32, false)
+    };
+
     let (fx, fy) = if let Some((tx, ty)) = cursor_pos {
-        let dest_x = (tx + 15.0).clamp(8.0, (content_w - 224.0).max(8.0));
+        let dest_x = if flip_left {
+            (tx - est_pill_w - 12.0).max(8.0)
+        } else {
+            (tx + 15.0).max(8.0)
+        };
         let dest_y = (ty + 15.0).clamp(8.0, (content_h - 46.0).max(8.0));
         let (cur_x, cur_y) = follow_pos;
         let nx = cur_x + (dest_x - cur_x) * 0.24;
@@ -1634,14 +1681,16 @@ pub fn render_reports_tab(
                             h_flex()
                                 .items_center()
                                 .gap(px(7.))
-                                .child(
-                                    div()
-                                        .w(px(7.))
-                                        .h(px(7.))
-                                        .flex_shrink_0()
-                                        .rounded_full()
-                                        .bg(dot_col),
-                                )
+                                .when(!flip_left, |row| {
+                                    row.child(
+                                        div()
+                                            .w(px(7.))
+                                            .h(px(7.))
+                                            .flex_shrink_0()
+                                            .rounded_full()
+                                            .bg(dot_col),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .text_size(px(12.5))
@@ -1655,6 +1704,16 @@ pub fn render_reports_tab(
                                             .text_size(px(11.5))
                                             .text_color(palette.fg_secondary)
                                             .child(ctx_lbl),
+                                    )
+                                })
+                                .when(flip_left, |row| {
+                                    row.child(
+                                        div()
+                                            .w(px(7.))
+                                            .h(px(7.))
+                                            .flex_shrink_0()
+                                            .rounded_full()
+                                            .bg(dot_col),
                                     )
                                 }),
                         ),

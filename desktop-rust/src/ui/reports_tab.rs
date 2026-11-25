@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use chrono::Datelike;
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, App, Entity,
     InteractiveElement, IntoElement, MouseMoveEvent, ParentElement, SharedString,
@@ -581,7 +582,7 @@ pub fn render_reports_tab(
     let mut heat_month_row = h_flex().w_full().gap(px(h_gap)).pl(px(gutter_w + h_gap));
     for (m_idx, marker_opt) in report.heat_month_markers.iter().enumerate() {
         let lbl = marker_opt.as_deref().unwrap_or("");
-        let month_is_sel = period == ReportPeriod::Monthly
+        let month_is_sel = period != ReportPeriod::All
             && report
                 .heatmap_rows
                 .get(m_idx)
@@ -635,20 +636,7 @@ pub fn render_reports_tab(
         .child(weekday_gutter);
 
     for (w_idx, week_col) in report.heatmap_rows.iter().enumerate() {
-        let week_is_selected =
-            period == ReportPeriod::Weekly && week_col.iter().any(|c| c.is_selected);
-        let mut col_flex = v_flex()
-            .flex_1()
-            .min_w(px(0.))
-            .h_full()
-            .gap(px(h_gap))
-            .when(week_is_selected, |col| {
-                col.p(px(1.5))
-                    .rounded(px(5.))
-                    .bg(with_alpha(palette.primary, 0.12))
-                    .border_1()
-                    .border_color(with_alpha(palette.primary, 0.65))
-            });
+        let mut col_flex = v_flex().flex_1().min_w(px(0.)).h_full().gap(px(h_gap));
         for (d_idx, cell) in week_col.iter().enumerate() {
             let shade_idx = if cell.cell_mins <= 0 {
                 0
@@ -664,11 +652,8 @@ pub fn render_reports_tab(
             let is_hovered = hover_cell.as_deref() == Some(cell.tooltip_text.as_str());
             let m_cell_hover = model.clone();
             let cell_tip = cell.tooltip_text.clone();
-            let is_daily_sel = period == ReportPeriod::Daily && cell.is_selected;
-            let is_period_sel = (period == ReportPeriod::Weekly || period == ReportPeriod::Monthly)
-                && cell.is_selected;
-            let dim_outside_month =
-                period == ReportPeriod::Monthly && !cell.is_selected && !cell.is_future;
+            let is_sel = period != ReportPeriod::All && cell.is_selected;
+            let dim_unselected = period != ReportPeriod::All && !cell.is_selected;
 
             let base_cell = div()
                 .id(SharedString::from(format!("heat-cell-{}-{}", w_idx, d_idx)))
@@ -676,7 +661,7 @@ pub fn render_reports_tab(
                 .flex_1()
                 .min_h(px(8.))
                 .rounded(px(3.))
-                .when(dim_outside_month, |c| c.opacity(0.42));
+                .when(dim_unselected, |c| c.opacity(0.42));
 
             let styled_cell = if cell.is_future {
                 base_cell
@@ -686,32 +671,25 @@ pub fn render_reports_tab(
                         palette.border,
                         if is_hovered { 0.85 } else { 0.35 },
                     ))
-            } else if is_daily_sel {
-                base_cell
-                    .bg(heat_shades[shade_idx])
-                    .border_2()
-                    .border_color(palette.primary)
-            } else if cell.is_today {
-                if period == ReportPeriod::Daily {
-                    // When viewing a different day in Daily mode, keep today subtle so the selected date stands out
-                    base_cell
-                        .bg(heat_shades[shade_idx])
-                        .border_1()
-                        .border_color(with_alpha(palette.fg_primary, 0.55))
-                } else {
-                    base_cell
-                        .bg(heat_shades[shade_idx])
-                        .border_2()
-                        .border_color(palette.fg_primary)
-                }
-            } else if is_period_sel {
+            } else if is_sel {
                 base_cell
                     .bg(heat_shades[shade_idx])
                     .border_1()
-                    .border_color(if is_hovered {
+                    .border_color(if is_hovered || period == ReportPeriod::Daily {
                         palette.primary
+                    } else if cell.is_today {
+                        palette.fg_primary
                     } else {
                         with_alpha(palette.primary, 0.78)
+                    })
+            } else if cell.is_today {
+                base_cell
+                    .bg(heat_shades[shade_idx])
+                    .border_1()
+                    .border_color(if period == ReportPeriod::All {
+                        palette.fg_primary
+                    } else {
+                        with_alpha(palette.fg_primary, 0.55)
                     })
             } else {
                 base_cell
@@ -727,13 +705,41 @@ pub fn render_reports_tab(
             };
 
             let m_cell_click = model.clone();
-            let day_offset = (cell.date - report.key.today).num_days();
+            let cell_date = cell.date;
+            let today = report.key.today;
+            let click_period = period;
             col_flex = col_flex.child(
                 styled_cell
                     .when(!cell.is_future, |el| {
                         el.cursor_pointer().on_click(move |_, _, cx| {
+                            let (target_period, target_offset) = match click_period {
+                                ReportPeriod::Weekly => {
+                                    let monday_this = today
+                                        - chrono::Duration::days(
+                                            today.weekday().num_days_from_monday() as i64,
+                                        );
+                                    let cell_monday = cell_date
+                                        - chrono::Duration::days(
+                                            cell_date.weekday().num_days_from_monday() as i64,
+                                        );
+                                    let week_offset =
+                                        ((cell_monday - monday_this).num_days() / 7).min(0);
+                                    (ReportPeriod::Weekly, week_offset)
+                                }
+                                ReportPeriod::Monthly => {
+                                    let m_now = today.year() * 12 + (today.month() as i32 - 1);
+                                    let m_cell =
+                                        cell_date.year() * 12 + (cell_date.month() as i32 - 1);
+                                    let month_offset = ((m_cell - m_now) as i64).min(0);
+                                    (ReportPeriod::Monthly, month_offset)
+                                }
+                                ReportPeriod::Daily | ReportPeriod::All => {
+                                    let day_offset = (cell_date - today).num_days().min(0);
+                                    (ReportPeriod::Daily, day_offset)
+                                }
+                            };
                             m_cell_click.update(cx, |m, cx| {
-                                m.jump_to_report_period(ReportPeriod::Daily, day_offset, cx);
+                                m.jump_to_report_period(target_period, target_offset, cx);
                             });
                         })
                     })

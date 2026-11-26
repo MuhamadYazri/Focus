@@ -163,31 +163,42 @@ pub fn neumorphic_button_shadows(
     let (d, blur) = match size {
         ButtonSize::Sm => {
             if inset {
+                (1.2_f32, 3.0_f32)
+            } else {
+                (1.5_f32, 3.5_f32)
+            }
+        }
+        ButtonSize::Default => {
+            if inset {
                 (2.0_f32, 5.0_f32)
             } else {
                 (2.5_f32, 6.0_f32)
             }
         }
-        ButtonSize::Default => {
-            if inset {
-                (2.5_f32, 7.0_f32)
-            } else {
-                (3.5_f32, 8.0_f32)
-            }
-        }
         ButtonSize::Lg => {
             if inset {
-                (3.5_f32, 10.0_f32)
+                (3.0_f32, 8.0_f32)
             } else {
-                (5.0_f32, 11.0_f32)
+                (3.5_f32, 9.0_f32)
             }
         }
     };
+    let sm_scale = if matches!(size, ButtonSize::Sm) {
+        0.65_f32
+    } else {
+        1.0_f32
+    };
     let (dark_shadow, light_shadow) = if palette.is_dark {
-        (rgba_u8(6, 5, 5, 195), rgba_u8(48, 44, 40, 140))
+        (
+            rgba_u8(6, 5, 5, (180.0 * sm_scale) as u8),
+            rgba_u8(48, 44, 40, (120.0 * sm_scale) as u8),
+        )
     } else {
         // Warm Archival Stone adapted from #c5c5c5 / #ffffff
-        (rgba_u8(194, 187, 176, 215), rgba_u8(255, 253, 249, 235))
+        (
+            rgba_u8(194, 187, 176, (185.0 * sm_scale) as u8),
+            rgba_u8(255, 253, 249, (220.0 * sm_scale) as u8),
+        )
     };
     vec![
         BoxShadow {
@@ -269,14 +280,23 @@ impl gpui::RenderOnce for SpicyLigerButton {
                     wave,
                 )
             }
-            ButtonVariant::Secondary => (
-                palette.bg_card,
-                palette.fg_primary,
-                palette.border,
-                palette.primary,
-                palette.primary_fg,
-                palette.primary,
-            ),
+            ButtonVariant::Secondary => {
+                // Distinct hover wave color so hovered Secondary chips remain clearly
+                // distinguishable from selected Primary chips while delivering the rising wave fill
+                let (sec_wave, sec_hover_fg) = if palette.is_dark {
+                    (rgba_u8(62, 57, 51, 255), palette.fg_primary)
+                } else {
+                    (rgba_u8(74, 68, 61, 255), rgba_u8(250, 248, 244, 255))
+                };
+                (
+                    palette.bg_card,
+                    palette.fg_primary,
+                    palette.border,
+                    sec_wave,
+                    sec_hover_fg,
+                    sec_wave,
+                )
+            }
             ButtonVariant::Ghost => (
                 hsla(0., 0., 0., 0.),
                 palette.fg_secondary,
@@ -312,36 +332,22 @@ impl gpui::RenderOnce for SpicyLigerButton {
         let rest_shadows = neumorphic_button_shadows(self.size, self.variant, palette, false);
         let active_shadows = neumorphic_button_shadows(self.size, self.variant, palette, true);
 
-        // Estimate width for the rising circular/elliptical wave blobs (.button2:before & .button2:after)
-        let est_w = if is_single_char {
-            h
-        } else {
-            (self.label.chars().count() as f32) * (font_sz * 0.62) + px_pad * 2.0
-        }
-        .max(h)
-        .max(46.0);
-
-        // :before blob — top: 100% -> -35%, scaleX: 1.25 -> 0.8, scaleY: 1.0 -> 1.3
-        let before_scale_x = 1.25 + (0.85 - 1.25) * wave_t;
-        let before_scale_y = 1.0 + (1.35 - 1.0) * wave_t;
-        let before_w = est_w * 1.45 * before_scale_x;
-        let before_h = h * 1.85 * before_scale_y;
-        let before_top = h * (1.0 + (-0.42 - 1.0) * wave_t);
-        let before_left = (est_w - before_w) * 0.5;
+        // GPUI's `.overflow_hidden()` uses an axis-aligned rectangular scissor clip that does not
+        // clip oversized child elements to `border-radius`. To keep all 4 rounded corners 100%
+        // hardware anti-aliased on any button width (including `.w(...)` and `.flex_1()`),
+        // the rising `:before` and `:after` wave layers stay within `left_0().right_0().bottom_0()`
+        // with `.rounded(px(radius))`, while an inset elliptical crest forms the rising dome arc.
+        let before_t = (wave_t * 1.18).clamp(0.0, 1.0);
+        let after_t = ((wave_t - 0.08) / 0.92).clamp(0.0, 1.0);
+        let before_h = (h * before_t).clamp(0.0, h);
+        let after_h = (h * after_t).clamp(0.0, h);
         let before_bg = mix_hsla(
-            with_alpha(palette.fg_primary, 0.06),
-            wave_col,
-            (wave_t * 1.15).clamp(0.0, 1.0),
+            with_alpha(palette.fg_primary, 0.08),
+            with_alpha(wave_col, 0.48),
+            before_t,
         );
 
-        // :after blob — top: 180% -> -45%, scaleX: 1.45 -> 0.8, scaleY: 1.0 -> 1.3
-        let after_scale_x = 1.45 + (0.90 - 1.45) * wave_t;
-        let after_scale_y = 1.0 + (1.35 - 1.0) * wave_t;
-        let after_w = est_w * 1.65 * after_scale_x;
-        let after_h = h * 1.95 * after_scale_y;
-        let after_top = h * (1.80 + (-0.52 - 1.80) * wave_t);
-        let after_left = est_w * 0.55 - after_w * 0.5;
-
+        let effective_bg = if after_t >= 0.98 { wave_col } else { base_bg };
         let on_click = self.on_click;
         let hovered_for_cb = hovered_entity.clone();
 
@@ -351,7 +357,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
             .h(px(h))
             .px(px(px_pad))
             .rounded(px(radius))
-            .bg(base_bg)
+            .bg(effective_bg)
             .border_1()
             .border_color(border_col)
             .shadow(rest_shadows)
@@ -373,28 +379,57 @@ impl gpui::RenderOnce for SpicyLigerButton {
             .active(move |s| s.text_color(active_fg).shadow(active_shadows.clone()))
             .on_click(move |ev, win, cx| on_click(ev, win, cx));
 
-        if wave_t > 0.002 {
-            btn = btn
-                .child(
+        if wave_t > 0.002 && after_t < 0.98 {
+            if before_h > 0.5 {
+                let before_crest_h = h * 0.46 * (1.0 - before_t) * (before_t * 3.5).min(1.0);
+                btn = btn.child(
                     div()
                         .absolute()
-                        .left(px(before_left))
-                        .top(px(before_top))
-                        .w(px(before_w))
+                        .left(px(0.))
+                        .right(px(0.))
+                        .bottom(px(0.))
                         .h(px(before_h))
-                        .rounded(px(before_w.max(before_h)))
+                        .rounded(px(radius))
                         .bg(before_bg),
-                )
-                .child(
+                );
+                if before_crest_h > 1.0 {
+                    btn = btn.child(
+                        div()
+                            .absolute()
+                            .left(px(radius * 0.55))
+                            .right(px(radius * 0.55))
+                            .bottom(px((before_h - before_crest_h * 0.5).max(0.0)))
+                            .h(px(before_crest_h))
+                            .rounded(px(before_crest_h))
+                            .bg(before_bg),
+                    );
+                }
+            }
+            if after_h > 0.5 {
+                let after_crest_h = h * 0.54 * (1.0 - after_t) * (after_t * 3.8).min(1.0);
+                btn = btn.child(
                     div()
                         .absolute()
-                        .left(px(after_left))
-                        .top(px(after_top))
-                        .w(px(after_w))
+                        .left(px(0.))
+                        .right(px(0.))
+                        .bottom(px(0.))
                         .h(px(after_h))
-                        .rounded(px(after_w.max(after_h)))
+                        .rounded(px(radius))
                         .bg(wave_col),
                 );
+                if after_crest_h > 1.0 {
+                    btn = btn.child(
+                        div()
+                            .absolute()
+                            .left(px(radius * 0.55))
+                            .right(px(radius * 0.55))
+                            .bottom(px((after_h - after_crest_h * 0.5).max(0.0)))
+                            .h(px(after_crest_h))
+                            .rounded(px(after_crest_h))
+                            .bg(wave_col),
+                    );
+                }
+            }
         }
 
         let content = div()

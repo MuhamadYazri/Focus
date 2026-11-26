@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use gpui::{
-    div, hsla, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, App,
-    BoxShadow, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window,
+    canvas, div, hsla, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px,
+    App, BoxShadow, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    PathBuilder, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_base::{h_flex, spring, Button, Checkbox, CheckboxState, Spring, Switch};
 
@@ -218,6 +218,72 @@ pub fn neumorphic_button_shadows(
     ]
 }
 
+#[allow(clippy::too_many_arguments)]
+fn paint_clipped_wave_dome(
+    x0: f32,
+    y0: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    t: f32,
+    center_frac: f32,
+    color: gpui::Hsla,
+    window: &mut Window,
+) {
+    if t <= 0.002 || w <= 1.0 || h <= 1.0 {
+        return;
+    }
+    let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
+    let dome_h = h * 0.48;
+    let span_x = (w * 0.82).max(1.0);
+    let center_x = w * center_frac;
+    const STEPS: usize = 32;
+    let mut top_pts: [(f32, f32); STEPS + 1] = [(0.0, 0.0); STEPS + 1];
+    let mut bot_pts: [(f32, f32); STEPS + 1] = [(0.0, 0.0); STEPS + 1];
+    let mut any_visible = false;
+
+    for i in 0..=STEPS {
+        let x_rel = (i as f32 / STEPS as f32) * w;
+        let dx_corner = if x_rel < r {
+            r - x_rel
+        } else if x_rel > w - r {
+            x_rel - (w - r)
+        } else {
+            0.0
+        };
+        let dy_corner = r - (r * r - dx_corner * dx_corner).max(0.0).sqrt();
+        let y_top_bound = dy_corner;
+        let y_bot_bound = (h - dy_corner).max(y_top_bound);
+
+        let u = ((x_rel - center_x) / span_x).clamp(-1.0, 1.0);
+        let arch = 1.0 - u * u;
+        let raw_y = (h + dome_h) * (1.0 - t) - dome_h * arch;
+        let y_top = raw_y.clamp(y_top_bound, y_bot_bound);
+        if y_bot_bound - y_top > 0.15 {
+            any_visible = true;
+        }
+        top_pts[i] = (x0 + x_rel, y0 + y_top);
+        bot_pts[i] = (x0 + x_rel, y0 + y_bot_bound);
+    }
+
+    if !any_visible {
+        return;
+    }
+
+    let mut builder = PathBuilder::fill();
+    builder.move_to(point(px(top_pts[0].0), px(top_pts[0].1)));
+    for &(px_x, px_y) in &top_pts[1..] {
+        builder.line_to(point(px(px_x), px(px_y)));
+    }
+    for &(px_x, px_y) in bot_pts.iter().rev() {
+        builder.line_to(point(px(px_x), px(px_y)));
+    }
+    builder.close();
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
 impl gpui::RenderOnce for SpicyLigerButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let icon_opt = glyph_to_lucide(self.label.as_ref());
@@ -332,22 +398,15 @@ impl gpui::RenderOnce for SpicyLigerButton {
         let rest_shadows = neumorphic_button_shadows(self.size, self.variant, palette, false);
         let active_shadows = neumorphic_button_shadows(self.size, self.variant, palette, true);
 
-        // GPUI's `.overflow_hidden()` uses an axis-aligned rectangular scissor clip that does not
-        // clip oversized child elements to `border-radius`. To keep all 4 rounded corners 100%
-        // hardware anti-aliased on any button width (including `.w(...)` and `.flex_1()`),
-        // the rising `:before` and `:after` wave layers stay within `left_0().right_0().bottom_0()`
-        // with `.rounded(px(radius))`, while an inset elliptical crest forms the rising dome arc.
         let before_t = (wave_t * 1.18).clamp(0.0, 1.0);
         let after_t = ((wave_t - 0.08) / 0.92).clamp(0.0, 1.0);
-        let before_h = (h * before_t).clamp(0.0, h);
-        let after_h = (h * after_t).clamp(0.0, h);
         let before_bg = mix_hsla(
             with_alpha(palette.fg_primary, 0.08),
-            with_alpha(wave_col, 0.48),
+            with_alpha(wave_col, 0.44),
             before_t,
         );
 
-        let effective_bg = if after_t >= 0.98 { wave_col } else { base_bg };
+        let effective_bg = if after_t >= 0.995 { wave_col } else { base_bg };
         let on_click = self.on_click;
         let hovered_for_cb = hovered_entity.clone();
 
@@ -355,6 +414,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
             .relative()
             .overflow_hidden()
             .h(px(h))
+            .when(is_single_char, |b| b.min_w(px(h)).w(px(h)))
             .px(px(px_pad))
             .rounded(px(radius))
             .bg(effective_bg)
@@ -379,57 +439,26 @@ impl gpui::RenderOnce for SpicyLigerButton {
             .active(move |s| s.text_color(active_fg).shadow(active_shadows.clone()))
             .on_click(move |ev, win, cx| on_click(ev, win, cx));
 
-        if wave_t > 0.002 && after_t < 0.98 {
-            if before_h > 0.5 {
-                let before_crest_h = h * 0.46 * (1.0 - before_t) * (before_t * 3.5).min(1.0);
-                btn = btn.child(
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .right(px(0.))
-                        .bottom(px(0.))
-                        .h(px(before_h))
-                        .rounded(px(radius))
-                        .bg(before_bg),
-                );
-                if before_crest_h > 1.0 {
-                    btn = btn.child(
-                        div()
-                            .absolute()
-                            .left(px(radius * 0.55))
-                            .right(px(radius * 0.55))
-                            .bottom(px((before_h - before_crest_h * 0.5).max(0.0)))
-                            .h(px(before_crest_h))
-                            .rounded(px(before_crest_h))
-                            .bg(before_bg),
-                    );
-                }
-            }
-            if after_h > 0.5 {
-                let after_crest_h = h * 0.54 * (1.0 - after_t) * (after_t * 3.8).min(1.0);
-                btn = btn.child(
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .right(px(0.))
-                        .bottom(px(0.))
-                        .h(px(after_h))
-                        .rounded(px(radius))
-                        .bg(wave_col),
-                );
-                if after_crest_h > 1.0 {
-                    btn = btn.child(
-                        div()
-                            .absolute()
-                            .left(px(radius * 0.55))
-                            .right(px(radius * 0.55))
-                            .bottom(px((after_h - after_crest_h * 0.5).max(0.0)))
-                            .h(px(after_crest_h))
-                            .rounded(px(after_crest_h))
-                            .bg(wave_col),
-                    );
-                }
-            }
+        if wave_t > 0.002 && after_t < 0.995 {
+            btn = btn.child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let x0 = f32::from(bounds.origin.x);
+                        let y0 = f32::from(bounds.origin.y);
+                        let bw = f32::from(bounds.size.width);
+                        let bh = f32::from(bounds.size.height);
+                        paint_clipped_wave_dome(
+                            x0, y0, bw, bh, radius, before_t, 0.50, before_bg, window,
+                        );
+                        paint_clipped_wave_dome(
+                            x0, y0, bw, bh, radius, after_t, 0.55, wave_col, window,
+                        );
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            );
         }
 
         let content = div()
@@ -503,6 +532,7 @@ pub fn disabled_pill_button(
     let base = div()
         .id(id)
         .h(px(h))
+        .when(is_single_char, |b| b.min_w(px(h)).w(px(h)))
         .px(px(px_pad))
         .rounded(px(radius))
         .bg(palette.bg_card)

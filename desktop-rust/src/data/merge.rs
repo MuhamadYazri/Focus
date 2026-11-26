@@ -260,6 +260,7 @@ impl SyncMergeEngine {
         let merged_settings = match incoming.settings {
             Some(mut remote_settings) if remote_settings.updated_at > local_settings.updated_at => {
                 remote_settings.is_dark_theme = local_settings.is_dark_theme;
+                remote_settings.always_on_top = local_settings.always_on_top;
                 remote_settings
             }
             _ => local_settings.clone(),
@@ -858,6 +859,7 @@ impl SyncMergeEngine {
         let mut base_settings = desktop_settings.clone();
         if let Some(mut a_set) = incoming.settings {
             a_set.is_dark_theme = desktop_settings.is_dark_theme;
+            a_set.always_on_top = desktop_settings.always_on_top;
             if !incoming_has_daily_goal {
                 a_set.daily_goal_hours = desktop_settings.daily_goal_hours;
             }

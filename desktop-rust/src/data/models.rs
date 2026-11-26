@@ -374,6 +374,8 @@ pub struct DesktopSettings {
     pub sound_volume: f32,
     #[serde(default, deserialize_with = "deserialize_flexible_bool")]
     pub is_dark_theme: bool,
+    #[serde(default, deserialize_with = "deserialize_flexible_bool")]
+    pub always_on_top: bool,
     #[serde(
         default = "default_daily_goal",
         deserialize_with = "deserialize_flexible_daily_goal"
@@ -396,6 +398,7 @@ impl Default for DesktopSettings {
             soundscape: "none".to_string(),
             sound_volume: 0.6,
             is_dark_theme: false,
+            always_on_top: false,
             daily_goal_hours: 4.0,
             updated_at: now_ms(),
         }

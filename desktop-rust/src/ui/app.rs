@@ -68,6 +68,7 @@ pub fn open_workspace_window(cx: &mut App) {
         m.last_workspace_size = active_bounds.size;
     });
     let saved_bounds = model.read(cx).last_workspace_bounds;
+    let initial_always_on_top = model.read(cx).cached_settings.always_on_top;
     let window_bounds = saved_bounds.unwrap_or(WindowBounds::Windowed(virtual_bounds));
     let opts = WindowOptions {
         window_bounds: Some(window_bounds),
@@ -84,6 +85,7 @@ pub fn open_workspace_window(cx: &mut App) {
     }) {
         let _ = handle.update(cx, |_, win, _| {
             set_x11_window_bounds(win, virtual_bounds);
+            set_x11_window_always_on_top(win, initial_always_on_top);
         });
         model.update(cx, |m, _| m.workspace_window = Some(handle));
     }
@@ -993,4 +995,118 @@ pub fn move_x11_window_to_monitor(window: &Window, bounds: Bounds<Pixels>, maxim
     if maximize {
         set_x11_window_maximized(window, true);
     }
+}
+
+/// Adds or removes `_NET_WM_STATE_ABOVE` (and `_NET_WM_STATE_STAYS_ON_TOP` for KDE/KWin) on X11
+/// at runtime via an EWMH `_NET_WM_STATE` `ClientMessage` to the root window.
+pub fn set_x11_window_always_on_top(window: &Window, always_on_top: bool) {
+    #[cfg(target_os = "linux")]
+    {
+        if let (Ok(wh), Ok(dh)) = (
+            HasWindowHandle::window_handle(window),
+            HasDisplayHandle::display_handle(window),
+        ) {
+            if let (RawWindowHandle::Xcb(xcb_win), RawDisplayHandle::Xcb(xcb_disp)) =
+                (wh.as_raw(), dh.as_raw())
+            {
+                if let Some(conn) = xcb_disp.connection {
+                    #[repr(C)]
+                    struct XcbInternAtomReply {
+                        response_type: u8,
+                        pad0: u8,
+                        sequence: u16,
+                        length: u32,
+                        atom: u32,
+                    }
+                    #[repr(C)]
+                    struct XcbClientMessageEvent {
+                        response_type: u8,
+                        format: u8,
+                        sequence: u16,
+                        window: u32,
+                        type_: u32,
+                        data: [u32; 5],
+                    }
+                    #[link(name = "xcb")]
+                    extern "C" {
+                        fn xcb_intern_atom(
+                            c: *mut std::ffi::c_void,
+                            only_if_exists: u8,
+                            name_len: u16,
+                            name: *const u8,
+                        ) -> x11_randr::XcbCookie;
+                        fn xcb_intern_atom_reply(
+                            c: *mut std::ffi::c_void,
+                            cookie: x11_randr::XcbCookie,
+                            e: *mut *mut std::ffi::c_void,
+                        ) -> *mut XcbInternAtomReply;
+                        fn xcb_send_event(
+                            c: *mut std::ffi::c_void,
+                            propagate: u8,
+                            destination: u32,
+                            event_mask: u32,
+                            event: *const std::ffi::c_void,
+                        ) -> u32;
+                    }
+                    unsafe fn intern_atom(conn: *mut std::ffi::c_void, name: &[u8]) -> Option<u32> {
+                        let cookie = xcb_intern_atom(conn, 0, name.len() as u16, name.as_ptr());
+                        let reply = xcb_intern_atom_reply(conn, cookie, std::ptr::null_mut());
+                        if reply.is_null() {
+                            return None;
+                        }
+                        let atom = (*reply).atom;
+                        x11_randr::free(reply.cast());
+                        (atom != 0).then_some(atom)
+                    }
+                    unsafe {
+                        let Some((root, _)) =
+                            x11_randr::screen_root_and_width(conn.as_ptr(), xcb_disp.screen)
+                        else {
+                            return;
+                        };
+                        let Some(wm_state) = intern_atom(conn.as_ptr(), b"_NET_WM_STATE") else {
+                            return;
+                        };
+                        let Some(above_atom) = intern_atom(conn.as_ptr(), b"_NET_WM_STATE_ABOVE")
+                        else {
+                            return;
+                        };
+                        let stays_on_top_atom =
+                            intern_atom(conn.as_ptr(), b"_NET_WM_STATE_STAYS_ON_TOP").unwrap_or(0);
+                        let mut ev = [0u8; 32];
+                        let msg = XcbClientMessageEvent {
+                            response_type: 33, // XCB_CLIENT_MESSAGE
+                            format: 32,
+                            sequence: 0,
+                            window: xcb_win.window.get(),
+                            type_: wm_state,
+                            data: [
+                                u32::from(always_on_top),
+                                above_atom,
+                                stays_on_top_atom,
+                                1,
+                                0,
+                            ],
+                        };
+                        std::ptr::copy_nonoverlapping(
+                            (&msg as *const XcbClientMessageEvent).cast::<u8>(),
+                            ev.as_mut_ptr(),
+                            std::mem::size_of::<XcbClientMessageEvent>(),
+                        );
+                        // XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY (1<<19) | SUBSTRUCTURE_REDIRECT (1<<20)
+                        xcb_send_event(
+                            conn.as_ptr(),
+                            0,
+                            root,
+                            (1 << 19) | (1 << 20),
+                            ev.as_ptr().cast(),
+                        );
+                        x11_randr::xcb_flush(conn.as_ptr());
+                    }
+                    return;
+                }
+            }
+        }
+    }
+    let _ = (window, always_on_top);
 }

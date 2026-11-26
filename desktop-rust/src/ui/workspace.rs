@@ -52,6 +52,7 @@ pub struct WorkspaceView {
     active_monitor: Option<gpui::Bounds<gpui::Pixels>>,
     virtual_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     last_morph_t: f32,
+    last_always_on_top: Option<bool>,
 }
 
 impl WorkspaceView {
@@ -81,6 +82,7 @@ impl WorkspaceView {
             active_monitor: None,
             virtual_bounds: None,
             last_morph_t: 1.0,
+            last_always_on_top: None,
         }
     }
 
@@ -143,6 +145,7 @@ impl Render for WorkspaceView {
             cur_tab,
             switch_gen,
             is_dark,
+            always_on_top,
             strict_running,
             active_modal,
             active_toast,
@@ -165,6 +168,7 @@ impl Render for WorkspaceView {
                 m.current_tab,
                 m.tab_switch_gen,
                 m.cached_settings.is_dark_theme,
+                m.cached_settings.always_on_top,
                 m.cached_settings.strict_mode && m.timer_state.is_running,
                 m.active_modal.clone(),
                 m.active_toast.clone(),
@@ -179,6 +183,11 @@ impl Render for WorkspaceView {
                 m.last_workspace_size,
             )
         };
+
+        if self.last_always_on_top != Some(always_on_top) {
+            self.last_always_on_top = Some(always_on_top);
+            crate::ui::app::set_x11_window_always_on_top(window, always_on_top);
+        }
 
         let title = if is_running || time_left > 0 {
             let ctx_name = active_title.as_deref().unwrap_or("Focus");

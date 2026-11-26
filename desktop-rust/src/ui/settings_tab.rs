@@ -801,6 +801,7 @@ pub fn render_settings_tab(
     let m_sw2 = model.clone();
     let m_sw3 = model.clone();
     let m_sw4 = model.clone();
+    let m_sw5 = model.clone();
 
     let automation_card = v_flex()
         .when(!stack_vertical, |c| c.flex_grow(0.44).flex_basis(px(0.)))
@@ -880,6 +881,27 @@ pub fn render_settings_tab(
                     },
                 ))
                 .child(render_switch_row(
+                    "sw-always-on-top",
+                    "Always on top",
+                    settings.always_on_top,
+                    true,
+                    compact_h,
+                    palette,
+                    window,
+                    cx,
+                    move |next, _, win, cx| {
+                        crate::ui::app::set_x11_window_always_on_top(win, next);
+                        m_sw4.update(cx, |m, cx| {
+                            m.apply_settings_change(
+                                false,
+                                false,
+                                move |s| s.always_on_top = next,
+                                cx,
+                            );
+                        });
+                    },
+                ))
+                .child(render_switch_row(
                     "sw-dark",
                     "Dark mode",
                     settings.is_dark_theme,
@@ -889,7 +911,7 @@ pub fn render_settings_tab(
                     window,
                     cx,
                     move |next, _, _, cx| {
-                        m_sw4.update(cx, |m, cx| {
+                        m_sw5.update(cx, |m, cx| {
                             m.apply_settings_change(
                                 false,
                                 false,

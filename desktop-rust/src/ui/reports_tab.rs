@@ -979,24 +979,44 @@ pub fn render_reports_tab(
                 .child(report.period_summary_subtitle.clone()),
         );
 
+    let show_reset_today = period != ReportPeriod::All && offset < 0;
+    let reset_target = if show_reset_today { 1.0_f32 } else { 0.0_f32 };
+    let reset_t = spring(
+        "rep-reset-today-open",
+        reset_target,
+        Spring::new(Duration::from_millis(220)).with_damping(0.86),
+        window,
+        cx,
+    )
+    .clamp(0.0, 1.0);
+    if (reset_t - reset_target).abs() > 0.005 {
+        window.request_animation_frame();
+    }
+
     let nav_arrows = h_flex()
         .gap(px(4.))
         .items_center()
-        .when(period != ReportPeriod::All && offset < 0, |row| {
+        .when(show_reset_today || reset_t > 0.01, |row| {
             row.child(
-                pill_button(
-                    "rep-reset-today",
-                    reset_label,
-                    ButtonVariant::Secondary,
-                    ButtonSize::Sm,
-                    palette,
-                    move |_, _, cx| {
-                        m_reset.update(cx, |m, cx| m.reset_report_offset(cx));
-                    },
-                )
-                .h(px(32.))
-                .mr(px(4.))
-                .rounded(px(8.)),
+                div()
+                    .relative()
+                    .top(px((1.0 - reset_t) * -5.0))
+                    .mr(px(4.0 * reset_t))
+                    .opacity(reset_t)
+                    .child(
+                        pill_button(
+                            "rep-reset-today",
+                            reset_label,
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                            palette,
+                            move |_, _, cx| {
+                                m_reset.update(cx, |m, cx| m.reset_report_offset(cx));
+                            },
+                        )
+                        .h(px(32.))
+                        .rounded(px(8.)),
+                    ),
             )
         })
         .when(period != ReportPeriod::All, |r| {
@@ -1337,11 +1357,7 @@ pub fn render_reports_tab(
                                 .min_w(px(0.))
                                 .truncate()
                                 .text_size(px(11.))
-                                .text_color(if hover_cell.is_some() {
-                                    palette.fg_primary
-                                } else {
-                                    palette.fg_muted
-                                })
+                                .text_color(palette.fg_muted)
                                 .child(heat_subtitle),
                         ),
                 )
@@ -1370,11 +1386,7 @@ pub fn render_reports_tab(
                             div()
                                 .truncate()
                                 .text_size(px(11.))
-                                .text_color(if hover_cell.is_some() {
-                                    palette.fg_primary
-                                } else {
-                                    palette.fg_muted
-                                })
+                                .text_color(palette.fg_muted)
                                 .child(heat_subtitle),
                         ),
                 )

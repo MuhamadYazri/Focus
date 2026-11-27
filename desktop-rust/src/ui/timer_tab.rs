@@ -278,6 +278,7 @@ pub fn render_timer_tab(
                                     });
                                 })
                                 .on_click(move |_, win, cx| {
+                                    cx.stop_propagation();
                                     let next_open =
                                         !model_menu_toggle.read(cx).timer_task_menu_open;
                                     if next_open {
@@ -643,10 +644,12 @@ pub fn render_timer_tab(
                 window.request_animation_frame();
             }
 
+            let drop_clamped = drop_t.clamp(0.0, 1.0);
             let mut any_row_animating = false;
             let mut stagger_for = |row_idx: usize| -> (f32, f32) {
+                let close_dx = (1.0 - drop_clamped) * 6.0;
                 if !query_empty {
-                    return (0.0, 1.0);
+                    return (close_dx, drop_clamped);
                 }
                 let denom = (total_rows.max(10)) as f32;
                 let delay_s = (row_idx as f32) * 0.033 * (10.0 / denom).sqrt();
@@ -655,7 +658,10 @@ pub fn render_timer_tab(
                     any_row_animating = true;
                 }
                 let eased = 1.0 - (1.0 - raw).powi(3);
-                (10.0 * (1.0 - eased), eased)
+                (
+                    10.0 * (1.0 - eased) + close_dx,
+                    (eased * drop_clamped).clamp(0.0, 1.0),
+                )
             };
 
             let mut rows_inner = v_flex().relative().w_full().gap(px(8.));
@@ -867,7 +873,7 @@ pub fn render_timer_tab(
                             .top(px(4.0 + hl_idx * 44.0))
                             .h(px(36.))
                             .rounded(px(8.))
-                            .bg(with_alpha(palette.bg_muted, 0.92)),
+                            .bg(with_alpha(palette.bg_muted, 0.92 * drop_clamped)),
                     )
                 })
                 .child(rows_inner);
@@ -888,25 +894,46 @@ pub fn render_timer_tab(
                 28.0,
             );
 
+            let clear_target = if !query_empty { 1.0_f32 } else { 0.0_f32 };
+            let clear_t = spring(
+                "timer-cb-clear-open",
+                clear_target,
+                Spring::new(Duration::from_millis(160)).with_damping(0.88),
+                window,
+                cx,
+            )
+            .clamp(0.0, 1.0);
+            if (clear_t - clear_target).abs() > 0.005 {
+                window.request_animation_frame();
+            }
+
             let search_clear_ent = combobox_search.clone();
             let m_backdrop = model.clone();
-            this.child(div().id("timer-cb-backdrop").absolute().inset_0().on_click(
-                move |_, _, cx| {
-                    m_backdrop.update(cx, |m, cx| m.set_timer_task_menu_open(false, cx));
-                },
-            ))
+            this.when(menu_open, |el| {
+                el.child(
+                    div()
+                        .id("timer-cb-backdrop")
+                        .occlude()
+                        .absolute()
+                        .inset_0()
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            m_backdrop.update(cx, |m, cx| m.set_timer_task_menu_open(false, cx));
+                        }),
+                )
+            })
             .child(
                 liquid_glass_card(palette, 12.0)
                     .occlude()
                     .absolute()
                     .left(px(pad_x))
                     .top(px(
-                        (if compact_h { 62. } else { 68. }) + (1.0 - drop_t) * -8.0
+                        (if compact_h { 62. } else { 68. }) - (1.0 - drop_clamped) * 10.0
                     ))
                     .w(px(332.))
                     .p(px(8.))
                     .gap(px(6.))
-                    .opacity(drop_t.clamp(0.0, 1.0))
+                    .opacity(drop_clamped)
                     .child(
                         h_flex()
                             .w_full()
@@ -927,18 +954,21 @@ pub fn render_timer_tab(
                                     .text_color(palette.fg_primary)
                                     .child(Input::new(combobox_search)),
                             )
-                            .when(!query_empty, |bar| {
+                            .when(!query_empty || clear_t > 0.01, |bar| {
                                 bar.child(
                                     div()
                                         .id("timer-cb-clear")
-                                        .w(px(20.))
+                                        .w(px(20.0 * clear_t))
                                         .h(px(20.))
+                                        .overflow_hidden()
                                         .rounded(px(4.))
                                         .flex()
                                         .items_center()
                                         .justify_center()
+                                        .opacity(clear_t)
                                         .cursor_pointer()
                                         .hover(|s| s.bg(palette.bg_muted))
+                                        .active(|s| s.opacity(0.76))
                                         .on_click(move |_, win, cx| {
                                             search_clear_ent.update(cx, |s, cx| {
                                                 s.set_value("", win, cx);

@@ -321,10 +321,11 @@ impl gpui::RenderOnce for SpicyLigerButton {
         let hovered_entity = window.use_keyed_state(hover_state_id, cx, |_, _| false);
         let is_hovered = *hovered_entity.read(cx);
 
+        let wave_target = if is_hovered { 1.0_f32 } else { 0.0_f32 };
         let wave_spring_id = SharedString::from(format!("{:?}-spicy-wave", self.id));
         let wave_t = spring(
             wave_spring_id,
-            if is_hovered { 1.0_f32 } else { 0.0_f32 },
+            wave_target,
             Spring::new(Duration::from_millis(280)).with_damping(0.90),
             window,
             cx,
@@ -332,66 +333,85 @@ impl gpui::RenderOnce for SpicyLigerButton {
         .clamp(0.0, 1.0);
         let norm_t = (wave_t / 0.97).clamp(0.0, 1.0);
 
+        let is_primary = matches!(self.variant, ButtonVariant::Primary);
+        let is_primary_or_sec = matches!(
+            self.variant,
+            ButtonVariant::Primary | ButtonVariant::Secondary
+        );
+        let sel_target = if is_primary { 1.0_f32 } else { 0.0_f32 };
+        let sel_spring_id = SharedString::from(format!("{:?}-spicy-sel", self.id));
+        let sel_t = spring(
+            sel_spring_id,
+            sel_target,
+            Spring::new(Duration::from_millis(260)).with_damping(0.88),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+        if (wave_t - wave_target).abs() > 0.005 || (sel_t - sel_target).abs() > 0.005 {
+            window.request_animation_frame();
+        }
+        let sel_norm_t = (sel_t / 0.97).clamp(0.0, 1.0);
+        let sel_before_t = (sel_norm_t * 1.14).clamp(0.0, 1.0);
+        let sel_after_t = ((sel_norm_t - 0.05) / 0.95).clamp(0.0, 1.0);
+
         let palette = self.palette;
-        let (base_bg, base_fg, base_border, wave_col, hover_fg, hover_border) = match self.variant {
-            ButtonVariant::Primary => {
-                let wave = if palette.is_dark {
-                    rgba_u8(214, 122, 46, 255)
-                } else {
-                    rgba_u8(200, 109, 30, 255)
-                };
-                (
-                    palette.primary,
-                    palette.primary_fg,
-                    palette.primary,
-                    wave,
-                    rgba_u8(255, 255, 255, 255),
-                    wave,
-                )
-            }
-            ButtonVariant::Secondary => {
-                // Distinct hover wave color so hovered Secondary chips remain clearly
-                // distinguishable from selected Primary chips while delivering the rising wave fill
-                let (sec_wave, sec_hover_fg) = if palette.is_dark {
-                    (rgba_u8(62, 57, 51, 255), palette.fg_primary)
-                } else {
-                    (rgba_u8(74, 68, 61, 255), rgba_u8(250, 248, 244, 255))
-                };
-                (
-                    palette.bg_card,
+        let (base_bg, base_fg, base_border, wave_col, hover_fg, hover_border) = if is_primary_or_sec
+        {
+            let pri_wave = if palette.is_dark {
+                rgba_u8(214, 122, 46, 255)
+            } else {
+                rgba_u8(200, 109, 30, 255)
+            };
+            let (sec_wave, sec_hover_fg) = if palette.is_dark {
+                (rgba_u8(62, 57, 51, 255), palette.fg_primary)
+            } else {
+                (rgba_u8(74, 68, 61, 255), rgba_u8(250, 248, 244, 255))
+            };
+            let bg = mix_rgb(
+                palette.bg_card,
+                palette.primary,
+                ((sel_after_t - 0.85) / 0.15).clamp(0.0, 1.0),
+            );
+            let fg = mix_rgb(
+                palette.fg_primary,
+                palette.primary_fg,
+                ((sel_norm_t - 0.15) / 0.65).clamp(0.0, 1.0),
+            );
+            let border = mix_rgb(palette.border, palette.primary, sel_norm_t);
+            let wave = mix_rgb(sec_wave, pri_wave, sel_norm_t);
+            let h_fg = mix_rgb(sec_hover_fg, rgba_u8(255, 255, 255, 255), sel_norm_t);
+            (bg, fg, border, wave, h_fg, wave)
+        } else {
+            match self.variant {
+                ButtonVariant::Ghost => (
+                    hsla(0., 0., 0., 0.),
+                    palette.fg_secondary,
+                    hsla(0., 0., 0., 0.),
+                    palette.fill_secondary,
                     palette.fg_primary,
                     palette.border,
-                    sec_wave,
-                    sec_hover_fg,
-                    sec_wave,
-                )
-            }
-            ButtonVariant::Ghost => (
-                hsla(0., 0., 0., 0.),
-                palette.fg_secondary,
-                hsla(0., 0., 0., 0.),
-                palette.fill_secondary,
-                palette.fg_primary,
-                palette.border,
-            ),
-            ButtonVariant::Destructive => (
-                palette.bg_card,
-                palette.destructive,
-                palette.border,
-                palette.destructive,
-                rgba_u8(255, 255, 255, 255),
-                palette.destructive,
-            ),
-            ButtonVariant::DangerFilled => {
-                let dark_red = rgba_u8(152, 48, 30, 255);
-                (
+                ),
+                ButtonVariant::Destructive => (
+                    palette.bg_card,
+                    palette.destructive,
+                    palette.border,
                     palette.destructive,
                     rgba_u8(255, 255, 255, 255),
                     palette.destructive,
-                    dark_red,
-                    rgba_u8(255, 255, 255, 255),
-                    dark_red,
-                )
+                ),
+                ButtonVariant::DangerFilled => {
+                    let dark_red = rgba_u8(152, 48, 30, 255);
+                    (
+                        palette.destructive,
+                        rgba_u8(255, 255, 255, 255),
+                        palette.destructive,
+                        dark_red,
+                        rgba_u8(255, 255, 255, 255),
+                        dark_red,
+                    )
+                }
+                ButtonVariant::Primary | ButtonVariant::Secondary => unreachable!(),
             }
         };
 
@@ -412,6 +432,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
         let effective_bg = mix_rgb(base_bg, wave_col, ((after_t - 0.85) / 0.15).clamp(0.0, 1.0));
         let on_click = self.on_click;
         let hovered_for_cb = hovered_entity.clone();
+        let hovered_for_click = hovered_entity;
 
         let mut btn = Button::new(self.id)
             .relative()
@@ -438,9 +459,16 @@ impl gpui::RenderOnce for SpicyLigerButton {
                 });
             })
             .active(move |s| s.text_color(active_fg).shadow(active_shadows.clone()))
-            .on_click(move |ev, win, cx| on_click(ev, win, cx));
+            .on_click(move |ev, win, cx| {
+                hovered_for_click.update(cx, |v, _| *v = false);
+                on_click(ev, win, cx);
+            });
 
-        if before_t > 0.001 && after_t < 0.999 {
+        let show_sel_wave = is_primary_or_sec && sel_before_t > 0.001 && sel_after_t < 0.999;
+        let show_hov_wave = before_t > 0.001 && after_t < 0.999;
+        if show_sel_wave || show_hov_wave {
+            let sel_before_col = with_alpha(palette.primary, 0.38);
+            let sel_after_col = palette.primary;
             btn = btn.child(
                 canvas(
                     |_, _, _| {},
@@ -449,12 +477,38 @@ impl gpui::RenderOnce for SpicyLigerButton {
                         let y0 = f32::from(bounds.origin.y);
                         let bw = f32::from(bounds.size.width);
                         let bh = f32::from(bounds.size.height);
-                        paint_clipped_wave_dome(
-                            x0, y0, bw, bh, radius, before_t, 0.50, before_bg, window,
-                        );
-                        paint_clipped_wave_dome(
-                            x0, y0, bw, bh, radius, after_t, 0.55, wave_col, window,
-                        );
+                        if show_sel_wave {
+                            paint_clipped_wave_dome(
+                                x0,
+                                y0,
+                                bw,
+                                bh,
+                                radius,
+                                sel_before_t,
+                                0.50,
+                                sel_before_col,
+                                window,
+                            );
+                            paint_clipped_wave_dome(
+                                x0,
+                                y0,
+                                bw,
+                                bh,
+                                radius,
+                                sel_after_t,
+                                0.55,
+                                sel_after_col,
+                                window,
+                            );
+                        }
+                        if show_hov_wave {
+                            paint_clipped_wave_dome(
+                                x0, y0, bw, bh, radius, before_t, 0.50, before_bg, window,
+                            );
+                            paint_clipped_wave_dome(
+                                x0, y0, bw, bh, radius, after_t, 0.55, wave_col, window,
+                            );
+                        }
                     },
                 )
                 .absolute()

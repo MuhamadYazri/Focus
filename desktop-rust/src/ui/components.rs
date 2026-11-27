@@ -190,7 +190,16 @@ pub fn neumorphic_button_shadows(
     } else {
         1.0_f32
     };
-    let (dark_shadow, light_shadow) = if palette.is_dark {
+    let (dark_shadow, light_shadow) = if inset
+        && matches!(
+            variant,
+            ButtonVariant::Primary | ButtonVariant::DangerFilled
+        ) {
+        (
+            rgba_u8(0, 0, 0, (150.0 * sm_scale) as u8),
+            rgba_u8(255, 255, 255, (28.0 * sm_scale) as u8),
+        )
+    } else if palette.is_dark {
         (
             rgba_u8(6, 5, 5, (180.0 * sm_scale) as u8),
             rgba_u8(48, 44, 40, (120.0 * sm_scale) as u8),
@@ -379,8 +388,13 @@ impl gpui::RenderOnce for SpicyLigerButton {
                 ((sel_norm_t - 0.15) / 0.65).clamp(0.0, 1.0),
             );
             let border = mix_rgb(palette.border, palette.primary, sel_norm_t);
-            let wave = mix_rgb(sec_wave, pri_wave, sel_norm_t);
-            let h_fg = mix_rgb(sec_hover_fg, rgba_u8(255, 255, 255, 255), sel_norm_t);
+            let use_pri_hover = is_hovered && sel_t > 0.85;
+            let wave = if use_pri_hover { pri_wave } else { sec_wave };
+            let h_fg = if use_pri_hover {
+                rgba_u8(255, 255, 255, 255)
+            } else {
+                sec_hover_fg
+            };
             (bg, fg, border, wave, h_fg, wave)
         } else {
             match self.variant {
@@ -469,6 +483,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
         if show_sel_wave || show_hov_wave {
             let sel_before_col = with_alpha(palette.primary, 0.38);
             let sel_after_col = palette.primary;
+            let paint_hov_under_sel = is_primary && !is_hovered;
             btn = btn.child(
                 canvas(
                     |_, _, _| {},
@@ -477,6 +492,14 @@ impl gpui::RenderOnce for SpicyLigerButton {
                         let y0 = f32::from(bounds.origin.y);
                         let bw = f32::from(bounds.size.width);
                         let bh = f32::from(bounds.size.height);
+                        if paint_hov_under_sel && show_hov_wave {
+                            paint_clipped_wave_dome(
+                                x0, y0, bw, bh, radius, before_t, 0.50, before_bg, window,
+                            );
+                            paint_clipped_wave_dome(
+                                x0, y0, bw, bh, radius, after_t, 0.55, wave_col, window,
+                            );
+                        }
                         if show_sel_wave {
                             paint_clipped_wave_dome(
                                 x0,
@@ -501,7 +524,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
                                 window,
                             );
                         }
-                        if show_hov_wave {
+                        if !paint_hov_under_sel && show_hov_wave {
                             paint_clipped_wave_dome(
                                 x0, y0, bw, bh, radius, before_t, 0.50, before_bg, window,
                             );

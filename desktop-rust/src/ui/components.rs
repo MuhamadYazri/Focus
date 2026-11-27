@@ -153,6 +153,14 @@ pub fn mix_rgb(a: gpui::Hsla, b: gpui::Hsla, t: f32) -> gpui::Hsla {
     })
 }
 
+pub fn tactile_3d_lip_height(size: ButtonSize) -> f32 {
+    match size {
+        ButtonSize::Sm => 2.5_f32,
+        ButtonSize::Default => 3.0_f32,
+        ButtonSize::Lg => 4.0_f32,
+    }
+}
+
 pub fn neumorphic_button_shadows(
     size: ButtonSize,
     variant: ButtonVariant,
@@ -160,68 +168,66 @@ pub fn neumorphic_button_shadows(
     inset: bool,
     is_dark_surface: bool,
 ) -> Vec<BoxShadow> {
-    if matches!(variant, ButtonVariant::Ghost) && !inset {
+    if matches!(variant, ButtonVariant::Ghost) {
         return Vec::new();
     }
-    let (d, blur) = match size {
-        ButtonSize::Sm => {
-            if inset {
-                (1.2_f32, 3.0_f32)
-            } else {
-                (1.5_f32, 3.5_f32)
-            }
+    let lip_h = tactile_3d_lip_height(size);
+    let active_lip_h = if inset { 1.0_f32 } else { lip_h };
+    let lip_color = if is_dark_surface {
+        if palette.is_dark && matches!(variant, ButtonVariant::Primary) {
+            rgba_u8(184, 176, 163, 255) // #B8B0A3
+        } else if matches!(variant, ButtonVariant::DangerFilled) {
+            rgba_u8(122, 36, 23, 255) // #7A2417
+        } else if palette.is_dark {
+            rgba_u8(16, 15, 13, 255) // #100F0D
+        } else {
+            rgba_u8(8, 7, 6, 255) // #080706
         }
-        ButtonSize::Default => {
-            if inset {
-                (1.8_f32, 3.5_f32)
-            } else {
-                (2.5_f32, 6.0_f32)
-            }
-        }
-        ButtonSize::Lg => {
-            if inset {
-                (2.5_f32, 5.0_f32)
-            } else {
-                (3.5_f32, 9.0_f32)
-            }
-        }
-    };
-    let sm_scale = if matches!(size, ButtonSize::Sm) {
-        0.65_f32
-    } else {
-        1.0_f32
-    };
-    let (dark_shadow, light_shadow) = if inset && is_dark_surface {
-        (
-            rgba_u8(0, 0, 0, (125.0 * sm_scale) as u8),
-            rgba_u8(255, 255, 255, (18.0 * sm_scale) as u8),
-        )
     } else if palette.is_dark {
-        (
-            rgba_u8(6, 5, 5, (180.0 * sm_scale) as u8),
-            rgba_u8(48, 44, 40, (120.0 * sm_scale) as u8),
-        )
+        rgba_u8(16, 15, 13, 255) // #100F0D
     } else {
-        // Warm Archival Stone adapted from #c5c5c5 / #ffffff
-        (
-            rgba_u8(194, 187, 176, (185.0 * sm_scale) as u8),
-            rgba_u8(255, 253, 249, (220.0 * sm_scale) as u8),
-        )
+        rgba_u8(207, 200, 188, 255) // #CFC8BC
+    };
+    let top_rim_col = if is_dark_surface {
+        rgba_u8(255, 255, 255, 48)
+    } else {
+        rgba_u8(255, 255, 255, 210)
+    };
+    let ambient_alpha = if inset {
+        if palette.is_dark {
+            40
+        } else {
+            14
+        }
+    } else if palette.is_dark {
+        90
+    } else {
+        28
     };
     vec![
+        // Layer 1: Hard-edge 3D bottom keycap lip
         BoxShadow {
-            color: dark_shadow,
-            offset: point(px(d), px(d)),
-            blur_radius: px(blur),
+            color: lip_color,
+            offset: point(px(0.), px(active_lip_h)),
+            blur_radius: px(0.),
             spread_radius: px(0.),
-            inset,
+            inset: false,
         },
+        // Layer 2: Soft ambient drop shadow underneath the lip
         BoxShadow {
-            color: light_shadow,
-            offset: point(px(-d), px(-d)),
-            blur_radius: px(blur),
+            color: rgba_u8(0, 0, 0, ambient_alpha),
+            offset: point(px(0.), px(active_lip_h + 2.0)),
+            blur_radius: px(if inset { 3.0 } else { 6.0 }),
             spread_radius: px(0.),
-            inset,
+            inset: false,
+        },
+        // Layer 3: Crisp 1px top inner specular rim highlight
+        BoxShadow {
+            color: top_rim_col,
+            offset: point(px(0.), px(1.0)),
+            blur_radius: px(0.),
+            spread_radius: px(0.),
+            inset: true,
         },
     ]
 }
@@ -463,6 +469,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
         let hovered_for_cb = hovered_entity.clone();
         let hovered_for_click = hovered_entity;
 
+        let press_dy = (tactile_3d_lip_height(self.size) - 1.0).max(0.0);
         let mut btn = Button::new(self.id)
             .relative()
             .overflow_hidden()
@@ -487,7 +494,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
                     }
                 });
             })
-            .active(move |s| s.shadow(active_shadows.clone()))
+            .active(move |s| s.top(px(press_dy)).shadow(active_shadows.clone()))
             .on_click(move |ev, win, cx| {
                 hovered_for_click.update(cx, |v, _| *v = false);
                 on_click(ev, win, cx);
@@ -764,7 +771,27 @@ pub fn segmented_pills(
                 .w(px(item_width))
                 .h(px(height - pad * 2.0))
                 .rounded(px(6.))
-                .bg(palette.primary),
+                .bg(palette.primary)
+                .shadow(vec![
+                    BoxShadow {
+                        color: if palette.is_dark {
+                            rgba_u8(184, 176, 163, 255)
+                        } else {
+                            rgba_u8(8, 7, 6, 255)
+                        },
+                        offset: point(px(0.), px(2.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    },
+                    BoxShadow {
+                        color: rgba_u8(255, 255, 255, 48),
+                        offset: point(px(0.), px(1.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(0.),
+                        inset: true,
+                    },
+                ]),
         )
         .child(row)
 }

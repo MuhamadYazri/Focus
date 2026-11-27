@@ -736,7 +736,23 @@ impl Render for WorkspaceView {
                             .w(px(pill_w))
                             .h(px(pill_h))
                             .rounded(px(pill_h * 0.5))
-                            .bg(active_pill_bg),
+                            .bg(active_pill_bg)
+                            .shadow(vec![
+                                BoxShadow {
+                                    color: rgba_u8(142, 72, 14, 255), // #8E480E
+                                    offset: point(px(0.), px(2.)),
+                                    blur_radius: px(0.),
+                                    spread_radius: px(0.),
+                                    inset: false,
+                                },
+                                BoxShadow {
+                                    color: rgba_u8(255, 255, 255, 64),
+                                    offset: point(px(0.), px(1.)),
+                                    blur_radius: px(0.),
+                                    spread_radius: px(0.),
+                                    inset: true,
+                                },
+                            ]),
                     )
                     .children(tabs_meta.into_iter().enumerate().map(|(idx, (lbl, tb))| {
                         let m_t = self.model.clone();

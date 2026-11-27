@@ -141,14 +141,16 @@ impl gpui::Styled for SpicyLigerButton {
     }
 }
 
-fn mix_hsla(a: gpui::Hsla, b: gpui::Hsla, t: f32) -> gpui::Hsla {
+fn mix_rgb(a: gpui::Hsla, b: gpui::Hsla, t: f32) -> gpui::Hsla {
     let t = t.clamp(0.0, 1.0);
-    hsla(
-        a.h + (b.h - a.h) * t,
-        a.s + (b.s - a.s) * t,
-        a.l + (b.l - a.l) * t,
-        a.a + (b.a - a.a) * t,
-    )
+    let ra = gpui::Rgba::from(a);
+    let rb = gpui::Rgba::from(b);
+    gpui::Hsla::from(gpui::Rgba {
+        r: ra.r + (rb.r - ra.r) * t,
+        g: ra.g + (rb.g - ra.g) * t,
+        b: ra.b + (rb.b - ra.b) * t,
+        a: ra.a + (rb.a - ra.a) * t,
+    })
 }
 
 pub fn neumorphic_button_shadows(
@@ -230,12 +232,12 @@ fn paint_clipped_wave_dome(
     color: gpui::Hsla,
     window: &mut Window,
 ) {
-    if t <= 0.002 || w <= 1.0 || h <= 1.0 {
+    if t <= 0.001 || w <= 1.0 || h <= 1.0 {
         return;
     }
-    let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
-    let dome_h = h * 0.48;
-    let span_x = (w * 0.82).max(1.0);
+    let r = (radius - 0.25).min(w * 0.5).min(h * 0.5).max(0.0);
+    let dome_h = h * 0.44;
+    let span_x = (w * 0.78).max(1.0);
     let center_x = w * center_frac;
     const STEPS: usize = 32;
     let mut top_pts: [(f32, f32); STEPS + 1] = [(0.0, 0.0); STEPS + 1];
@@ -257,9 +259,9 @@ fn paint_clipped_wave_dome(
 
         let u = ((x_rel - center_x) / span_x).clamp(-1.0, 1.0);
         let arch = 1.0 - u * u;
-        let raw_y = (h + dome_h) * (1.0 - t) - dome_h * arch;
+        let raw_y = h * (1.0 - t) + dome_h * (1.0 - t) * (1.0 - arch) - dome_h * t * arch;
         let y_top = raw_y.clamp(y_top_bound, y_bot_bound);
-        if y_bot_bound - y_top > 0.15 {
+        if y_bot_bound - y_top > 0.10 {
             any_visible = true;
         }
         top_pts[i] = (x0 + x_rel, y0 + y_top);
@@ -323,11 +325,12 @@ impl gpui::RenderOnce for SpicyLigerButton {
         let wave_t = spring(
             wave_spring_id,
             if is_hovered { 1.0_f32 } else { 0.0_f32 },
-            Spring::new(Duration::from_millis(420)).with_damping(0.84),
+            Spring::new(Duration::from_millis(280)).with_damping(0.90),
             window,
             cx,
         )
         .clamp(0.0, 1.0);
+        let norm_t = (wave_t / 0.97).clamp(0.0, 1.0);
 
         let palette = self.palette;
         let (base_bg, base_fg, base_border, wave_col, hover_fg, hover_border) = match self.variant {
@@ -392,21 +395,21 @@ impl gpui::RenderOnce for SpicyLigerButton {
             }
         };
 
-        let fg = mix_hsla(base_fg, hover_fg, (wave_t * 1.25).clamp(0.0, 1.0));
-        let border_col = mix_hsla(base_border, hover_border, wave_t);
-        let active_fg = mix_hsla(fg, palette.fg_muted, 0.45);
+        let fg = mix_rgb(base_fg, hover_fg, ((norm_t - 0.15) / 0.65).clamp(0.0, 1.0));
+        let border_col = mix_rgb(base_border, hover_border, norm_t);
+        let active_fg = mix_rgb(fg, palette.fg_muted, 0.45);
         let rest_shadows = neumorphic_button_shadows(self.size, self.variant, palette, false);
         let active_shadows = neumorphic_button_shadows(self.size, self.variant, palette, true);
 
-        let before_t = (wave_t * 1.18).clamp(0.0, 1.0);
-        let after_t = ((wave_t - 0.08) / 0.92).clamp(0.0, 1.0);
-        let before_bg = mix_hsla(
+        let before_t = (norm_t * 1.16).clamp(0.0, 1.0);
+        let after_t = ((norm_t - 0.06) / 0.94).clamp(0.0, 1.0);
+        let before_bg = mix_rgb(
             with_alpha(palette.fg_primary, 0.08),
             with_alpha(wave_col, 0.44),
             before_t,
         );
 
-        let effective_bg = if after_t >= 0.995 { wave_col } else { base_bg };
+        let effective_bg = mix_rgb(base_bg, wave_col, ((after_t - 0.85) / 0.15).clamp(0.0, 1.0));
         let on_click = self.on_click;
         let hovered_for_cb = hovered_entity.clone();
 
@@ -418,8 +421,6 @@ impl gpui::RenderOnce for SpicyLigerButton {
             .px(px(px_pad))
             .rounded(px(radius))
             .bg(effective_bg)
-            .border_1()
-            .border_color(border_col)
             .shadow(rest_shadows)
             .text_color(fg)
             .text_size(px(font_sz))
@@ -439,7 +440,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
             .active(move |s| s.text_color(active_fg).shadow(active_shadows.clone()))
             .on_click(move |ev, win, cx| on_click(ev, win, cx));
 
-        if wave_t > 0.002 && after_t < 0.995 {
+        if before_t > 0.001 && after_t < 0.999 {
             btn = btn.child(
                 canvas(
                     |_, _, _| {},
@@ -472,7 +473,14 @@ impl gpui::RenderOnce for SpicyLigerButton {
                 div().child(self.label).into_any_element()
             });
 
-        btn = btn.child(content);
+        let border_overlay = div()
+            .absolute()
+            .inset_0()
+            .rounded(px(radius))
+            .border_1()
+            .border_color(border_col);
+
+        btn = btn.child(content).child(border_overlay);
         gpui::Refineable::refine(btn.style(), &self.style);
         btn
     }

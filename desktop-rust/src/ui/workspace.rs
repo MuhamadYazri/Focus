@@ -558,20 +558,6 @@ impl Render for WorkspaceView {
         // Overlapping cross-fade so neither content nor card is ever empty
         let full_content_alpha = ((morph_t - 0.65) / 0.35).clamp(0.0, 1.0);
         let mini_content_alpha = ((0.80 - morph_t) / 0.40).clamp(0.0, 1.0);
-        let tab_idx = match cur_tab {
-            DesktopTab::Timer => 0,
-            DesktopTab::Tasks => 1,
-            DesktopTab::Reports => 2,
-            DesktopTab::Settings => 3,
-        };
-        let dock_x = spring(
-            "top-dock-indicator-x",
-            2.0_f32 + (tab_idx as f32) * 88.0,
-            Spring::new(Duration::from_millis(320)).with_damping(0.68),
-            window,
-            cx,
-        );
-
         let m_keys = self.model.clone();
         let m_mini = self.model.clone();
         let m_mode = self.model.clone();
@@ -614,60 +600,208 @@ impl Render for WorkspaceView {
                     )
                     .into_any_element()
             } else {
+                let cur_idx = tab_index(cur_tab);
+                let dock_pos = spring(
+                    "dock-tab-x",
+                    cur_idx as f32,
+                    Spring::new(Duration::from_millis(190)).with_damping(0.82),
+                    window,
+                    cx,
+                );
+                if (dock_pos - cur_idx as f32).abs() > 0.005 {
+                    window.request_animation_frame();
+                }
+                let frac = (dock_pos - dock_pos.round()).abs() * 2.0;
+                let squeeze_y = 2.5 * frac;
+                let stretch_x = 4.0 * frac;
+                let pill_w = 80.0 + stretch_x;
+                let pill_h = 30.0 - squeeze_y;
+                let pill_left = (46.0 + dock_pos * 96.0) - pill_w * 0.5;
+                let pill_top = 5.0 + squeeze_y * 0.5;
+                let shell_fill = if palette.is_dark {
+                    rgba_u8(36, 33, 30, 255)
+                } else {
+                    rgba_u8(232, 227, 218, 255)
+                };
+                let shell_stroke = with_alpha(palette.border, 0.75);
+                let centers = [46.0_f32, 142.0, 238.0, 334.0];
+
                 div()
                     .relative()
-                    .w(px(358.))
-                    .h(px(36.))
-                    .rounded(px(8.))
-                    .bg(palette.bg_card)
-                    .border_1()
-                    .border_color(palette.border)
+                    .w(px(380.))
+                    .h(px(40.))
                     .child(
-                        // Sliding 6px thumb inside 8px dock track
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, _, window, _| {
+                                let x0 = f32::from(bounds.origin.x);
+                                let y0 = f32::from(bounds.origin.y);
+                                let cy = y0 + 20.0;
+                                let flat_hw = 22.0_f32;
+                                let neck_y_top = y0 + 20.0 - 10.5;
+                                let neck_y_bot = y0 + 20.0 + 10.5;
+
+                                let build_contour =
+                                    |mut b: gpui::PathBuilder| -> gpui::PathBuilder {
+                                        b.move_to(point(px(x0), px(cy)));
+                                        // Top-left arc of pod 0
+                                        b.cubic_bezier_to(
+                                            point(px(x0 + centers[0] - flat_hw), px(y0)),
+                                            point(px(x0), px(cy - 11.0)),
+                                            point(px(x0 + centers[0] - flat_hw - 12.0), px(y0)),
+                                        );
+                                        b.line_to(point(px(x0 + centers[0] + flat_hw), px(y0)));
+                                        // Top concave bridges
+                                        for i in 0..3 {
+                                            let cl = x0 + centers[i] + flat_hw;
+                                            let cr = x0 + centers[i + 1] - flat_hw;
+                                            let mid = (cl + cr) * 0.5;
+                                            b.cubic_bezier_to(
+                                                point(px(mid), px(neck_y_top)),
+                                                point(px(cl + 10.0), px(y0)),
+                                                point(px(mid - 8.0), px(neck_y_top)),
+                                            );
+                                            b.cubic_bezier_to(
+                                                point(px(cr), px(y0)),
+                                                point(px(mid + 8.0), px(neck_y_top)),
+                                                point(px(cr - 10.0), px(y0)),
+                                            );
+                                            b.line_to(point(
+                                                px(x0 + centers[i + 1] + flat_hw),
+                                                px(y0),
+                                            ));
+                                        }
+                                        // Top-right & bottom-right arc of pod 3
+                                        b.cubic_bezier_to(
+                                            point(px(x0 + 380.0), px(cy)),
+                                            point(px(x0 + centers[3] + flat_hw + 12.0), px(y0)),
+                                            point(px(x0 + 380.0), px(cy - 11.0)),
+                                        );
+                                        b.cubic_bezier_to(
+                                            point(px(x0 + centers[3] + flat_hw), px(y0 + 40.0)),
+                                            point(px(x0 + 380.0), px(cy + 11.0)),
+                                            point(
+                                                px(x0 + centers[3] + flat_hw + 12.0),
+                                                px(y0 + 40.0),
+                                            ),
+                                        );
+                                        b.line_to(point(
+                                            px(x0 + centers[3] - flat_hw),
+                                            px(y0 + 40.0),
+                                        ));
+                                        // Bottom concave bridges
+                                        for i in (0..3).rev() {
+                                            let cr = x0 + centers[i + 1] - flat_hw;
+                                            let cl = x0 + centers[i] + flat_hw;
+                                            let mid = (cl + cr) * 0.5;
+                                            b.cubic_bezier_to(
+                                                point(px(mid), px(neck_y_bot)),
+                                                point(px(cr - 10.0), px(y0 + 40.0)),
+                                                point(px(mid + 8.0), px(neck_y_bot)),
+                                            );
+                                            b.cubic_bezier_to(
+                                                point(px(cl), px(y0 + 40.0)),
+                                                point(px(mid - 8.0), px(neck_y_bot)),
+                                                point(px(cl + 10.0), px(y0 + 40.0)),
+                                            );
+                                            b.line_to(point(
+                                                px(x0 + centers[i] - flat_hw),
+                                                px(y0 + 40.0),
+                                            ));
+                                        }
+                                        // Bottom-left arc of pod 0
+                                        b.cubic_bezier_to(
+                                            point(px(x0), px(cy)),
+                                            point(
+                                                px(x0 + centers[0] - flat_hw - 12.0),
+                                                px(y0 + 40.0),
+                                            ),
+                                            point(px(x0), px(cy + 11.0)),
+                                        );
+                                        b.close();
+                                        b
+                                    };
+
+                                if let Ok(fill_path) =
+                                    build_contour(gpui::PathBuilder::fill()).build()
+                                {
+                                    window.paint_path(fill_path, shell_fill);
+                                }
+                                if let Ok(stroke_path) =
+                                    build_contour(gpui::PathBuilder::stroke(px(1.0))).build()
+                                {
+                                    window.paint_path(stroke_path, shell_stroke);
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .child(
+                        // Gliding liquid metaball inner capsule
                         div()
                             .absolute()
-                            .left(px(dock_x))
-                            .top(px(2.))
-                            .w(px(88.))
-                            .h(px(30.))
-                            .rounded(px(6.))
+                            .left(px(pill_left))
+                            .top(px(pill_top))
+                            .w(px(pill_w))
+                            .h(px(pill_h))
+                            .rounded(px(pill_h * 0.5))
                             .bg(palette.primary),
                     )
-                    .child(
-                        h_flex()
-                            .relative()
-                            .size_full()
-                            .px(px(2.))
+                    .children(tabs_meta.into_iter().enumerate().map(|(idx, (lbl, tb))| {
+                        let m_t = self.model.clone();
+                        let hov_state = window.use_keyed_state(
+                            SharedString::from(format!("dock-tab-hov-st-{}", idx)),
+                            cx,
+                            |_, _| false,
+                        );
+                        let is_hov = *hov_state.read(cx);
+                        let hov_t = spring(
+                            SharedString::from(format!("dock-tab-hov-{}", idx)),
+                            if is_hov { 1.0_f32 } else { 0.0_f32 },
+                            Spring::new(Duration::from_millis(180)).with_damping(0.88),
+                            window,
+                            cx,
+                        )
+                        .clamp(0.0, 1.0);
+                        let sel_prox = (1.0_f32 - (dock_pos - idx as f32).abs()).clamp(0.0, 1.0);
+                        let unselected_fg =
+                            mix_rgb(palette.fg_secondary, palette.fg_primary, hov_t);
+                        let fg = mix_rgb(unselected_fg, palette.primary_fg, sel_prox);
+                        let hov_bg =
+                            with_alpha(palette.fg_primary, 0.06 * hov_t * (1.0 - sel_prox));
+
+                        div()
+                            .id(SharedString::from(format!("dock-tab-{}", idx)))
+                            .absolute()
+                            .left(px(centers[idx] - 44.0))
+                            .top(px(5.))
+                            .w(px(88.))
+                            .h(px(30.))
+                            .rounded(px(15.))
+                            .bg(hov_bg)
+                            .flex()
                             .items_center()
-                            .children(tabs_meta.into_iter().enumerate().map(|(idx, (lbl, tb))| {
-                                let active = cur_tab == tb;
-                                let m_t = self.model.clone();
-                                div()
-                                    .id(SharedString::from(format!("dock-tab-{}", idx)))
-                                    .w(px(88.))
-                                    .h(px(30.))
-                                    .rounded(px(6.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .text_size(px(13.))
-                                    .font_weight(if active {
-                                        gpui::FontWeight::MEDIUM
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    })
-                                    .text_color(if active {
-                                        palette.primary_fg
-                                    } else {
-                                        palette.fg_secondary
-                                    })
-                                    .on_click(move |_, _, cx| {
-                                        m_t.update(cx, |m, cx| m.set_tab(tb, cx));
-                                    })
-                                    .child(lbl)
-                            })),
-                    )
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_size(px(13.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(fg)
+                            .active(|s| s.opacity(0.78))
+                            .on_hover(move |hov, _, cx| {
+                                hov_state.update(cx, |v, cx| {
+                                    if *v != *hov {
+                                        *v = *hov;
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                cx.stop_propagation();
+                                m_t.update(cx, |m, cx| m.set_tab(tb, cx));
+                            })
+                            .child(lbl)
+                    }))
                     .into_any_element()
             })
             .child(

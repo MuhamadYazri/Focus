@@ -1008,8 +1008,8 @@ fn render_rolling_digit(
 
     let mut col = div().relative().w(px(col_w)).h_full().overflow_hidden();
 
-    let has_blur = vel.abs() > 0.15;
-    let blur_strength = ((vel.abs() - 0.15) / 1.2).clamp(0.0, 1.0);
+    let has_blur = vel.abs() > 0.06;
+    let blur_strength = ((vel.abs() - 0.06) / 0.65).clamp(0.0, 1.0);
     let dir = if vel > 0.0 { 1.0_f32 } else { -1.0_f32 };
 
     for offset in -1..=1 {
@@ -1017,15 +1017,21 @@ fn render_rolling_digit(
         let val = (-(base_i + offset)).rem_euclid(radix);
         let top_y = base_top + rel * roll_stride;
         if has_blur {
-            let g2_off = dir * (7.0 + 8.0 * blur_strength);
-            let g1_off = dir * (3.5 + 4.5 * blur_strength);
-            col = col
-                .child(
+            let g3_off = dir * fsize * (0.10 + 0.18 * blur_strength);
+            let g2_off = dir * fsize * (0.06 + 0.11 * blur_strength);
+            let g1_off = dir * fsize * (0.03 + 0.055 * blur_strength);
+            let ghosts = [
+                (g3_off, 0.07 * blur_strength),
+                (g2_off, 0.14 * blur_strength),
+                (g1_off, 0.24 * blur_strength),
+            ];
+            for (g_off, g_alpha) in ghosts {
+                col = col.child(
                     div()
                         .absolute()
                         .left(px(0.))
                         .right(px(0.))
-                        .top(px(top_y + g2_off))
+                        .top(px(top_y + g_off))
                         .h_full()
                         .flex()
                         .when(align_bottom, |d| d.items_end())
@@ -1035,27 +1041,10 @@ fn render_rolling_digit(
                         .text_size(px(fsize))
                         .line_height(px(line_h))
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(with_alpha(color, 0.07 * blur_strength))
-                        .child(val.to_string()),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .right(px(0.))
-                        .top(px(top_y + g1_off))
-                        .h_full()
-                        .flex()
-                        .when(align_bottom, |d| d.items_end())
-                        .when(!align_bottom, |d| d.items_center())
-                        .when(align_end, |d| d.justify_end())
-                        .when(!align_end, |d| d.justify_start())
-                        .text_size(px(fsize))
-                        .line_height(px(line_h))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(with_alpha(color, 0.14 * blur_strength))
+                        .text_color(with_alpha(color, g_alpha))
                         .child(val.to_string()),
                 );
+            }
         }
         col = col.child(
             div()

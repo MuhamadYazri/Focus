@@ -205,32 +205,28 @@ pub fn neumorphic_button_shadows(
     } else {
         28
     };
-    vec![
-        // Layer 1: Hard-edge 3D bottom keycap lip
+    let mut shadows = vec![
+        // Layer 1: Crisp 3D bottom keycap lip (0.5px blur softens edge without extra pass)
         BoxShadow {
             color: lip_color,
             offset: point(px(0.), px(active_lip_h)),
-            blur_radius: px(0.),
+            blur_radius: px(0.5),
             spread_radius: px(0.),
             inset: false,
         },
-        // Layer 2: Soft ambient drop shadow underneath the lip
-        BoxShadow {
+    ];
+    if matches!(size, ButtonSize::Lg) {
+        // Layer 2: Soft ambient drop shadow underneath the lip (Lg hero buttons only)
+        shadows.push(BoxShadow {
             color: rgba_u8(0, 0, 0, ambient_alpha),
             offset: point(px(0.), px(active_lip_h + 2.0)),
             blur_radius: px(if inset { 3.0 } else { 6.0 }),
             spread_radius: px(0.),
             inset: false,
-        },
-        // Layer 3: Crisp 1px top inner specular rim highlight
-        BoxShadow {
-            color: top_rim_col,
-            offset: point(px(0.), px(1.0)),
-            blur_radius: px(0.),
-            spread_radius: px(0.),
-            inset: true,
-        },
-    ]
+        });
+    }
+    let _ = top_rim_col;
+    shadows
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -851,13 +847,6 @@ pub fn apple_switch(
         .bg(track_col)
         .border_1()
         .border_color(border_col)
-        .shadow(vec![gpui::BoxShadow {
-            color: rgba_u8(0, 0, 0, if checked { 75 } else { 32 }),
-            offset: gpui::point(px(0.), px(1.5)),
-            blur_radius: px(2.0),
-            spread_radius: px(0.),
-            inset: true,
-        }])
         .relative()
         .cursor_pointer()
         .on_hover(move |hovered, _, cx| {
@@ -879,22 +868,13 @@ pub fn apple_switch(
                 .h(px(18.))
                 .rounded_full()
                 .bg(knob_col)
-                .shadow(vec![
-                    gpui::BoxShadow {
-                        color: rgba_u8(0, 0, 0, 52),
-                        offset: gpui::point(px(0.), px(1.5)),
-                        blur_radius: px(0.0),
-                        spread_radius: px(0.),
-                        inset: false,
-                    },
-                    gpui::BoxShadow {
-                        color: rgba_u8(0, 0, 0, 35),
-                        offset: gpui::point(px(0.), px(2.5)),
-                        blur_radius: px(4.0),
-                        spread_radius: px(0.),
-                        inset: false,
-                    },
-                ]),
+                .shadow(vec![gpui::BoxShadow {
+                    color: rgba_u8(0, 0, 0, 60),
+                    offset: gpui::point(px(0.), px(1.5)),
+                    blur_radius: px(1.0),
+                    spread_radius: px(0.),
+                    inset: false,
+                }]),
         )
 }
 

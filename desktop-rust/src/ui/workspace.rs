@@ -612,23 +612,32 @@ impl Render for WorkspaceView {
                     window.request_animation_frame();
                 }
                 let frac = (dock_pos - dock_pos.round()).abs() * 2.0;
-                let squeeze_y = 2.5 * frac;
-                let stretch_x = 4.0 * frac;
-                let pill_w = 80.0 + stretch_x;
-                let pill_h = 30.0 - squeeze_y;
-                let pill_left = (46.0 + dock_pos * 96.0) - pill_w * 0.5;
-                let pill_top = 5.0 + squeeze_y * 0.5;
+                let squeeze_y = 2.0 * frac;
+                let stretch_x = 3.5 * frac;
+                let pill_w = 74.0 + stretch_x;
+                let pill_h = 28.0 - squeeze_y;
+                let pill_left = (49.0 + dock_pos * 102.0) - pill_w * 0.5;
+                let pill_top = 6.0 + squeeze_y * 0.5;
                 let shell_fill = if palette.is_dark {
-                    rgba_u8(36, 33, 30, 255)
+                    rgba_u8(28, 26, 24, 255)
                 } else {
-                    rgba_u8(232, 227, 218, 255)
+                    rgba_u8(23, 21, 19, 255)
                 };
-                let shell_stroke = with_alpha(palette.border, 0.75);
-                let centers = [46.0_f32, 142.0, 238.0, 334.0];
+                let shell_stroke = if palette.is_dark {
+                    rgba_u8(54, 50, 45, 255)
+                } else {
+                    rgba_u8(42, 39, 36, 255)
+                };
+                let active_pill_bg = if palette.is_dark {
+                    rgba_u8(214, 122, 46, 255)
+                } else {
+                    rgba_u8(200, 109, 30, 255)
+                };
+                let centers = [49.0_f32, 151.0, 253.0, 355.0];
 
                 div()
                     .relative()
-                    .w(px(380.))
+                    .w(px(404.))
                     .h(px(40.))
                     .child(
                         canvas(
@@ -637,9 +646,9 @@ impl Render for WorkspaceView {
                                 let x0 = f32::from(bounds.origin.x);
                                 let y0 = f32::from(bounds.origin.y);
                                 let cy = y0 + 20.0;
-                                let flat_hw = 22.0_f32;
-                                let neck_y_top = y0 + 20.0 - 10.5;
-                                let neck_y_bot = y0 + 20.0 + 10.5;
+                                let flat_hw = 28.0_f32;
+                                let neck_y_top = y0 + 20.0 - 12.5;
+                                let neck_y_bot = y0 + 20.0 + 12.5;
 
                                 let build_contour =
                                     |mut b: gpui::PathBuilder| -> gpui::PathBuilder {
@@ -673,13 +682,13 @@ impl Render for WorkspaceView {
                                         }
                                         // Top-right & bottom-right arc of pod 3
                                         b.cubic_bezier_to(
-                                            point(px(x0 + 380.0), px(cy)),
+                                            point(px(x0 + 404.0), px(cy)),
                                             point(px(x0 + centers[3] + flat_hw + 12.0), px(y0)),
-                                            point(px(x0 + 380.0), px(cy - 11.0)),
+                                            point(px(x0 + 404.0), px(cy - 11.0)),
                                         );
                                         b.cubic_bezier_to(
                                             point(px(x0 + centers[3] + flat_hw), px(y0 + 40.0)),
-                                            point(px(x0 + 380.0), px(cy + 11.0)),
+                                            point(px(x0 + 404.0), px(cy + 11.0)),
                                             point(
                                                 px(x0 + centers[3] + flat_hw + 12.0),
                                                 px(y0 + 40.0),
@@ -746,7 +755,7 @@ impl Render for WorkspaceView {
                             .w(px(pill_w))
                             .h(px(pill_h))
                             .rounded(px(pill_h * 0.5))
-                            .bg(palette.primary),
+                            .bg(active_pill_bg),
                     )
                     .children(tabs_meta.into_iter().enumerate().map(|(idx, (lbl, tb))| {
                         let m_t = self.model.clone();
@@ -765,28 +774,25 @@ impl Render for WorkspaceView {
                         )
                         .clamp(0.0, 1.0);
                         let sel_prox = (1.0_f32 - (dock_pos - idx as f32).abs()).clamp(0.0, 1.0);
-                        let unselected_fg =
-                            mix_rgb(palette.fg_secondary, palette.fg_primary, hov_t);
-                        let fg = mix_rgb(unselected_fg, palette.primary_fg, sel_prox);
+                        let inactive_fg = rgba_u8(184, 178, 168, 255);
+                        let hovered_fg = rgba_u8(250, 248, 244, 255);
+                        let active_fg = rgba_u8(255, 255, 255, 255);
+                        let unselected_fg = mix_rgb(inactive_fg, hovered_fg, hov_t);
+                        let fg = mix_rgb(unselected_fg, active_fg, sel_prox);
                         let hov_bg =
-                            with_alpha(palette.fg_primary, 0.06 * hov_t * (1.0 - sel_prox));
+                            rgba_u8(255, 255, 255, (20.0 * hov_t * (1.0 - sel_prox)) as u8);
 
                         div()
                             .id(SharedString::from(format!("dock-tab-{}", idx)))
                             .absolute()
                             .left(px(centers[idx] - 44.0))
-                            .top(px(5.))
+                            .top(px(0.))
                             .w(px(88.))
-                            .h(px(30.))
-                            .rounded(px(15.))
-                            .bg(hov_bg)
+                            .h(px(40.))
                             .flex()
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .text_size(px(13.))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(fg)
                             .active(|s| s.opacity(0.78))
                             .on_hover(move |hov, _, cx| {
                                 hov_state.update(cx, |v, cx| {
@@ -800,7 +806,20 @@ impl Render for WorkspaceView {
                                 cx.stop_propagation();
                                 m_t.update(cx, |m, cx| m.set_tab(tb, cx));
                             })
-                            .child(lbl)
+                            .child(
+                                div()
+                                    .w(px(74.))
+                                    .h(px(28.))
+                                    .rounded(px(14.))
+                                    .bg(hov_bg)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(13.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(fg)
+                                    .child(lbl),
+                            )
                     }))
                     .into_any_element()
             })

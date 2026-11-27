@@ -612,12 +612,12 @@ impl Render for WorkspaceView {
                     window.request_animation_frame();
                 }
                 let frac = (dock_pos - dock_pos.round()).abs() * 2.0;
-                let squeeze_y = 2.0 * frac;
-                let stretch_x = 3.5 * frac;
+                let squeeze_y = 8.5 * frac;
+                let stretch_x = 6.0 * frac;
                 let pill_w = 74.0 + stretch_x;
                 let pill_h = 28.0 - squeeze_y;
                 let pill_left = (49.0 + dock_pos * 102.0) - pill_w * 0.5;
-                let pill_top = 6.0 + squeeze_y * 0.5;
+                let pill_top = 7.0 + squeeze_y * 0.5;
                 let shell_fill = if palette.is_dark {
                     rgba_u8(28, 26, 24, 255)
                 } else {
@@ -638,28 +638,29 @@ impl Render for WorkspaceView {
                 div()
                     .relative()
                     .w(px(404.))
-                    .h(px(40.))
+                    .h(px(42.))
                     .child(
                         canvas(
                             |_, _, _| {},
                             move |bounds, _, window, _| {
                                 let x0 = f32::from(bounds.origin.x);
-                                let y0 = f32::from(bounds.origin.y);
-                                let cy = y0 + 20.0;
+                                let y_top = f32::from(bounds.origin.y) + 1.0;
+                                let y_bot = y_top + 40.0;
+                                let cy = y_top + 20.0;
                                 let flat_hw = 28.0_f32;
-                                let neck_y_top = y0 + 20.0 - 12.5;
-                                let neck_y_bot = y0 + 20.0 + 12.5;
+                                let neck_y_top = cy - 14.0;
+                                let neck_y_bot = cy + 14.0;
 
                                 let build_contour =
                                     |mut b: gpui::PathBuilder| -> gpui::PathBuilder {
                                         b.move_to(point(px(x0), px(cy)));
                                         // Top-left arc of pod 0
                                         b.cubic_bezier_to(
-                                            point(px(x0 + centers[0] - flat_hw), px(y0)),
+                                            point(px(x0 + centers[0] - flat_hw), px(y_top)),
                                             point(px(x0), px(cy - 11.0)),
-                                            point(px(x0 + centers[0] - flat_hw - 12.0), px(y0)),
+                                            point(px(x0 + centers[0] - flat_hw - 11.0), px(y_top)),
                                         );
-                                        b.line_to(point(px(x0 + centers[0] + flat_hw), px(y0)));
+                                        b.line_to(point(px(x0 + centers[0] + flat_hw), px(y_top)));
                                         // Top concave bridges
                                         for i in 0..3 {
                                             let cl = x0 + centers[i] + flat_hw;
@@ -667,64 +668,55 @@ impl Render for WorkspaceView {
                                             let mid = (cl + cr) * 0.5;
                                             b.cubic_bezier_to(
                                                 point(px(mid), px(neck_y_top)),
-                                                point(px(cl + 10.0), px(y0)),
+                                                point(px(cl + 10.0), px(y_top)),
                                                 point(px(mid - 8.0), px(neck_y_top)),
                                             );
                                             b.cubic_bezier_to(
-                                                point(px(cr), px(y0)),
+                                                point(px(cr), px(y_top)),
                                                 point(px(mid + 8.0), px(neck_y_top)),
-                                                point(px(cr - 10.0), px(y0)),
+                                                point(px(cr - 10.0), px(y_top)),
                                             );
                                             b.line_to(point(
                                                 px(x0 + centers[i + 1] + flat_hw),
-                                                px(y0),
+                                                px(y_top),
                                             ));
                                         }
                                         // Top-right & bottom-right arc of pod 3
                                         b.cubic_bezier_to(
                                             point(px(x0 + 404.0), px(cy)),
-                                            point(px(x0 + centers[3] + flat_hw + 12.0), px(y0)),
+                                            point(px(x0 + centers[3] + flat_hw + 11.0), px(y_top)),
                                             point(px(x0 + 404.0), px(cy - 11.0)),
                                         );
                                         b.cubic_bezier_to(
-                                            point(px(x0 + centers[3] + flat_hw), px(y0 + 40.0)),
+                                            point(px(x0 + centers[3] + flat_hw), px(y_bot)),
                                             point(px(x0 + 404.0), px(cy + 11.0)),
-                                            point(
-                                                px(x0 + centers[3] + flat_hw + 12.0),
-                                                px(y0 + 40.0),
-                                            ),
+                                            point(px(x0 + centers[3] + flat_hw + 11.0), px(y_bot)),
                                         );
-                                        b.line_to(point(
-                                            px(x0 + centers[3] - flat_hw),
-                                            px(y0 + 40.0),
-                                        ));
-                                        // Bottom concave bridges
+                                        b.line_to(point(px(x0 + centers[3] - flat_hw), px(y_bot)));
+                                        // Bottom concave bridges (exact vertical mirror)
                                         for i in (0..3).rev() {
                                             let cr = x0 + centers[i + 1] - flat_hw;
                                             let cl = x0 + centers[i] + flat_hw;
                                             let mid = (cl + cr) * 0.5;
                                             b.cubic_bezier_to(
                                                 point(px(mid), px(neck_y_bot)),
-                                                point(px(cr - 10.0), px(y0 + 40.0)),
+                                                point(px(cr - 10.0), px(y_bot)),
                                                 point(px(mid + 8.0), px(neck_y_bot)),
                                             );
                                             b.cubic_bezier_to(
-                                                point(px(cl), px(y0 + 40.0)),
+                                                point(px(cl), px(y_bot)),
                                                 point(px(mid - 8.0), px(neck_y_bot)),
-                                                point(px(cl + 10.0), px(y0 + 40.0)),
+                                                point(px(cl + 10.0), px(y_bot)),
                                             );
                                             b.line_to(point(
                                                 px(x0 + centers[i] - flat_hw),
-                                                px(y0 + 40.0),
+                                                px(y_bot),
                                             ));
                                         }
                                         // Bottom-left arc of pod 0
                                         b.cubic_bezier_to(
                                             point(px(x0), px(cy)),
-                                            point(
-                                                px(x0 + centers[0] - flat_hw - 12.0),
-                                                px(y0 + 40.0),
-                                            ),
+                                            point(px(x0 + centers[0] - flat_hw - 11.0), px(y_bot)),
                                             point(px(x0), px(cy + 11.0)),
                                         );
                                         b.close();
@@ -786,7 +778,7 @@ impl Render for WorkspaceView {
                             .id(SharedString::from(format!("dock-tab-{}", idx)))
                             .absolute()
                             .left(px(centers[idx] - 44.0))
-                            .top(px(0.))
+                            .top(px(1.))
                             .w(px(88.))
                             .h(px(40.))
                             .flex()

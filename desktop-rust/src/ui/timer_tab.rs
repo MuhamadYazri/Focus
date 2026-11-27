@@ -189,7 +189,7 @@ pub fn render_timer_tab(
     let drop_t = spring(
         "timer-combobox-open",
         drop_target,
-        Spring::new(Duration::from_millis(220)).with_damping(0.86),
+        Spring::new(Duration::from_millis(185)).with_damping(0.88),
         window,
         cx,
     );
@@ -269,7 +269,7 @@ pub fn render_timer_tab(
                                         }
                                     });
                                 })
-                                .on_click(move |_, win, cx| {
+                                .on_mouse_down(gpui::MouseButton::Left, move |_, win, cx| {
                                     cx.stop_propagation();
                                     let next_open =
                                         !model_menu_toggle.read(cx).timer_task_menu_open;
@@ -658,7 +658,7 @@ pub fn render_timer_tab(
                 )
             };
 
-            let mut rows_inner = v_flex().relative().w_full().gap(px(8.));
+            let mut rows_inner = v_flex().relative().w_full().gap(px(0.));
 
             let mut row_cursor = 0usize;
             if show_free_focus {
@@ -671,7 +671,8 @@ pub fn render_timer_tab(
                         .id("timer-drop-none")
                         .relative()
                         .w_full()
-                        .h(px(36.))
+                        .h(px(44.))
+                        .py(px(4.))
                         .ml(px(ml_px))
                         .opacity(row_op)
                         .flex_shrink_0()
@@ -697,11 +698,7 @@ pub fn render_timer_tab(
                         .child(
                             div()
                                 .text_size(px(13.))
-                                .font_weight(if is_none {
-                                    gpui::FontWeight::MEDIUM
-                                } else {
-                                    gpui::FontWeight::NORMAL
-                                })
+                                .font_weight(gpui::FontWeight::NORMAL)
                                 .text_color(if is_none {
                                     palette.fg_primary
                                 } else {
@@ -743,7 +740,8 @@ pub fn render_timer_tab(
                         .id(SharedString::from(format!("timer-drop-{}", tid)))
                         .relative()
                         .w_full()
-                        .h(px(36.))
+                        .h(px(44.))
+                        .py(px(4.))
                         .ml(px(ml_px))
                         .opacity(row_op)
                         .flex_shrink_0()
@@ -791,11 +789,7 @@ pub fn render_timer_tab(
                                         .min_w(px(0.))
                                         .truncate()
                                         .text_size(px(13.))
-                                        .font_weight(if is_sel {
-                                            gpui::FontWeight::MEDIUM
-                                        } else {
-                                            gpui::FontWeight::NORMAL
-                                        })
+                                        .font_weight(gpui::FontWeight::NORMAL)
                                         .text_color(palette.fg_primary)
                                         .child(truncate_chars(title, 24)),
                                 ),
@@ -812,11 +806,7 @@ pub fn render_timer_tab(
                                     r.child(
                                         div()
                                             .text_size(px(12.))
-                                            .font_weight(if is_sel {
-                                                gpui::FontWeight::MEDIUM
-                                            } else {
-                                                gpui::FontWeight::NORMAL
-                                            })
+                                            .font_weight(gpui::FontWeight::NORMAL)
                                             .text_color(palette.fg_muted)
                                             .child(format!("{}m", d)),
                                     )

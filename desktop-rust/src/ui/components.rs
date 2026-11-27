@@ -332,7 +332,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
         let wave_t = spring(
             wave_spring_id,
             wave_target,
-            Spring::new(Duration::from_millis(280)).with_damping(0.90),
+            Spring::new(Duration::from_millis(190)).with_damping(0.90),
             window,
             cx,
         )
@@ -349,7 +349,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
         let sel_t = spring(
             sel_spring_id,
             sel_target,
-            Spring::new(Duration::from_millis(260)).with_damping(0.88),
+            Spring::new(Duration::from_millis(190)).with_damping(0.88),
             window,
             cx,
         )
@@ -781,7 +781,7 @@ pub fn apple_switch(
     let knob_x = spring(
         SharedString::from(format!("{}-knob", base_id)),
         if checked { 21.0_f32 } else { 3.0_f32 },
-        Spring::new(Duration::from_millis(240)).with_damping(0.82),
+        Spring::new(Duration::from_millis(180)).with_damping(0.82),
         window,
         cx,
     );
@@ -860,7 +860,7 @@ impl gpui::RenderOnce for AnimatedCheckbox {
         let chk_t = spring(
             chk_sp_id,
             if self.checked { 1.0_f32 } else { 0.0_f32 },
-            Spring::new(Duration::from_millis(220)).with_damping(0.80),
+            Spring::new(Duration::from_millis(180)).with_damping(0.80),
             window,
             cx,
         )

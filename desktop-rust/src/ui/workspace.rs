@@ -1047,7 +1047,7 @@ impl Render for WorkspaceView {
                                                             ),
                                                             linear_color_stop(
                                                                 palette.bg_background,
-                                                                0.22,
+                                                                0.18,
                                                             ),
                                                         )),
                                                 )
@@ -1083,9 +1083,9 @@ impl Render for WorkspaceView {
         if let Some(toast) = active_toast {
             let elapsed = toast.created_at.elapsed().as_secs_f32();
             if elapsed < toast.duration_secs {
-                let enter_raw = (elapsed / 0.22).clamp(0.0, 1.0);
+                let enter_raw = (elapsed / 0.18).clamp(0.0, 1.0);
                 let enter_t = 1.0 - (1.0 - enter_raw).powi(3);
-                let exit_raw = ((toast.duration_secs - elapsed) / 0.22).clamp(0.0, 1.0);
+                let exit_raw = ((toast.duration_secs - elapsed) / 0.18).clamp(0.0, 1.0);
                 let exit_t = 1.0 - (1.0 - exit_raw).powi(2);
                 let toast_t = enter_t.min(exit_t);
                 if elapsed < 0.25 || elapsed > (toast.duration_secs - 0.28).max(0.0) {
@@ -1183,7 +1183,7 @@ impl Render for WorkspaceView {
         let modal_t = spring(
             "ws-modal-open",
             modal_target,
-            Spring::new(Duration::from_millis(220)).with_damping(0.86),
+            Spring::new(Duration::from_millis(185)).with_damping(0.86),
             window,
             cx,
         )

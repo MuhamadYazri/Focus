@@ -490,7 +490,8 @@ pub fn render_reports_tab(
                 .text_color(other_pill_fg)
                 .when(!other_open, |d| d.hover(|s| s.bg(palette.bg_muted)))
                 .active(|s| s.opacity(0.78))
-                .on_click(move |_, _, cx| {
+                .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                    cx.stop_propagation();
                     m_other.update(cx, |m, cx| {
                         m.report_other_open = !m.report_other_open;
                         cx.notify();
@@ -620,11 +621,7 @@ pub fn render_reports_tab(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_size(px(10.5))
-                .font_weight(if month_is_sel {
-                    gpui::FontWeight::SEMIBOLD
-                } else {
-                    gpui::FontWeight::NORMAL
-                })
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(if month_is_sel {
                     palette.fg_primary
                 } else {
@@ -984,7 +981,7 @@ pub fn render_reports_tab(
     let reset_t = spring(
         "rep-reset-today-open",
         reset_target,
-        Spring::new(Duration::from_millis(220)).with_damping(0.86),
+        Spring::new(Duration::from_millis(185)).with_damping(0.88),
         window,
         cx,
     )

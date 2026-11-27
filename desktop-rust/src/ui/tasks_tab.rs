@@ -172,11 +172,7 @@ pub fn render_tasks_tab(
                 .child(
                     div()
                         .text_size(px(13.))
-                        .font_weight(if is_sel {
-                            gpui::FontWeight::MEDIUM
-                        } else {
-                            gpui::FontWeight::NORMAL
-                        })
+                        .font_weight(gpui::FontWeight::NORMAL)
                         .text_color(lbl_col)
                         .child(lbl),
                 )
@@ -411,11 +407,7 @@ pub fn render_tasks_tab(
                                 .min_w(px(0.))
                                 .truncate()
                                 .text_size(px(13.))
-                                .font_weight(if is_sel {
-                                    gpui::FontWeight::MEDIUM
-                                } else {
-                                    gpui::FontWeight::NORMAL
-                                })
+                                .font_weight(gpui::FontWeight::NORMAL)
                                 .text_color(p_lbl_col)
                                 .child(pname.clone()),
                         ),
@@ -1144,11 +1136,7 @@ pub fn render_tasks_tab(
                 .child(
                     div()
                         .text_size(px(11.5))
-                        .font_weight(if is_gen {
-                            gpui::FontWeight::MEDIUM
-                        } else {
-                            gpui::FontWeight::NORMAL
-                        })
+                        .font_weight(gpui::FontWeight::NORMAL)
                         .text_color(gen_fg)
                         .child("General"),
                 ),
@@ -1199,11 +1187,7 @@ pub fn render_tasks_tab(
                             .max_w(px(110.))
                             .truncate()
                             .text_size(px(11.5))
-                            .font_weight(if is_cur {
-                                gpui::FontWeight::MEDIUM
-                            } else {
-                                gpui::FontWeight::NORMAL
-                            })
+                            .font_weight(gpui::FontWeight::NORMAL)
                             .text_color(p_fg)
                             .child(pname.clone()),
                     ),

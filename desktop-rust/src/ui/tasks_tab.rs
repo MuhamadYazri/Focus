@@ -312,7 +312,7 @@ pub fn render_tasks_tab(
         .flex_1()
         .min_h(px(0.))
         .overflow_y_scroll()
-        .gap(px(2.));
+        .gap(px(0.));
     for (p_idx, (pid, pname, phex)) in active_projects.iter().enumerate() {
         let is_sel = cur_filter == TaskViewFilter::Project(p_idx);
         let cnt = view

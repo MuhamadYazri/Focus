@@ -842,7 +842,7 @@ pub fn render_timer_tab(
                         .justify_center()
                         .text_size(px(12.5))
                         .text_color(palette.fg_muted)
-                        .child("No tasks found."),
+                        .child("No matching tasks — clear search"),
                 );
             }
 
@@ -903,7 +903,7 @@ pub fn render_timer_tab(
                         .occlude()
                         .absolute()
                         .inset_0()
-                        .on_click(move |_, _, cx| {
+                        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             m_backdrop.update(cx, |m, cx| m.set_timer_task_menu_open(false, cx));
                         }),

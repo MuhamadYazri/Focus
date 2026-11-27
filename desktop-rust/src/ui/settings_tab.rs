@@ -1223,7 +1223,11 @@ fn render_switch_row(
     cx: &mut App,
     on_change: impl Fn(bool, &gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let on_change = std::rc::Rc::new(on_change);
+    let on_row_click = on_change.clone();
+    let on_sw_click = on_change;
     h_flex()
+        .id(SharedString::from(format!("{}-row", id)))
         .w_full()
         .py(px(if compact_h { 4. } else { 6. }))
         .when(show_divider, |el| {
@@ -1233,6 +1237,9 @@ fn render_switch_row(
         .items_center()
         .justify_between()
         .gap(px(8.))
+        .cursor_pointer()
+        .active(|s| s.opacity(0.84))
+        .on_click(move |ev, win, cx| on_row_click(!checked, ev, win, cx))
         .child(
             div()
                 .flex_1()
@@ -1243,5 +1250,14 @@ fn render_switch_row(
                 .text_color(palette.fg_primary)
                 .child(label),
         )
-        .child(apple_switch(id, checked, palette, window, cx, on_change))
+        .child(apple_switch(
+            id,
+            checked,
+            palette,
+            window,
+            cx,
+            move |next, ev, win, cx| {
+                on_sw_click(next, ev, win, cx);
+            },
+        ))
 }

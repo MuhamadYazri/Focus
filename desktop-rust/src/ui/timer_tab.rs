@@ -849,8 +849,7 @@ pub fn render_timer_tab(
             let rows_container = div()
                 .relative()
                 .w_full()
-                .pt(px(4.))
-                .pb(px(if total_rows > 5 { 18. } else { 4. }))
+                .pb(px(if total_rows > 5 { 14. } else { 0. }))
                 .when(total_rows > 0, |c| {
                     c.child(
                         div()

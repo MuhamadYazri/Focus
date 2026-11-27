@@ -374,8 +374,15 @@ impl gpui::RenderOnce for SpicyLigerButton {
             } else {
                 (rgba_u8(74, 68, 61, 255), rgba_u8(250, 248, 244, 255))
             };
+            let locking_from_hover =
+                is_primary && !is_hovered && norm_t > 0.01 && sel_norm_t < 0.999;
+            let rest_unselected_bg = if locking_from_hover {
+                sec_wave
+            } else {
+                palette.bg_card
+            };
             let bg = mix_rgb(
-                palette.bg_card,
+                rest_unselected_bg,
                 palette.primary,
                 ((sel_after_t - 0.85) / 0.15).clamp(0.0, 1.0),
             );
@@ -483,8 +490,9 @@ impl gpui::RenderOnce for SpicyLigerButton {
                 on_click(ev, win, cx);
             });
 
+        let locking_from_hover = is_primary && !is_hovered && norm_t > 0.01 && sel_norm_t < 0.999;
         let show_sel_wave = is_primary_or_sec && sel_before_t > 0.001 && sel_after_t < 0.999;
-        let show_hov_wave = before_t > 0.001 && after_t < 0.999;
+        let show_hov_wave = !locking_from_hover && before_t > 0.001 && after_t < 0.999;
         if show_sel_wave || show_hov_wave {
             let sel_before_col = with_alpha(palette.primary, 0.38);
             let sel_after_col = palette.primary;

@@ -159,10 +159,10 @@ pub fn render_timer_tab(
     let sec_tens_vel = sec_tens_pos - sec_tens_target;
     let sec_ones_vel = sec_ones_pos - sec_ones_target;
 
-    if min_tens_vel.abs() > 0.004
-        || min_ones_vel.abs() > 0.004
-        || sec_tens_vel.abs() > 0.004
-        || sec_ones_vel.abs() > 0.004
+    if min_tens_vel.abs() > 0.0015
+        || min_ones_vel.abs() > 0.0015
+        || sec_tens_vel.abs() > 0.0015
+        || sec_ones_vel.abs() > 0.0015
     {
         window.request_animation_frame();
     }
@@ -285,7 +285,7 @@ pub fn render_timer_tab(
                                     div()
                                         .relative()
                                         .top(px(7.0 * (1.0 - swap_t)))
-                                        .opacity(swap_t.clamp(0.0, 1.0))
+                                        .when(swap_t < 0.999, |d| d.opacity(swap_t.clamp(0.0, 1.0)))
                                         .min_w(px(0.))
                                         .truncate()
                                         .text_size(px(if compact_h { 24. } else { 28. }))
@@ -594,9 +594,14 @@ pub fn render_timer_tab(
             let candidates = model.update(cx, |m, _| {
                 m.get_or_build_combobox_candidates(palette.is_dark)
             });
-            let query_raw = combobox_search.read(cx).value().to_string();
-            let query = query_raw.trim().to_lowercase();
-            let query_empty = query.is_empty();
+            let raw_val = combobox_search.read(cx).value();
+            let trimmed_val = raw_val.trim();
+            let query_empty = trimmed_val.is_empty();
+            let query = if query_empty {
+                String::new()
+            } else {
+                trimmed_val.to_lowercase()
+            };
             let filtered: Vec<&crate::ui::model::CachedComboboxCandidate> = candidates
                 .iter()
                 .filter(|c| {
@@ -673,8 +678,8 @@ pub fn render_timer_tab(
                         .w_full()
                         .h(px(44.))
                         .py(px(4.))
-                        .ml(px(ml_px))
-                        .opacity(row_op)
+                        .when(ml_px.abs() > 0.05, |d| d.ml(px(ml_px)))
+                        .when(row_op < 0.999, |d| d.opacity(row_op))
                         .flex_shrink_0()
                         .px(px(12.))
                         .rounded(px(8.))
@@ -711,7 +716,7 @@ pub fn render_timer_tab(
                                 div()
                                     .relative()
                                     .top(px(3.0 * (1.0 - check_t)))
-                                    .opacity(check_t)
+                                    .when(check_t < 0.999, |d| d.opacity(check_t))
                                     .child(lucide_icon(
                                         LucideIcon::Check,
                                         13.5,
@@ -724,8 +729,9 @@ pub fn render_timer_tab(
 
             for cand in filtered {
                 let tid = &cand.id;
-                let title = &cand.title;
-                let dur = cand.duration_minutes;
+                let drop_id = cand.drop_id.clone();
+                let display_title = cand.display_title.clone();
+                let dur_label = cand.dur_label.clone();
                 let dot_col = cand.dot_color;
                 let pinned = cand.pinned;
                 let is_sel = active_task_id.as_deref() == Some(tid.as_str());
@@ -737,13 +743,13 @@ pub fn render_timer_tab(
                 row_cursor += 1;
                 rows_inner = rows_inner.child(
                     h_flex()
-                        .id(SharedString::from(format!("timer-drop-{}", tid)))
+                        .id(drop_id)
                         .relative()
                         .w_full()
                         .h(px(44.))
                         .py(px(4.))
-                        .ml(px(ml_px))
-                        .opacity(row_op)
+                        .when(ml_px.abs() > 0.05, |d| d.ml(px(ml_px)))
+                        .when(row_op < 0.999, |d| d.opacity(row_op))
                         .flex_shrink_0()
                         .px(px(12.))
                         .rounded(px(8.))
@@ -791,7 +797,7 @@ pub fn render_timer_tab(
                                         .text_size(px(13.))
                                         .font_weight(gpui::FontWeight::NORMAL)
                                         .text_color(palette.fg_primary)
-                                        .child(truncate_chars(title, 24)),
+                                        .child(display_title),
                                 ),
                         )
                         .child(
@@ -802,13 +808,13 @@ pub fn render_timer_tab(
                                 .when(pinned, |r| {
                                     r.child(lucide_icon(LucideIcon::Pin, 11.0, palette.fg_muted))
                                 })
-                                .when_some(dur, |r, d| {
+                                .when_some(dur_label, |r, lbl| {
                                     r.child(
                                         div()
                                             .text_size(px(12.))
                                             .font_weight(gpui::FontWeight::NORMAL)
                                             .text_color(palette.fg_muted)
-                                            .child(format!("{}m", d)),
+                                            .child(lbl),
                                     )
                                 })
                                 .when(is_sel, |r| {
@@ -816,7 +822,7 @@ pub fn render_timer_tab(
                                         div()
                                             .relative()
                                             .top(px(3.0 * (1.0 - check_t)))
-                                            .opacity(check_t)
+                                            .when(check_t < 0.999, |d| d.opacity(check_t))
                                             .child(lucide_icon(
                                                 LucideIcon::Check,
                                                 13.5,
@@ -919,7 +925,7 @@ pub fn render_timer_tab(
                     .w(px(332.))
                     .p(px(8.))
                     .gap(px(6.))
-                    .opacity(drop_clamped)
+                    .when(drop_clamped < 0.999, |d| d.opacity(drop_clamped))
                     .child(
                         h_flex()
                             .w_full()
@@ -951,7 +957,7 @@ pub fn render_timer_tab(
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .opacity(clear_t)
+                                        .when(clear_t < 0.999, |d| d.opacity(clear_t))
                                         .cursor_pointer()
                                         .hover(|s| s.bg(palette.bg_muted))
                                         .active(|s| s.opacity(0.76))
@@ -981,6 +987,8 @@ fn render_rolling_digit(
     align_bottom: bool,
     base_top: f32,
 ) -> impl IntoElement {
+    const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
     let p = -pos;
     let base_i = p.floor() as i32;
     let frac = p - (base_i as f32);
@@ -1001,9 +1009,22 @@ fn render_rolling_digit(
     let blur_strength = ((vel.abs() - 0.06) / 0.65).clamp(0.0, 1.0);
     let dir = if vel > 0.0 { 1.0_f32 } else { -1.0_f32 };
 
-    for offset in -1..=1 {
+    let offsets: &[i32] = if frac.abs() < 0.002 && !has_blur {
+        &[0]
+    } else if frac > 0.998 && !has_blur {
+        &[1]
+    } else {
+        &[-1, 0, 1]
+    };
+
+    for &offset in offsets {
         let rel = (offset as f32) - frac;
         let val = (-(base_i + offset)).rem_euclid(radix);
+        let glyph = DIGITS
+            .get(val as usize)
+            .copied()
+            .map(SharedString::new_static)
+            .unwrap_or_else(|| SharedString::from(val.to_string()));
         let top_y = base_top + rel * roll_stride;
         if has_blur {
             let g3_off = dir * fsize * (0.10 + 0.18 * blur_strength);
@@ -1031,7 +1052,7 @@ fn render_rolling_digit(
                         .line_height(px(line_h))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(with_alpha(color, g_alpha))
-                        .child(val.to_string()),
+                        .child(glyph.clone()),
                 );
             }
         }
@@ -1051,7 +1072,7 @@ fn render_rolling_digit(
                 .line_height(px(line_h))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(color)
-                .child(val.to_string()),
+                .child(glyph),
         );
     }
 

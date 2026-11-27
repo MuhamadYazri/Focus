@@ -28,10 +28,13 @@ use crate::ui::state::{
 #[derive(Clone)]
 pub struct CachedComboboxCandidate {
     pub id: String,
+    pub drop_id: gpui::SharedString,
     pub title: String,
+    pub display_title: gpui::SharedString,
     pub title_lower: String,
     pub proj_name_lower: String,
     pub duration_minutes: Option<i32>,
+    pub dur_label: Option<gpui::SharedString>,
     pub dot_color: gpui::Hsla,
     pub pinned: bool,
 }
@@ -633,12 +636,21 @@ impl FocusModel {
                 let title_lower = t.title.to_lowercase();
                 let proj_name_lower = proj_name.to_lowercase();
                 let pinned = is_task_pinned(&t.priority);
+                let drop_id = gpui::SharedString::from(format!("timer-drop-{}", t.id));
+                let display_title =
+                    gpui::SharedString::from(crate::ui::state::truncate_chars(&t.title, 24));
+                let dur_label = t
+                    .duration_minutes
+                    .map(|d| gpui::SharedString::from(format!("{}m", d)));
                 CachedComboboxCandidate {
                     id: t.id.clone(),
+                    drop_id,
                     title: t.title.clone(),
+                    display_title,
                     title_lower,
                     proj_name_lower,
                     duration_minutes: t.duration_minutes,
+                    dur_label,
                     dot_color,
                     pinned,
                 }

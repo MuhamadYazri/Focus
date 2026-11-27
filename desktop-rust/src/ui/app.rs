@@ -164,19 +164,42 @@ pub fn set_window_input_region(window: &mut Window, rect: Option<Bounds<Pixels>>
                         ))
                     });
                     const XCB_SHAPE_SO_SET: u8 = 0;
+                    const XCB_SHAPE_SK_BOUNDING: u8 = 0;
                     const XCB_SHAPE_SK_INPUT: u8 = 2;
                     const XCB_CLIP_ORDERING_UNSORTED: u8 = 0;
                     let win_id = xcb_win.window.get();
                     if let Some((shape_rects, shape_mask)) = fns {
                         if let Some(b) = rect {
                             let scale = window.scale_factor();
-                            let r = XcbRectangle {
-                                x: (f32::from(b.origin.x) * scale).round() as i16,
-                                y: (f32::from(b.origin.y) * scale).round() as i16,
-                                width: (f32::from(b.size.width) * scale).round().max(1.0) as u16,
-                                height: (f32::from(b.size.height) * scale).round().max(1.0) as u16,
+                            let rx = (f32::from(b.origin.x) * scale).round() as i32;
+                            let ry = (f32::from(b.origin.y) * scale).round() as i32;
+                            let rw = (f32::from(b.size.width) * scale).round().max(1.0) as i32;
+                            let rh = (f32::from(b.size.height) * scale).round().max(1.0) as i32;
+                            let pad = (24.0 * scale).round() as i32;
+                            let xcb_rect = XcbRectangle {
+                                x: rx.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+                                y: ry.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+                                width: rw.clamp(1, u16::MAX as i32) as u16,
+                                height: rh.clamp(1, u16::MAX as i32) as u16,
+                            };
+                            let bounding_rect = XcbRectangle {
+                                x: (rx - pad).clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+                                y: (ry - pad).clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+                                width: (rw + pad * 2).clamp(1, u16::MAX as i32) as u16,
+                                height: (rh + pad * 2).clamp(1, u16::MAX as i32) as u16,
                             };
                             unsafe {
+                                shape_rects(
+                                    conn.as_ptr(),
+                                    XCB_SHAPE_SO_SET,
+                                    XCB_SHAPE_SK_BOUNDING,
+                                    XCB_CLIP_ORDERING_UNSORTED,
+                                    win_id,
+                                    0,
+                                    0,
+                                    1,
+                                    &bounding_rect,
+                                );
                                 shape_rects(
                                     conn.as_ptr(),
                                     XCB_SHAPE_SO_SET,
@@ -186,12 +209,21 @@ pub fn set_window_input_region(window: &mut Window, rect: Option<Bounds<Pixels>>
                                     0,
                                     0,
                                     1,
-                                    &r,
+                                    &xcb_rect,
                                 );
                                 xcb_flush(conn.as_ptr());
                             }
                         } else {
                             unsafe {
+                                shape_mask(
+                                    conn.as_ptr(),
+                                    XCB_SHAPE_SO_SET,
+                                    XCB_SHAPE_SK_BOUNDING,
+                                    win_id,
+                                    0,
+                                    0,
+                                    0, // XCB_NONE resets bounding shape to full window
+                                );
                                 shape_mask(
                                     conn.as_ptr(),
                                     XCB_SHAPE_SO_SET,

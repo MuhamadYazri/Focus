@@ -69,7 +69,7 @@ pub fn render_mini_island_content(props: MiniIslandProps<'_>) -> impl IntoElemen
     v_flex()
         .size_full()
         .justify_start()
-        .opacity(content_alpha)
+        .when(content_alpha < 0.999, |d| d.opacity(content_alpha))
         .child(
             // Pinned top header row (42px -> 34px in idle micro-pill, 0px jitter)
             h_flex()
@@ -116,7 +116,7 @@ pub fn render_mini_island_content(props: MiniIslandProps<'_>) -> impl IntoElemen
                                     .w(px(label_full_w * label_t))
                                     .overflow_hidden()
                                     .whitespace_nowrap()
-                                    .opacity(label_t)
+                                    .when(label_t < 0.999, |d| d.opacity(label_t))
                                     .text_size(px(13.0))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(palette.fg_primary)
@@ -149,7 +149,7 @@ pub fn render_mini_island_content(props: MiniIslandProps<'_>) -> impl IntoElemen
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .opacity(arrow_t)
+                                    .when(arrow_t < 0.999, |d| d.opacity(arrow_t))
                                     .text_size(px(12.))
                                     .text_color(palette.fg_secondary)
                                     .when(is_mini_mode, |btn| {
@@ -192,7 +192,7 @@ pub fn render_mini_island_content(props: MiniIslandProps<'_>) -> impl IntoElemen
                             .rounded_full()
                             .bg(palette.fill_secondary)
                             .overflow_hidden()
-                            .opacity(div_t)
+                            .when(div_t < 0.999, |d| d.opacity(div_t))
                             .child(
                                 div()
                                     .h_full()
@@ -210,7 +210,7 @@ pub fn render_mini_island_content(props: MiniIslandProps<'_>) -> impl IntoElemen
                             .gap(px(2.0 + 12.0 * t_side))
                             .child(
                                 div()
-                                    .opacity(t_side)
+                                    .when(t_side < 0.999, |d| d.opacity(t_side))
                                     .mt(px(11.0 * t_side))
                                     .child(pill_button(
                                         "mini-btn-reset",
@@ -223,21 +223,28 @@ pub fn render_mini_island_content(props: MiniIslandProps<'_>) -> impl IntoElemen
                                         },
                                     )),
                             )
-                            .child(div().opacity(t_start).mt(px(11.0 * t_start)).child(
-                                pill_button(
-                                    "mini-btn-play",
-                                    SharedString::from(if is_running { "Pause" } else { "Start" }),
-                                    ButtonVariant::Primary,
-                                    ButtonSize::Sm,
-                                    *palette,
-                                    move |_, _, cx| {
-                                        model_play.update(cx, |m, cx| m.toggle_timer(cx));
-                                    },
-                                ),
-                            ))
                             .child(
                                 div()
-                                    .opacity(t_side)
+                                    .when(t_start < 0.999, |d| d.opacity(t_start))
+                                    .mt(px(11.0 * t_start))
+                                    .child(pill_button(
+                                        "mini-btn-play",
+                                        SharedString::from(if is_running {
+                                            "Pause"
+                                        } else {
+                                            "Start"
+                                        }),
+                                        ButtonVariant::Primary,
+                                        ButtonSize::Sm,
+                                        *palette,
+                                        move |_, _, cx| {
+                                            model_play.update(cx, |m, cx| m.toggle_timer(cx));
+                                        },
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .when(t_side < 0.999, |d| d.opacity(t_side))
                                     .mt(px(11.0 * t_side))
                                     .child(pill_button(
                                         "mini-btn-skip",

@@ -185,7 +185,7 @@ pub fn render_settings_tab(
                 div()
                     .w_full()
                     .h(px(40.0 * goal_cust_t))
-                    .opacity(goal_cust_t)
+                    .when(goal_cust_t < 0.999, |d| d.opacity(goal_cust_t))
                     .overflow_hidden()
                     .child(
                         h_flex()
@@ -1128,7 +1128,7 @@ fn render_int_preset_row(
                 div()
                     .w_full()
                     .h(px(40.0 * cust_t))
-                    .opacity(cust_t)
+                    .when(cust_t < 0.999, |d| d.opacity(cust_t))
                     .overflow_hidden()
                     .child(
                         h_flex()

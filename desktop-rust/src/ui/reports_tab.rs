@@ -370,7 +370,7 @@ pub fn render_reports_tab(
                 .id(SharedString::from(format!("rep-bar-{}", s_idx)))
                 .items_center()
                 .gap(px(BAR_LABEL_GAP))
-                .opacity(1.0 - 0.18 * bar_dim_t)
+                .when(bar_dim_t > 0.005, |d| d.opacity(1.0 - 0.18 * bar_dim_t))
                 .when_some(drill_target, |el, (target_period, target_offset)| {
                     el.cursor_pointer()
                         .active(|s| s.opacity(0.76))
@@ -576,7 +576,7 @@ pub fn render_reports_tab(
                 .w(px(230.))
                 .p(px(10.))
                 .gap(px(6.))
-                .opacity(other_pop_t)
+                .when(other_pop_t < 0.999, |d| d.opacity(other_pop_t))
                 .child(
                     div()
                         .flex_shrink_0()
@@ -1018,7 +1018,7 @@ pub fn render_reports_tab(
                     .relative()
                     .top(px((1.0 - reset_t) * -5.0))
                     .mr(px(4.0 * reset_t))
-                    .opacity(reset_t)
+                    .when(reset_t < 0.999, |d| d.opacity(reset_t))
                     .child(
                         pill_button(
                             "rep-reset-today",
@@ -1738,7 +1738,7 @@ pub fn render_reports_tab(
                         .top(px(fy + (1.0 - pop_t) * 6.0))
                         .px(px(11.))
                         .py(px(7.))
-                        .opacity(pop_t)
+                        .when(pop_t < 0.999, |d| d.opacity(pop_t))
                         .child(
                             h_flex()
                                 .items_center()

@@ -255,7 +255,7 @@ pub fn render_tasks_tab(
             div()
                 .w_full()
                 .h(px(40.0 * add_proj_t))
-                .opacity(add_proj_t)
+                .when(add_proj_t < 0.999, |d| d.opacity(add_proj_t))
                 .overflow_hidden()
                 .child(
                     h_flex()
@@ -473,15 +473,16 @@ pub fn render_tasks_tab(
 
     let mut queue_rows = v_flex().w_full().gap(px(6.));
     if pin_hdr_t > 0.01 {
+        let pin_hdr_clamped = pin_hdr_t.clamp(0.0, 1.0);
         queue_rows = queue_rows.child(
             h_flex()
                 .w_full()
-                .h(px(22. * pin_hdr_t))
+                .h(px(22. * pin_hdr_clamped))
                 .px(px(4.))
                 .gap(px(6.))
                 .items_center()
                 .overflow_hidden()
-                .opacity(pin_hdr_t)
+                .when(pin_hdr_clamped < 0.999, |d| d.opacity(pin_hdr_clamped))
                 .child(lucide_icon(LucideIcon::Pin, 11.5, palette.fg_muted))
                 .child(
                     div()
@@ -643,8 +644,8 @@ pub fn render_tasks_tab(
                 div()
                     .id(SharedString::from(format!("task-row-{}", tid)))
                     .relative()
-                    .top(px(glide_dy))
-                    .opacity(0.45 + 0.55 * glide_t)
+                    .when(glide_dy.abs() > 0.05, |d| d.top(px(glide_dy)))
+                    .when(glide_t < 0.999, |d| d.opacity(0.45 + 0.55 * glide_t))
                     .w_full()
                     .h(px(row_h))
                     .flex_shrink_0()
@@ -751,7 +752,7 @@ pub fn render_tasks_tab(
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .opacity(trigger_t)
+                                    .when(trigger_t < 0.999, |d| d.opacity(trigger_t))
                                     .when(show_trigger, |b| {
                                         b.cursor_pointer()
                                             .hover(move |s| s.bg(pin_hover_bg))
@@ -1316,7 +1317,7 @@ pub fn render_tasks_tab(
                             div()
                                 .w_full()
                                 .h(px(48.0 * insp_cust_t))
-                                .opacity(insp_cust_t)
+                                .when(insp_cust_t < 0.999, |d| d.opacity(insp_cust_t))
                                 .overflow_hidden()
                                 .child(
                                     h_flex()

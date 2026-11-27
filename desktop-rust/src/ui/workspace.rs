@@ -1113,7 +1113,8 @@ impl Render for WorkspaceView {
                     _ => {}
                 }
             })
-            .child(
+            .child({
+                let shell_alpha = 1.0 - 0.24 * eff_idle * (1.0 - morph_t);
                 div()
                     .id("ws-morph-shell")
                     .relative()
@@ -1123,7 +1124,7 @@ impl Render for WorkspaceView {
                     .mt(px(shell_top))
                     .rounded(px(shell_r))
                     .overflow_hidden()
-                    .opacity(1.0 - 0.24 * eff_idle * (1.0 - morph_t))
+                    .when(shell_alpha < 0.999, |d| d.opacity(shell_alpha))
                     .flex()
                     .justify_center()
                     .bg({
@@ -1160,10 +1161,13 @@ impl Render for WorkspaceView {
                     .when(morph_t >= 0.60, |shell| {
                         shell.child(
                             v_flex()
+                                .id("ws-full-content")
                                 .w(px(full_w))
                                 .h(px(full_h))
                                 .flex_shrink_0()
-                                .opacity(full_content_alpha)
+                                .when(full_content_alpha < 0.999, |d| {
+                                    d.opacity(full_content_alpha)
+                                })
                                 .child(top_dock)
                                 .child({
                                     let stage = div()
@@ -1181,7 +1185,9 @@ impl Render for WorkspaceView {
                                                 .bottom_0()
                                                 .left(px(tab_dx_px))
                                                 .w(px(full_w))
-                                                .opacity(tab_opacity)
+                                                .when(tab_opacity < 0.999, |d| {
+                                                    d.opacity(tab_opacity)
+                                                })
                                                 .child(cur_tab_pane),
                                         )
                                     } else {
@@ -1191,25 +1197,31 @@ impl Render for WorkspaceView {
                         )
                     })
                     .when(morph_t <= 0.82, |shell| {
-                        shell.child(div().absolute().inset_0().child(render_mini_island_content(
-                            MiniIslandProps {
-                                model: self.model.clone(),
-                                palette: &palette,
-                                accent: mini_accent,
-                                is_mini_mode,
-                                is_running,
-                                prog,
-                                display_label,
-                                time_text: mini_time_text,
-                                expand_t,
-                                idle_t,
-                                content_alpha: mini_content_alpha,
-                                center_x,
-                                top_y,
-                            },
-                        )))
-                    }),
-            );
+                        shell.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .when(mini_content_alpha < 0.999, |d| {
+                                    d.opacity(mini_content_alpha)
+                                })
+                                .child(render_mini_island_content(MiniIslandProps {
+                                    model: self.model.clone(),
+                                    palette: &palette,
+                                    accent: mini_accent,
+                                    is_mini_mode,
+                                    is_running,
+                                    prog,
+                                    display_label,
+                                    time_text: mini_time_text,
+                                    expand_t,
+                                    idle_t,
+                                    content_alpha: 1.0,
+                                    center_x,
+                                    top_y,
+                                })),
+                        )
+                    })
+            });
 
         // Toast overlay (10px radius obsidian bar, 6px Undo/Review button, animated In/Out)
         if let Some(toast) = active_toast {
@@ -1236,7 +1248,7 @@ impl Render for WorkspaceView {
                         .left(px(full_left))
                         .top(px(full_top + full_h - 56.0 + 12.0 * (1.0 - toast_t)))
                         .w(px(full_w))
-                        .opacity(toast_t)
+                        .when(toast_t < 0.999, |d| d.opacity(toast_t))
                         .flex()
                         .justify_center()
                         .child(
@@ -1685,7 +1697,7 @@ impl Render for WorkspaceView {
                         div()
                             .relative()
                             .top(px(10.0 * (1.0 - modal_t)))
-                            .opacity(modal_t)
+                            .when(modal_t < 0.999, |d| d.opacity(modal_t))
                             .child(modal_card),
                     ),
             );

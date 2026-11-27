@@ -31,6 +31,13 @@ fn tab_index(tab: DesktopTab) -> usize {
     }
 }
 
+fn perf_log_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var("FOCUS_PERF_LOG").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+    })
+}
+
 pub struct WorkspaceView {
     model: Entity<FocusModel>,
     tasks_inputs: Option<TasksInputs>,
@@ -55,6 +62,9 @@ pub struct WorkspaceView {
     last_morph_t: f32,
     last_always_on_top: Option<bool>,
     last_modal_cache: Option<ActiveModal>,
+    perf_last_frame: Option<Instant>,
+    perf_frame_ms: Vec<f32>,
+    perf_render_ms: Vec<f32>,
 }
 
 impl WorkspaceView {
@@ -86,6 +96,9 @@ impl WorkspaceView {
             last_morph_t: 1.0,
             last_always_on_top: None,
             last_modal_cache: None,
+            perf_last_frame: None,
+            perf_frame_ms: Vec::with_capacity(64),
+            perf_render_ms: Vec::with_capacity(64),
         }
     }
 
@@ -119,6 +132,19 @@ impl WorkspaceView {
 
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let perf_start = if perf_log_enabled() {
+            let now = Instant::now();
+            if let Some(prev) = self.perf_last_frame {
+                let dt_ms = now.duration_since(prev).as_secs_f32() * 1000.0;
+                if dt_ms < 250.0 {
+                    self.perf_frame_ms.push(dt_ms);
+                }
+            }
+            self.perf_last_frame = Some(now);
+            Some(now)
+        } else {
+            None
+        };
         if !self.focused_once {
             self.focused_once = true;
             window.focus(&self.focus_handle, cx);
@@ -1531,6 +1557,37 @@ impl Render for WorkspaceView {
                             .child(modal_card),
                     ),
             );
+        }
+
+        if let Some(start) = perf_start {
+            let render_ms = start.elapsed().as_secs_f32() * 1000.0;
+            if self.perf_frame_ms.len() > self.perf_render_ms.len() {
+                self.perf_render_ms.push(render_ms);
+            }
+            if self.perf_frame_ms.len() >= 60 {
+                let mut f_sorted = self.perf_frame_ms.clone();
+                f_sorted.sort_by(|a, b| a.total_cmp(b));
+                let mut r_sorted = self.perf_render_ms.clone();
+                r_sorted.sort_by(|a, b| a.total_cmp(b));
+                let n = f_sorted.len();
+                let f_p50 = f_sorted[n / 2];
+                let f_p95 = f_sorted[((n as f32 * 0.95) as usize).min(n - 1)];
+                let f_p99 = f_sorted[((n as f32 * 0.99) as usize).min(n - 1)];
+                let dropped = f_sorted.iter().filter(|&&ms| ms > 16.6).count();
+                let rn = r_sorted.len().max(1);
+                let r_p50 = r_sorted.get(rn / 2).copied().unwrap_or(0.0);
+                let r_p95 = r_sorted
+                    .get(((rn as f32 * 0.95) as usize).min(rn - 1))
+                    .copied()
+                    .unwrap_or(0.0);
+                let r_max = r_sorted.last().copied().unwrap_or(0.0);
+                eprintln!(
+                    "[FOCUS_PERF] frames=60 | frame_ms P50={:.2} P95={:.2} P99={:.2} dropped(>16.6ms)={} | render_ms P50={:.2} P95={:.2} max={:.2}",
+                    f_p50, f_p95, f_p99, dropped, r_p50, r_p95, r_max
+                );
+                self.perf_frame_ms.clear();
+                self.perf_render_ms.clear();
+            }
         }
 
         root

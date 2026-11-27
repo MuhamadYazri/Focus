@@ -25,6 +25,19 @@ use crate::ui::state::{
     ToastKind, ToastState, UndoAction,
 };
 
+#[derive(Clone)]
+pub struct CachedComboboxCandidate {
+    pub id: String,
+    pub title: String,
+    pub title_lower: String,
+    pub proj_name_lower: String,
+    pub duration_minutes: Option<i32>,
+    pub dot_color: gpui::Hsla,
+    pub pinned: bool,
+}
+
+type ComboboxCacheEntry = ((u64, bool), Arc<Vec<CachedComboboxCandidate>>);
+
 pub struct FocusModel {
     pub storage: Arc<RwLock<DesktopStorage>>,
     pub timer_engine: Arc<DesktopTimerEngine>,
@@ -44,6 +57,7 @@ pub struct FocusModel {
 
     pub cached_tasks_view: Option<CachedTasksView>,
     pub cached_report_view: Option<Arc<CachedReportView>>,
+    pub cached_combobox: Option<ComboboxCacheEntry>,
     pub cached_qr: Option<(String, Arc<RenderImage>)>,
 
     pub current_tab: DesktopTab,
@@ -211,6 +225,7 @@ impl FocusModel {
             cached_sync_state,
             cached_tasks_view: None,
             cached_report_view: None,
+            cached_combobox: None,
             cached_qr: None,
             current_tab: DesktopTab::Timer,
             prev_tab: DesktopTab::Timer,
@@ -578,7 +593,66 @@ impl FocusModel {
         cx.notify();
     }
 
+    pub fn get_or_build_combobox_candidates(
+        &mut self,
+        is_dark: bool,
+    ) -> Arc<Vec<CachedComboboxCandidate>> {
+        let key = (self.data_revision, is_dark);
+        if let Some((cached_key, cached_vec)) = &self.cached_combobox {
+            if *cached_key == key {
+                return Arc::clone(cached_vec);
+            }
+        }
+        let card_bg_rgb = if is_dark {
+            (28, 26, 24)
+        } else {
+            (245, 242, 236)
+        };
+        let list = timer_dropdown_candidates(&self.cached_tasks)
+            .into_iter()
+            .map(|t| {
+                let (proj_name, hex) = t
+                    .project_id
+                    .as_deref()
+                    .and_then(|pid| {
+                        self.cached_projects
+                            .iter()
+                            .find(|p| p.id == pid && !p.is_deleted)
+                    })
+                    .map(|p| (p.name.clone(), p.color.clone()))
+                    .unwrap_or_else(|| {
+                        (
+                            "General".to_string(),
+                            crate::ui::state::GENERAL_CATEGORY_HEX.to_string(),
+                        )
+                    });
+                let guarded =
+                    crate::ui::state::ensure_contrast_hex(&hex, card_bg_rgb, 3.0, is_dark);
+                let dot_color = crate::ui::theme::parse_hex_color(&guarded);
+                let title_lower = t.title.to_lowercase();
+                let proj_name_lower = proj_name.to_lowercase();
+                let pinned = is_task_pinned(&t.priority);
+                CachedComboboxCandidate {
+                    id: t.id.clone(),
+                    title: t.title.clone(),
+                    title_lower,
+                    proj_name_lower,
+                    duration_minutes: t.duration_minutes,
+                    dot_color,
+                    pinned,
+                }
+            })
+            .collect();
+        let arc = Arc::new(list);
+        self.cached_combobox = Some((key, Arc::clone(&arc)));
+        arc
+    }
+
     pub fn switch_mode(&mut self, mode: TimerMode, cx: &mut Context<Self>) {
+        if self.timer_task_menu_open {
+            self.timer_task_menu_open = false;
+            self.combobox_close_gen = self.combobox_close_gen.wrapping_add(1);
+        }
         let engine = self.timer_engine.clone();
         self.rt_handle.spawn(async move {
             engine.set_mode(mode).await;

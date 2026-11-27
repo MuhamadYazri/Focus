@@ -12,10 +12,8 @@ use crate::ui::components::{
 };
 use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::model::FocusModel;
-use crate::ui::state::{
-    ensure_contrast_hex, is_task_pinned, parse_subtasks, timer_dropdown_candidates, truncate_chars,
-};
-use crate::ui::theme::{parse_hex_color, with_alpha, FocusPalette};
+use crate::ui::state::{parse_subtasks, truncate_chars};
+use crate::ui::theme::{with_alpha, FocusPalette};
 
 pub fn render_timer_tab(
     model: Entity<FocusModel>,
@@ -119,61 +117,55 @@ pub fn render_timer_tab(
     let combobox_opened_at = m.combobox_opened_at;
     let combobox_hovered_idx = m.combobox_hovered_idx;
     let active_task_swapped_at = m.active_task_swapped_at;
-    let candidates: Vec<(String, String, Option<i32>, String, String, bool)> =
-        timer_dropdown_candidates(&m.cached_tasks)
-            .into_iter()
-            .map(|t| {
-                let proj = t.project_id.as_deref().and_then(|pid| {
-                    m.cached_projects
-                        .iter()
-                        .find(|p| p.id == pid && !p.is_deleted)
-                });
-                let color = proj
-                    .map(|p| p.color.clone())
-                    .unwrap_or_else(|| "#171513".to_string());
-                let proj_name = proj.map(|p| p.name.clone()).unwrap_or_default();
-                let pinned = is_task_pinned(&t.priority);
-                (
-                    t.id.clone(),
-                    t.title.clone(),
-                    t.duration_minutes,
-                    color,
-                    proj_name,
-                    pinned,
-                )
-            })
-            .collect();
 
     let total_secs = time_left as i32;
 
+    let min_tens_target = (total_secs / 600) as f32;
+    let min_ones_target = (total_secs / 60) as f32;
+    let sec_tens_target = (total_secs / 10) as f32;
+    let sec_ones_target = total_secs as f32;
+
     let min_tens_pos = spring(
         "timer-wheel-min-tens",
-        (total_secs / 600) as f32,
+        min_tens_target,
         Spring::new(Duration::from_millis(240)).with_damping(0.84),
         window,
         cx,
     );
     let min_ones_pos = spring(
         "timer-wheel-min-ones",
-        (total_secs / 60) as f32,
+        min_ones_target,
         Spring::new(Duration::from_millis(240)).with_damping(0.84),
         window,
         cx,
     );
     let sec_tens_pos = spring(
         "timer-wheel-sec-tens",
-        (total_secs / 10) as f32,
+        sec_tens_target,
         Spring::new(Duration::from_millis(240)).with_damping(0.84),
         window,
         cx,
     );
     let sec_ones_pos = spring(
         "timer-wheel-sec-ones",
-        total_secs as f32,
+        sec_ones_target,
         Spring::new(Duration::from_millis(240)).with_damping(0.84),
         window,
         cx,
     );
+
+    let min_tens_vel = min_tens_pos - min_tens_target;
+    let min_ones_vel = min_ones_pos - min_ones_target;
+    let sec_tens_vel = sec_tens_pos - sec_tens_target;
+    let sec_ones_vel = sec_ones_pos - sec_ones_target;
+
+    if min_tens_vel.abs() > 0.004
+        || min_ones_vel.abs() > 0.004
+        || sec_tens_vel.abs() > 0.004
+        || sec_ones_vel.abs() > 0.004
+    {
+        window.request_animation_frame();
+    }
 
     let model_menu_toggle = model.clone();
     let model_no_task = model.clone();
@@ -431,6 +423,7 @@ pub fn render_timer_tab(
                                 .gap(px(8.))
                                 .child(render_rolling_digit(
                                     min_tens_pos,
+                                    min_tens_vel,
                                     10,
                                     min_fsize,
                                     min_fsize * 0.64,
@@ -441,6 +434,7 @@ pub fn render_timer_tab(
                                 ))
                                 .child(render_rolling_digit(
                                     min_ones_pos,
+                                    min_ones_vel,
                                     10,
                                     min_fsize,
                                     min_fsize * 0.64,
@@ -515,6 +509,7 @@ pub fn render_timer_tab(
                                 .gap(px(8.))
                                 .child(render_rolling_digit(
                                     sec_tens_pos,
+                                    sec_tens_vel,
                                     6,
                                     sec_fsize,
                                     sec_fsize * 0.64,
@@ -525,6 +520,7 @@ pub fn render_timer_tab(
                                 ))
                                 .child(render_rolling_digit(
                                     sec_ones_pos,
+                                    sec_ones_vel,
                                     10,
                                     sec_fsize,
                                     sec_fsize * 0.64,
@@ -595,24 +591,22 @@ pub fn render_timer_tab(
         )
         // 4. Floating Animated Combobox Popover (anchored directly on root relative v_flex)
         .when(show_popup, |this| {
+            let candidates = model.update(cx, |m, _| {
+                m.get_or_build_combobox_candidates(palette.is_dark)
+            });
             let query_raw = combobox_search.read(cx).value().to_string();
             let query = query_raw.trim().to_lowercase();
             let query_empty = query.is_empty();
-            let filtered: Vec<(String, String, Option<i32>, String, String, bool)> = candidates
-                .into_iter()
-                .filter(|(_, title, _, _, proj_name, _)| {
+            let filtered: Vec<&crate::ui::model::CachedComboboxCandidate> = candidates
+                .iter()
+                .filter(|c| {
                     query_empty
-                        || title.to_lowercase().contains(&query)
-                        || proj_name.to_lowercase().contains(&query)
+                        || c.title_lower.contains(&query)
+                        || c.proj_name_lower.contains(&query)
                 })
                 .collect();
 
             let is_none = active_task_id.is_none();
-            let card_bg_rgb = if palette.is_dark {
-                (28, 26, 24)
-            } else {
-                (245, 242, 236)
-            };
             let open_elapsed = combobox_opened_at
                 .map(|t| t.elapsed().as_secs_f32())
                 .unwrap_or(1.0);
@@ -731,7 +725,12 @@ pub fn render_timer_tab(
                 );
             }
 
-            for (tid, title, dur, hex, _, pinned) in filtered {
+            for cand in filtered {
+                let tid = &cand.id;
+                let title = &cand.title;
+                let dur = cand.duration_minutes;
+                let dot_col = cand.dot_color;
+                let pinned = cand.pinned;
                 let is_sel = active_task_id.as_deref() == Some(tid.as_str());
                 let model_pick = model.clone();
                 let m_hov = model.clone();
@@ -739,8 +738,6 @@ pub fn render_timer_tab(
                 let idx_here = row_cursor;
                 let (ml_px, row_op) = stagger_for(row_cursor);
                 row_cursor += 1;
-                let guarded = ensure_contrast_hex(&hex, card_bg_rgb, 3.0, palette.is_dark);
-                let dot_col = parse_hex_color(&guarded);
                 rows_inner = rows_inner.child(
                     h_flex()
                         .id(SharedString::from(format!("timer-drop-{}", tid)))
@@ -800,7 +797,7 @@ pub fn render_timer_tab(
                                             gpui::FontWeight::NORMAL
                                         })
                                         .text_color(palette.fg_primary)
-                                        .child(truncate_chars(&title, 24)),
+                                        .child(truncate_chars(title, 24)),
                                 ),
                         )
                         .child(
@@ -986,6 +983,7 @@ pub fn render_timer_tab(
 #[allow(clippy::too_many_arguments)]
 fn render_rolling_digit(
     pos: f32,
+    vel: f32,
     radix: i32,
     fsize: f32,
     col_w: f32,
@@ -1010,10 +1008,55 @@ fn render_rolling_digit(
 
     let mut col = div().relative().w(px(col_w)).h_full().overflow_hidden();
 
+    let has_blur = vel.abs() > 0.15;
+    let blur_strength = ((vel.abs() - 0.15) / 1.2).clamp(0.0, 1.0);
+    let dir = if vel > 0.0 { 1.0_f32 } else { -1.0_f32 };
+
     for offset in -1..=1 {
         let rel = (offset as f32) - frac;
         let val = (-(base_i + offset)).rem_euclid(radix);
         let top_y = base_top + rel * roll_stride;
+        if has_blur {
+            let g2_off = dir * (7.0 + 8.0 * blur_strength);
+            let g1_off = dir * (3.5 + 4.5 * blur_strength);
+            col = col
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .right(px(0.))
+                        .top(px(top_y + g2_off))
+                        .h_full()
+                        .flex()
+                        .when(align_bottom, |d| d.items_end())
+                        .when(!align_bottom, |d| d.items_center())
+                        .when(align_end, |d| d.justify_end())
+                        .when(!align_end, |d| d.justify_start())
+                        .text_size(px(fsize))
+                        .line_height(px(line_h))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(with_alpha(color, 0.07 * blur_strength))
+                        .child(val.to_string()),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .right(px(0.))
+                        .top(px(top_y + g1_off))
+                        .h_full()
+                        .flex()
+                        .when(align_bottom, |d| d.items_end())
+                        .when(!align_bottom, |d| d.items_center())
+                        .when(align_end, |d| d.justify_end())
+                        .when(!align_end, |d| d.justify_start())
+                        .text_size(px(fsize))
+                        .line_height(px(line_h))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(with_alpha(color, 0.14 * blur_strength))
+                        .child(val.to_string()),
+                );
+        }
         col = col.child(
             div()
                 .absolute()

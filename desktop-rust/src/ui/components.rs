@@ -759,8 +759,9 @@ pub fn segmented_pills(
         .relative()
         .w(px(total_w))
         .h(px(height))
+        .px(px(2.))
         .pt(px(2.))
-        .pb(px(3.))
+        .pb(px(4.))
         .rounded(px(8.))
         .bg(palette.bg_card)
         .border_1()
@@ -850,6 +851,13 @@ pub fn apple_switch(
         .bg(track_col)
         .border_1()
         .border_color(border_col)
+        .shadow(vec![gpui::BoxShadow {
+            color: rgba_u8(0, 0, 0, if checked { 75 } else { 32 }),
+            offset: gpui::point(px(0.), px(1.5)),
+            blur_radius: px(2.0),
+            spread_radius: px(0.),
+            inset: true,
+        }])
         .relative()
         .cursor_pointer()
         .on_hover(move |hovered, _, cx| {
@@ -870,7 +878,23 @@ pub fn apple_switch(
                 .w(px(knob_w))
                 .h(px(18.))
                 .rounded_full()
-                .bg(knob_col),
+                .bg(knob_col)
+                .shadow(vec![
+                    gpui::BoxShadow {
+                        color: rgba_u8(0, 0, 0, 52),
+                        offset: gpui::point(px(0.), px(1.5)),
+                        blur_radius: px(0.0),
+                        spread_radius: px(0.),
+                        inset: false,
+                    },
+                    gpui::BoxShadow {
+                        color: rgba_u8(0, 0, 0, 35),
+                        offset: gpui::point(px(0.), px(2.5)),
+                        blur_radius: px(4.0),
+                        spread_radius: px(0.),
+                        inset: false,
+                    },
+                ]),
         )
 }
 

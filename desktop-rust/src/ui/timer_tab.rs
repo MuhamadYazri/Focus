@@ -8,7 +8,7 @@ use gpui_base::{h_flex, input::InputState, spring, v_flex, Input, Spring};
 
 use crate::service::timer::TimerMode;
 use crate::ui::components::{
-    liquid_glass_card, pill_button, with_scroll_fade_masks, ButtonSize, ButtonVariant,
+    liquid_glass_card, mix_rgb, pill_button, with_scroll_fade_masks, ButtonSize, ButtonVariant,
 };
 use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::model::FocusModel;
@@ -245,12 +245,38 @@ pub fn render_timer_tab(
                             }
                             let swap_t = 1.0 - (1.0 - raw_swap).powi(3);
                             let search_ent_open = combobox_search.clone();
+                            let sel_hov_state =
+                                window.use_keyed_state("timer-task-sel-hov-st", cx, |_, _| false);
+                            let is_sel_hov = *sel_hov_state.read(cx);
+                            let sel_hov_t = spring(
+                                "timer-task-sel-hov-sp",
+                                if is_sel_hov || menu_open {
+                                    1.0_f32
+                                } else {
+                                    0.0_f32
+                                },
+                                Spring::new(Duration::from_millis(180)).with_damping(0.88),
+                                window,
+                                cx,
+                            )
+                            .clamp(0.0, 1.0);
+                            let chevron_col =
+                                mix_rgb(palette.fg_muted, palette.fg_primary, sel_hov_t);
                             h_flex()
                                 .id("timer-task-selector")
                                 .max_w_full()
                                 .gap(px(10.))
                                 .items_center()
                                 .cursor_pointer()
+                                .active(|s| s.opacity(0.78))
+                                .on_hover(move |hov, _, cx| {
+                                    sel_hov_state.update(cx, |v, cx| {
+                                        if *v != *hov {
+                                            *v = *hov;
+                                            cx.notify();
+                                        }
+                                    });
+                                })
                                 .on_click(move |_, win, cx| {
                                     let next_open =
                                         !model_menu_toggle.read(cx).timer_task_menu_open;
@@ -274,11 +300,9 @@ pub fn render_timer_tab(
                                         .text_color(palette.fg_primary)
                                         .child(active_title),
                                 )
-                                .child(div().flex_shrink_0().pt(px(2.)).child(lucide_icon(
-                                    LucideIcon::ChevronsUpDown,
-                                    16.0,
-                                    palette.fg_muted,
-                                )))
+                                .child(div().flex_shrink_0().pt(px(2.0 - 1.2 * sel_hov_t)).child(
+                                    lucide_icon(LucideIcon::ChevronsUpDown, 16.0, chevron_col),
+                                ))
                         })
                         .child(
                             div()
@@ -297,6 +321,21 @@ pub fn render_timer_tab(
                                 total,
                             } = pill;
                             let m_sub = model.clone();
+                            let sub_hov_state =
+                                window
+                                    .use_keyed_state("timer-subtask-pill-hov-st", cx, |_, _| false);
+                            let is_sub_hov = *sub_hov_state.read(cx);
+                            let sub_hov_t = spring(
+                                "timer-subtask-pill-hov-sp",
+                                if is_sub_hov { 1.0_f32 } else { 0.0_f32 },
+                                Spring::new(Duration::from_millis(180)).with_damping(0.88),
+                                window,
+                                cx,
+                            )
+                            .clamp(0.0, 1.0);
+                            let pill_bg = mix_rgb(palette.bg_card, palette.bg_muted, sub_hov_t);
+                            let box_border =
+                                mix_rgb(palette.fg_muted, palette.fg_primary, sub_hov_t);
                             col.child(match next_opt {
                                 Some((sid, stitle)) => h_flex()
                                     .id("timer-active-subtask-pill")
@@ -306,12 +345,20 @@ pub fn render_timer_tab(
                                     .px(px(10.))
                                     .gap(px(8.))
                                     .rounded(px(8.))
-                                    .bg(palette.bg_card)
+                                    .bg(pill_bg)
                                     .border_1()
                                     .border_color(palette.border)
                                     .items_center()
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(palette.bg_muted))
+                                    .active(|s| s.opacity(0.80))
+                                    .on_hover(move |hov, _, cx| {
+                                        sub_hov_state.update(cx, |v, cx| {
+                                            if *v != *hov {
+                                                *v = *hov;
+                                                cx.notify();
+                                            }
+                                        });
+                                    })
                                     .on_click(move |_, _, cx| {
                                         m_sub.update(cx, |m, cx| m.toggle_subtask(&tid, &sid, cx));
                                     })
@@ -322,7 +369,7 @@ pub fn render_timer_tab(
                                             .flex_shrink_0()
                                             .rounded(px(3.))
                                             .border_1()
-                                            .border_color(palette.fg_muted),
+                                            .border_color(box_border),
                                     )
                                     .child(
                                         div()
@@ -633,6 +680,7 @@ pub fn render_timer_tab(
                         .items_center()
                         .justify_between()
                         .cursor_pointer()
+                        .active(|s| s.opacity(0.78))
                         .on_hover(move |hov, _, cx| {
                             if *hov {
                                 m_hov0.update(cx, |m, cx| {
@@ -702,6 +750,7 @@ pub fn render_timer_tab(
                         .justify_between()
                         .gap(px(8.))
                         .cursor_pointer()
+                        .active(|s| s.opacity(0.78))
                         .on_hover(move |hov, _, cx| {
                             if *hov {
                                 m_hov.update(cx, |m, cx| {

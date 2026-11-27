@@ -9,8 +9,8 @@ use gpui::{
 use gpui_base::{h_flex, spring, v_flex, Spring};
 
 use crate::ui::components::{
-    disabled_pill_button, liquid_glass_card, pill_button, segmented_pills, with_scroll_fade_masks,
-    ButtonSize, ButtonVariant,
+    disabled_pill_button, liquid_glass_card, mix_rgb, pill_button, segmented_pills,
+    with_scroll_fade_masks, ButtonSize, ButtonVariant,
 };
 use crate::ui::model::FocusModel;
 use crate::ui::state::{
@@ -78,7 +78,7 @@ pub fn render_reports_tab(
         report,
         period,
         offset,
-        anim_gen,
+        report_anim_started_at,
         daily_goal_hours,
         hover_bar,
         hover_cell,
@@ -95,7 +95,7 @@ pub fn render_reports_tab(
             report,
             m.report_period,
             m.report_offset,
-            m.report_anim_gen,
+            m.report_anim_started_at,
             m.cached_settings.daily_goal_hours,
             m.report_hover_bar.clone(),
             m.report_hover_cell.clone(),
@@ -116,14 +116,16 @@ pub fn render_reports_tab(
         ReportPeriod::All => 3,
     };
 
-    let bars_grow = spring(
-        SharedString::from(format!("reports-bars-grow-{}", anim_gen)),
-        1.0_f32,
-        Spring::new(Duration::from_millis(420)).with_damping(0.82),
-        window,
-        cx,
-    )
-    .clamp(0.0, 1.0);
+    let bars_grow = match report_anim_started_at {
+        Some(started) => {
+            let raw = (started.elapsed().as_secs_f32() / 0.36).clamp(0.0, 1.0);
+            if raw < 1.0 {
+                window.request_animation_frame();
+            }
+            1.0 - (1.0 - raw).powi(3)
+        }
+        None => 1.0_f32,
+    };
 
     let m_prev = model.clone();
     let m_next = model.clone();
@@ -282,12 +284,32 @@ pub fn render_reports_tab(
         let seg_heights = stack_segment_heights_clamped(&slot.segments, avail_h, 2.0);
         let is_hovered = hover_bar.as_deref() == Some(slot.tooltip_text.as_str());
         let any_hovered = hover_bar.is_some();
+        let bar_hov_t = spring(
+            SharedString::from(format!("rep-bar-hov-sp-{}", s_idx)),
+            if is_hovered { 1.0_f32 } else { 0.0_f32 },
+            Spring::new(Duration::from_millis(160)).with_damping(0.88),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+        let bar_dim_t = spring(
+            SharedString::from(format!("rep-bar-dim-sp-{}", s_idx)),
+            if any_hovered && !is_hovered {
+                1.0_f32
+            } else {
+                0.0_f32
+            },
+            Spring::new(Duration::from_millis(160)).with_damping(0.88),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
 
         let mut stack_col = v_flex()
             .w(px(bar_w))
             .h(px(max_bar_h))
             .rounded(px(6.))
-            .when(is_hovered, |c| c.bg(with_alpha(palette.fg_primary, 0.06)))
+            .bg(with_alpha(palette.fg_primary, 0.06 * bar_hov_t))
             .justify_end()
             .gap(px(2.));
 
@@ -329,17 +351,15 @@ pub fn render_reports_tab(
                 .id(SharedString::from(format!("rep-bar-{}", s_idx)))
                 .items_center()
                 .gap(px(BAR_LABEL_GAP))
-                .opacity(if any_hovered && !is_hovered {
-                    0.82
-                } else {
-                    1.0
-                })
+                .opacity(1.0 - 0.18 * bar_dim_t)
                 .when_some(drill_target, |el, (target_period, target_offset)| {
-                    el.cursor_pointer().on_click(move |_, _, cx| {
-                        m_click.update(cx, |m, cx| {
-                            m.jump_to_report_period(target_period, target_offset, cx);
-                        });
-                    })
+                    el.cursor_pointer()
+                        .active(|s| s.opacity(0.76))
+                        .on_click(move |_, _, cx| {
+                            m_click.update(cx, |m, cx| {
+                                m.jump_to_report_period(target_period, target_offset, cx);
+                            });
+                        })
                 })
                 .on_hover(move |hovered, _, cx| {
                     let tip_val = if *hovered { Some(tip.clone()) } else { None };
@@ -438,33 +458,38 @@ pub fn render_reports_tab(
         );
     }
     let extra_cat_count = report.cat_stats.len().saturating_sub(3);
+    let other_pop_t = spring(
+        "reports-other-popover-open",
+        if other_open && report.cat_stats.len() > 4 {
+            1.0_f32
+        } else {
+            0.0_f32
+        },
+        Spring::new(Duration::from_millis(200)).with_damping(0.88),
+        window,
+        cx,
+    )
+    .clamp(0.0, 1.0);
     if report.cat_stats.len() > 4 {
         let m_other = model.clone();
+        let other_pill_bg = mix_rgb(palette.bg_background, palette.primary, other_pop_t);
+        let other_pill_border = mix_rgb(palette.border, palette.primary, other_pop_t);
+        let other_pill_fg = mix_rgb(palette.fg_secondary, palette.primary_fg, other_pop_t);
         legend_row = legend_row.child(
             div()
                 .id("reports-other-legend-pill")
                 .px(px(6.))
                 .py(px(2.))
                 .rounded(px(5.))
-                .bg(if other_open {
-                    palette.primary
-                } else {
-                    palette.bg_background
-                })
+                .bg(other_pill_bg)
                 .border_1()
-                .border_color(if other_open {
-                    palette.primary
-                } else {
-                    palette.border
-                })
+                .border_color(other_pill_border)
                 .cursor_pointer()
                 .text_size(px(11.))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(if other_open {
-                    palette.primary_fg
-                } else {
-                    palette.fg_secondary
-                })
+                .text_color(other_pill_fg)
+                .when(!other_open, |d| d.hover(|s| s.bg(palette.bg_muted)))
+                .active(|s| s.opacity(0.78))
                 .on_click(move |_, _, cx| {
                     m_other.update(cx, |m, cx| {
                         m.report_other_open = !m.report_other_open;
@@ -475,7 +500,7 @@ pub fn render_reports_tab(
         );
     }
 
-    let other_popover = if other_open && report.cat_stats.len() > 4 {
+    let other_popover = if other_pop_t > 0.01 && report.cat_stats.len() > 4 {
         let mut pop_list = v_flex()
             .id("reports-other-popover-list")
             .w_full()
@@ -526,11 +551,12 @@ pub fn render_reports_tab(
             liquid_glass_card(palette, 10.0)
                 .occlude()
                 .absolute()
-                .top(px(42.))
+                .top(px(42.0 - 6.0 * (1.0 - other_pop_t)))
                 .right(px(card_pad))
                 .w(px(230.))
                 .p(px(10.))
                 .gap(px(6.))
+                .opacity(other_pop_t)
                 .child(
                     div()
                         .flex_shrink_0()
@@ -711,37 +737,39 @@ pub fn render_reports_tab(
             col_flex = col_flex.child(
                 styled_cell
                     .when(!cell.is_future, |el| {
-                        el.cursor_pointer().on_click(move |_, _, cx| {
-                            let (target_period, target_offset) = match click_period {
-                                ReportPeriod::Weekly => {
-                                    let monday_this = today
-                                        - chrono::Duration::days(
-                                            today.weekday().num_days_from_monday() as i64,
-                                        );
-                                    let cell_monday = cell_date
-                                        - chrono::Duration::days(
-                                            cell_date.weekday().num_days_from_monday() as i64,
-                                        );
-                                    let week_offset =
-                                        ((cell_monday - monday_this).num_days() / 7).min(0);
-                                    (ReportPeriod::Weekly, week_offset)
-                                }
-                                ReportPeriod::Monthly => {
-                                    let m_now = today.year() * 12 + (today.month() as i32 - 1);
-                                    let m_cell =
-                                        cell_date.year() * 12 + (cell_date.month() as i32 - 1);
-                                    let month_offset = ((m_cell - m_now) as i64).min(0);
-                                    (ReportPeriod::Monthly, month_offset)
-                                }
-                                ReportPeriod::Daily | ReportPeriod::All => {
-                                    let day_offset = (cell_date - today).num_days().min(0);
-                                    (ReportPeriod::Daily, day_offset)
-                                }
-                            };
-                            m_cell_click.update(cx, |m, cx| {
-                                m.jump_to_report_period(target_period, target_offset, cx);
-                            });
-                        })
+                        el.cursor_pointer()
+                            .active(|s| s.opacity(0.72))
+                            .on_click(move |_, _, cx| {
+                                let (target_period, target_offset) = match click_period {
+                                    ReportPeriod::Weekly => {
+                                        let monday_this = today
+                                            - chrono::Duration::days(
+                                                today.weekday().num_days_from_monday() as i64,
+                                            );
+                                        let cell_monday = cell_date
+                                            - chrono::Duration::days(
+                                                cell_date.weekday().num_days_from_monday() as i64,
+                                            );
+                                        let week_offset =
+                                            ((cell_monday - monday_this).num_days() / 7).min(0);
+                                        (ReportPeriod::Weekly, week_offset)
+                                    }
+                                    ReportPeriod::Monthly => {
+                                        let m_now = today.year() * 12 + (today.month() as i32 - 1);
+                                        let m_cell =
+                                            cell_date.year() * 12 + (cell_date.month() as i32 - 1);
+                                        let month_offset = ((m_cell - m_now) as i64).min(0);
+                                        (ReportPeriod::Monthly, month_offset)
+                                    }
+                                    ReportPeriod::Daily | ReportPeriod::All => {
+                                        let day_offset = (cell_date - today).num_days().min(0);
+                                        (ReportPeriod::Daily, day_offset)
+                                    }
+                                };
+                                m_cell_click.update(cx, |m, cx| {
+                                    m.jump_to_report_period(target_period, target_offset, cx);
+                                });
+                            })
                     })
                     .on_hover(move |hovered, _, cx| {
                         let tip_val = if *hovered {

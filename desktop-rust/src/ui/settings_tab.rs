@@ -1,11 +1,13 @@
+use std::time::Duration;
+
 use gpui::{
     div, img, prelude::FluentBuilder as _, px, App, Entity, ImageSource, InteractiveElement,
     IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
 };
-use gpui_base::{h_flex, v_flex};
+use gpui_base::{h_flex, spring, v_flex, Spring};
 
 use crate::ui::components::{
-    apple_switch, disabled_pill_button, pill_button, ButtonSize, ButtonVariant,
+    apple_switch, disabled_pill_button, mix_rgb, pill_button, ButtonSize, ButtonVariant,
 };
 use crate::ui::model::FocusModel;
 use crate::ui::state::{
@@ -149,6 +151,14 @@ pub fn render_settings_tab(
     let goal_mins_total = (settings.daily_goal_hours * 60.0).round() as i32;
     let goal_at_min = settings.daily_goal_hours <= 0.51;
     let goal_at_max = settings.daily_goal_hours >= 15.99;
+    let goal_cust_t = spring(
+        "set-goal-custom-open",
+        if is_goal_custom { 1.0_f32 } else { 0.0_f32 },
+        Spring::new(Duration::from_millis(200)).with_damping(0.88),
+        window,
+        cx,
+    )
+    .clamp(0.0, 1.0);
     let daily_goal_row = v_flex()
         .w_full()
         .py(px(if compact_h { 3. } else { 5. }))
@@ -168,78 +178,96 @@ pub fn render_settings_tab(
                 )
                 .child(goal_pills),
         )
-        .when(is_goal_custom, |col| {
+        .when(goal_cust_t > 0.01, |col| {
             let m_dec = model.clone();
             let m_inc = model.clone();
             col.child(
-                h_flex()
+                div()
                     .w_full()
-                    .pt(px(6.))
-                    .border_t_1()
-                    .border_color(palette.border)
-                    .justify_end()
-                    .gap(px(8.))
-                    .items_center()
-                    .child(if goal_at_min {
-                        disabled_pill_button("set-goal-dec-dis", "−", ButtonSize::Sm, palette)
-                            .into_any_element()
-                    } else {
-                        pill_button(
-                            "set-goal-dec",
-                            "−",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Sm,
-                            palette,
-                            move |_, _, cx| {
-                                m_dec.update(cx, |m, cx| {
-                                    m.apply_settings_change(
-                                        false,
-                                        true,
-                                        |s| {
-                                            s.daily_goal_hours = (s.daily_goal_hours - 0.5).max(0.5)
-                                        },
-                                        cx,
-                                    );
-                                });
-                            },
-                        )
-                        .into_any_element()
-                    })
+                    .h(px(36.0 * goal_cust_t))
+                    .opacity(goal_cust_t)
+                    .overflow_hidden()
                     .child(
-                        div()
-                            .min_w(px(48.))
-                            .flex()
-                            .justify_center()
-                            .text_size(px(13.))
-                            .text_color(palette.fg_primary)
-                            .child(format_hours_compact(goal_mins_total)),
-                    )
-                    .child(if goal_at_max {
-                        disabled_pill_button("set-goal-inc-dis", "+", ButtonSize::Sm, palette)
-                            .into_any_element()
-                    } else {
-                        pill_button(
-                            "set-goal-inc",
-                            "+",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Sm,
-                            palette,
-                            move |_, _, cx| {
-                                m_inc.update(cx, |m, cx| {
-                                    m.apply_settings_change(
-                                        false,
-                                        true,
-                                        |s| {
-                                            s.daily_goal_hours =
-                                                (s.daily_goal_hours + 0.5).min(16.0)
-                                        },
-                                        cx,
-                                    );
-                                });
-                            },
-                        )
-                        .into_any_element()
-                    }),
+                        h_flex()
+                            .w_full()
+                            .pt(px(6.))
+                            .border_t_1()
+                            .border_color(palette.border)
+                            .justify_end()
+                            .gap(px(8.))
+                            .items_center()
+                            .child(if goal_at_min {
+                                disabled_pill_button(
+                                    "set-goal-dec-dis",
+                                    "−",
+                                    ButtonSize::Sm,
+                                    palette,
+                                )
+                                .into_any_element()
+                            } else {
+                                pill_button(
+                                    "set-goal-dec",
+                                    "−",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    palette,
+                                    move |_, _, cx| {
+                                        m_dec.update(cx, |m, cx| {
+                                            m.apply_settings_change(
+                                                false,
+                                                true,
+                                                |s| {
+                                                    s.daily_goal_hours =
+                                                        (s.daily_goal_hours - 0.5).max(0.5)
+                                                },
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                )
+                                .into_any_element()
+                            })
+                            .child(
+                                div()
+                                    .min_w(px(48.))
+                                    .flex()
+                                    .justify_center()
+                                    .text_size(px(13.))
+                                    .text_color(palette.fg_primary)
+                                    .child(format_hours_compact(goal_mins_total)),
+                            )
+                            .child(if goal_at_max {
+                                disabled_pill_button(
+                                    "set-goal-inc-dis",
+                                    "+",
+                                    ButtonSize::Sm,
+                                    palette,
+                                )
+                                .into_any_element()
+                            } else {
+                                pill_button(
+                                    "set-goal-inc",
+                                    "+",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    palette,
+                                    move |_, _, cx| {
+                                        m_inc.update(cx, |m, cx| {
+                                            m.apply_settings_change(
+                                                false,
+                                                true,
+                                                |s| {
+                                                    s.daily_goal_hours =
+                                                        (s.daily_goal_hours + 0.5).min(16.0)
+                                                },
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                )
+                                .into_any_element()
+                            }),
+                    ),
             )
         });
 
@@ -281,6 +309,8 @@ pub fn render_settings_tab(
                     1,
                     180,
                     5,
+                    window,
+                    cx,
                 ))
                 .child(render_int_preset_row(
                     "set-short",
@@ -298,6 +328,8 @@ pub fn render_settings_tab(
                     1,
                     60,
                     1,
+                    window,
+                    cx,
                 ))
                 .child(render_int_preset_row(
                     "set-long",
@@ -315,6 +347,8 @@ pub fn render_settings_tab(
                     1,
                     90,
                     5,
+                    window,
+                    cx,
                 ))
                 .child(render_int_preset_row(
                     "set-interval",
@@ -332,6 +366,8 @@ pub fn render_settings_tab(
                     1,
                     12,
                     1,
+                    window,
+                    cx,
                 ))
                 .child(daily_goal_row),
         );
@@ -585,6 +621,15 @@ pub fn render_settings_tab(
     for seg_idx in 1..=10 {
         let target_vol = (seg_idx as f32) * 0.1;
         let filled = settings.sound_volume + 0.01 >= target_vol;
+        let seg_t = spring(
+            SharedString::from(format!("set-vol-seg-sp-{}", seg_idx)),
+            if filled { 1.0_f32 } else { 0.0_f32 },
+            Spring::new(Duration::from_millis(180)).with_damping(0.88),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+        let seg_bg = mix_rgb(palette.fill_secondary, palette.primary, seg_t);
         let m_seg = model.clone();
         vol_segments = vol_segments.child(
             div()
@@ -593,11 +638,9 @@ pub fn render_settings_tab(
                 .h(px(6.))
                 .rounded_full()
                 .cursor_pointer()
-                .bg(if filled {
-                    palette.primary
-                } else {
-                    palette.fill_secondary
-                })
+                .bg(seg_bg)
+                .hover(|s| s.opacity(0.84))
+                .active(|s| s.opacity(0.68))
                 .on_click(move |_, _, cx| {
                     m_seg.update(cx, |m, cx| {
                         m.audio_engine.refresh_playing_volume(target_vol);
@@ -989,8 +1032,18 @@ fn render_int_preset_row(
     min_v: i32,
     max_v: i32,
     step: i32,
+    window: &mut Window,
+    cx: &mut App,
 ) -> impl IntoElement {
     let is_custom = custom_open || !presets.contains(&current_val);
+    let cust_t = spring(
+        SharedString::from(format!("{}-custom-open", id_prefix)),
+        if is_custom { 1.0_f32 } else { 0.0_f32 },
+        Spring::new(Duration::from_millis(200)).with_damping(0.88),
+        window,
+        cx,
+    )
+    .clamp(0.0, 1.0);
     let mut pills = h_flex().gap(px(5.)).flex_wrap();
     for &p in presets {
         let active = !custom_open && current_val == p;
@@ -1070,83 +1123,90 @@ fn render_int_preset_row(
                 )
                 .child(pills),
         )
-        .when(is_custom, |col| {
+        .when(cust_t > 0.01, |col| {
             col.child(
-                h_flex()
+                div()
                     .w_full()
-                    .pt(px(6.))
-                    .border_t_1()
-                    .border_color(palette.border)
-                    .justify_end()
-                    .gap(px(8.))
-                    .items_center()
-                    .child(if at_min {
-                        disabled_pill_button(
-                            SharedString::from(format!("{}-dec-dis", id_prefix)),
-                            "−",
-                            ButtonSize::Sm,
-                            palette,
-                        )
-                        .into_any_element()
-                    } else {
-                        pill_button(
-                            SharedString::from(format!("{}-dec", id_prefix)),
-                            "−",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Sm,
-                            palette,
-                            move |_, _, cx| {
-                                m_dec.update(cx, |m, cx| {
-                                    let next = (current_val - step).max(min_v);
-                                    m.apply_settings_change(
-                                        true,
-                                        true,
-                                        move |s| mutate_setting(s, next),
-                                        cx,
-                                    );
-                                });
-                            },
-                        )
-                        .into_any_element()
-                    })
+                    .h(px(36.0 * cust_t))
+                    .opacity(cust_t)
+                    .overflow_hidden()
                     .child(
-                        div()
-                            .min_w(px(48.))
-                            .flex()
-                            .justify_center()
-                            .text_size(px(13.))
-                            .text_color(palette.fg_primary)
-                            .child(format!("{}{}", current_val, suffix)),
-                    )
-                    .child(if at_max {
-                        disabled_pill_button(
-                            SharedString::from(format!("{}-inc-dis", id_prefix)),
-                            "+",
-                            ButtonSize::Sm,
-                            palette,
-                        )
-                        .into_any_element()
-                    } else {
-                        pill_button(
-                            SharedString::from(format!("{}-inc", id_prefix)),
-                            "+",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Sm,
-                            palette,
-                            move |_, _, cx| {
-                                m_inc.update(cx, |m, cx| {
-                                    let next = (current_val + step).min(max_v);
-                                    m.apply_settings_change(
-                                        true,
-                                        true,
-                                        move |s| mutate_setting(s, next),
-                                        cx,
-                                    );
-                                });
-                            },
-                        )
-                        .into_any_element()
-                    }),
+                        h_flex()
+                            .w_full()
+                            .pt(px(6.))
+                            .border_t_1()
+                            .border_color(palette.border)
+                            .justify_end()
+                            .gap(px(8.))
+                            .items_center()
+                            .child(if at_min {
+                                disabled_pill_button(
+                                    SharedString::from(format!("{}-dec-dis", id_prefix)),
+                                    "−",
+                                    ButtonSize::Sm,
+                                    palette,
+                                )
+                                .into_any_element()
+                            } else {
+                                pill_button(
+                                    SharedString::from(format!("{}-dec", id_prefix)),
+                                    "−",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    palette,
+                                    move |_, _, cx| {
+                                        m_dec.update(cx, |m, cx| {
+                                            let next = (current_val - step).max(min_v);
+                                            m.apply_settings_change(
+                                                true,
+                                                true,
+                                                move |s| mutate_setting(s, next),
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                )
+                                .into_any_element()
+                            })
+                            .child(
+                                div()
+                                    .min_w(px(48.))
+                                    .flex()
+                                    .justify_center()
+                                    .text_size(px(13.))
+                                    .text_color(palette.fg_primary)
+                                    .child(format!("{}{}", current_val, suffix)),
+                            )
+                            .child(if at_max {
+                                disabled_pill_button(
+                                    SharedString::from(format!("{}-inc-dis", id_prefix)),
+                                    "+",
+                                    ButtonSize::Sm,
+                                    palette,
+                                )
+                                .into_any_element()
+                            } else {
+                                pill_button(
+                                    SharedString::from(format!("{}-inc", id_prefix)),
+                                    "+",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    palette,
+                                    move |_, _, cx| {
+                                        m_inc.update(cx, |m, cx| {
+                                            let next = (current_val + step).min(max_v);
+                                            m.apply_settings_change(
+                                                true,
+                                                true,
+                                                move |s| mutate_setting(s, next),
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                )
+                                .into_any_element()
+                            }),
+                    ),
             )
         })
 }

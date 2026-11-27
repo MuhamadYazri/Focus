@@ -158,6 +158,7 @@ pub fn render_mini_island_content(props: MiniIslandProps<'_>) -> impl IntoElemen
                                                 s.bg(palette.fill_secondary)
                                                     .text_color(palette.fg_primary)
                                             })
+                                            .active(|s| s.opacity(0.75))
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                                 cx.stop_propagation();
                                             })

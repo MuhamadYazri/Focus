@@ -74,6 +74,7 @@ pub struct FocusModel {
     pub report_offset: i64,
     pub prev_report_chart_key: ReportChartKey,
     pub report_anim_gen: u64,
+    pub report_anim_started_at: Option<Instant>,
     pub report_hover_bar: Option<String>,
     pub report_hover_cell: Option<String>,
     pub report_hover_color: Option<String>,
@@ -237,6 +238,7 @@ impl FocusModel {
             report_offset: 0,
             prev_report_chart_key: initial_chart_key,
             report_anim_gen: 0,
+            report_anim_started_at: Some(Instant::now()),
             custom_work_open: false,
             custom_short_break_open: false,
             custom_long_break_open: false,
@@ -368,6 +370,7 @@ impl FocusModel {
         if chart_key != self.prev_report_chart_key {
             self.prev_report_chart_key = chart_key;
             self.report_anim_gen = self.report_anim_gen.wrapping_add(1);
+            self.report_anim_started_at = Some(Instant::now());
         }
         let key = ReportCacheKey {
             data_revision: self.data_revision,
@@ -544,6 +547,9 @@ impl FocusModel {
             self.tab_switch_gen = self.tab_switch_gen.wrapping_add(1);
             self.timer_task_menu_open = false;
             self.clear_report_hover();
+            if tab == DesktopTab::Reports {
+                self.report_anim_started_at = Some(Instant::now());
+            }
             cx.notify();
         }
     }

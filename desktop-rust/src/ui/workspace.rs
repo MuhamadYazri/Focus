@@ -10,7 +10,8 @@ use gpui_base::{h_flex, spring, v_flex, Spring};
 
 use crate::service::timer::TimerMode;
 use crate::ui::components::{
-    external_arrow_icon, liquid_glass_card, pill_button, segmented_pills, ButtonSize, ButtonVariant,
+    external_arrow_icon, liquid_glass_card, mix_rgb, pill_button, segmented_pills, ButtonSize,
+    ButtonVariant,
 };
 use crate::ui::mini_overlay::{render_mini_island_content, smoothstep, MiniIslandProps};
 use crate::ui::model::FocusModel;
@@ -53,6 +54,7 @@ pub struct WorkspaceView {
     virtual_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     last_morph_t: f32,
     last_always_on_top: Option<bool>,
+    last_modal_cache: Option<ActiveModal>,
 }
 
 impl WorkspaceView {
@@ -83,6 +85,7 @@ impl WorkspaceView {
             virtual_bounds: None,
             last_morph_t: 1.0,
             last_always_on_top: None,
+            last_modal_cache: None,
         }
     }
 
@@ -1050,9 +1053,18 @@ impl Render for WorkspaceView {
                     }),
             );
 
-        // Toast overlay (10px radius obsidian bar, 6px Undo/Review button)
+        // Toast overlay (10px radius obsidian bar, 6px Undo/Review button, animated In/Out)
         if let Some(toast) = active_toast {
-            if toast.created_at.elapsed().as_secs_f32() < toast.duration_secs {
+            let elapsed = toast.created_at.elapsed().as_secs_f32();
+            if elapsed < toast.duration_secs {
+                let enter_raw = (elapsed / 0.22).clamp(0.0, 1.0);
+                let enter_t = 1.0 - (1.0 - enter_raw).powi(3);
+                let exit_raw = ((toast.duration_secs - elapsed) / 0.22).clamp(0.0, 1.0);
+                let exit_t = 1.0 - (1.0 - exit_raw).powi(2);
+                let toast_t = enter_t.min(exit_t);
+                if elapsed < 0.25 || elapsed > (toast.duration_secs - 0.28).max(0.0) {
+                    window.request_animation_frame();
+                }
                 let m_undo = self.model.clone();
                 let undo_opt = toast.undo.clone();
                 let accent_dot = match toast.kind {
@@ -1064,8 +1076,9 @@ impl Render for WorkspaceView {
                     div()
                         .absolute()
                         .left(px(full_left))
-                        .top(px(full_top + full_h - 56.0))
+                        .top(px(full_top + full_h - 56.0 + 12.0 * (1.0 - toast_t)))
                         .w(px(full_w))
+                        .opacity(toast_t)
                         .flex()
                         .justify_center()
                         .child(
@@ -1106,6 +1119,7 @@ impl Render for WorkspaceView {
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rgba_u8(239, 236, 230, 255))
                                             .hover(|s| s.bg(rgba_u8(52, 49, 45, 255)))
+                                            .active(|s| s.opacity(0.80))
                                             .on_click(move |_, _, cx| {
                                                 m_undo.update(cx, |m, cx| {
                                                     m.active_toast = None;
@@ -1126,11 +1140,38 @@ impl Render for WorkspaceView {
                                 }),
                         ),
                 );
+            } else {
+                self.model.update(cx, |m, _| m.active_toast = None);
             }
         }
 
-        // Confirmation / SyncReview modal
-        if let Some(modal) = active_modal {
+        // Confirmation / SyncReview modal (animated In/Out via static spring)
+        if let Some(ref m) = active_modal {
+            self.last_modal_cache = Some(m.clone());
+        }
+        let modal_target = if active_modal.is_some() {
+            1.0_f32
+        } else {
+            0.0_f32
+        };
+        let modal_t = spring(
+            "ws-modal-open",
+            modal_target,
+            Spring::new(Duration::from_millis(220)).with_damping(0.86),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+        if active_modal.is_none() && modal_t <= 0.01 {
+            self.last_modal_cache = None;
+        }
+        if let Some(modal) = active_modal.or_else(|| {
+            if modal_t > 0.01 {
+                self.last_modal_cache.clone()
+            } else {
+                None
+            }
+        }) {
             let m_cancel = self.model.clone();
             let m_confirm = self.model.clone();
             let modal_card = match modal {
@@ -1229,6 +1270,21 @@ impl Render for WorkspaceView {
                             .copied()
                             .unwrap_or(crate::data::models::SyncChoice::Desktop);
                         let is_desk = picked == crate::data::models::SyncChoice::Desktop;
+                        let desk_t = spring(
+                            SharedString::from(format!("sync-pick-sp-{}", idx)),
+                            if is_desk { 1.0_f32 } else { 0.0_f32 },
+                            Spring::new(Duration::from_millis(180)).with_damping(0.88),
+                            window,
+                            cx,
+                        )
+                        .clamp(0.0, 1.0);
+                        let mob_t = 1.0 - desk_t;
+                        let desk_bg = mix_rgb(palette.bg_card, palette.primary, desk_t);
+                        let desk_border = mix_rgb(palette.border, palette.primary, desk_t);
+                        let desk_fg = mix_rgb(palette.fg_secondary, palette.primary_fg, desk_t);
+                        let mob_bg = mix_rgb(palette.bg_card, palette.primary, mob_t);
+                        let mob_border = mix_rgb(palette.border, palette.primary, mob_t);
+                        let mob_fg = mix_rgb(palette.fg_secondary, palette.primary_fg, mob_t);
                         let key_d = d.key.clone();
                         let key_m = d.key.clone();
                         let m_d = self.model.clone();
@@ -1287,24 +1343,20 @@ impl Render for WorkspaceView {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .bg(if is_desk {
-                                                    palette.primary
-                                                } else {
-                                                    palette.bg_card
-                                                })
+                                                .bg(desk_bg)
                                                 .border_1()
-                                                .border_color(if is_desk {
-                                                    palette.primary
-                                                } else {
-                                                    palette.border
-                                                })
+                                                .border_color(desk_border)
                                                 .text_size(px(11.))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(if is_desk {
-                                                    palette.primary_fg
-                                                } else {
-                                                    palette.fg_secondary
+                                                .text_color(desk_fg)
+                                                .hover(|s| {
+                                                    if !is_desk {
+                                                        s.bg(palette.bg_background)
+                                                    } else {
+                                                        s
+                                                    }
                                                 })
+                                                .active(|s| s.opacity(0.80))
                                                 .on_click(move |_, _, cx| {
                                                     m_d.update(cx, |m, cx| {
                                                         m.set_sync_review_choice(
@@ -1329,24 +1381,20 @@ impl Render for WorkspaceView {
                                                 .items_center()
                                                 .justify_center()
                                                 .cursor_pointer()
-                                                .bg(if !is_desk {
-                                                    palette.primary
-                                                } else {
-                                                    palette.bg_card
-                                                })
+                                                .bg(mob_bg)
                                                 .border_1()
-                                                .border_color(if !is_desk {
-                                                    palette.primary
-                                                } else {
-                                                    palette.border
-                                                })
+                                                .border_color(mob_border)
                                                 .text_size(px(11.))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(if !is_desk {
-                                                    palette.primary_fg
-                                                } else {
-                                                    palette.fg_secondary
+                                                .text_color(mob_fg)
+                                                .hover(|s| {
+                                                    if is_desk {
+                                                        s.bg(palette.bg_background)
+                                                    } else {
+                                                        s
+                                                    }
                                                 })
+                                                .active(|s| s.opacity(0.80))
                                                 .on_click(move |_, _, cx| {
                                                     m_m.update(cx, |m, cx| {
                                                         m.set_sync_review_choice(
@@ -1471,11 +1519,17 @@ impl Render for WorkspaceView {
                     .top(px(full_top))
                     .w(px(full_w))
                     .h(px(full_h))
-                    .bg(with_alpha(hsla(0., 0., 0., 1.), 0.35))
+                    .bg(with_alpha(hsla(0., 0., 0., 1.), 0.35 * modal_t))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(modal_card),
+                    .child(
+                        div()
+                            .relative()
+                            .top(px(10.0 * (1.0 - modal_t)))
+                            .opacity(modal_t)
+                            .child(modal_card),
+                    ),
             );
         }
 

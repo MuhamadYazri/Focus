@@ -1,15 +1,17 @@
 use std::time::Duration;
 
 use gpui::{
-    div, hsla, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, App,
-    AppContext, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, ScrollHandle,
+    div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, App, AppContext,
+    Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, ScrollHandle,
     SharedString, StatefulInteractiveElement, Styled, Window,
 };
-use gpui_base::{h_flex, input::InputState, transition, v_flex, Easing, Input, Transition};
+use gpui_base::{
+    h_flex, input::InputState, spring, transition, v_flex, Easing, Input, Spring, Transition,
+};
 
 use crate::data::models::SubtaskItem;
 use crate::ui::components::{
-    apple_checkbox, pill_button, with_scroll_fade_masks, ButtonSize, ButtonVariant,
+    apple_checkbox, mix_rgb, pill_button, with_scroll_fade_masks, ButtonSize, ButtonVariant,
 };
 use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::model::FocusModel;
@@ -111,6 +113,36 @@ pub fn render_tasks_tab(
     for (idx, (lbl, flt, cnt)) in views.into_iter().enumerate() {
         let is_sel = cur_filter == flt;
         let m_click = model.clone();
+        let hov_state = window.use_keyed_state(
+            SharedString::from(format!("tasks-view-hov-st-{}", idx)),
+            cx,
+            |_, _| false,
+        );
+        let is_hov = *hov_state.read(cx);
+        let sel_t = spring(
+            SharedString::from(format!("tasks-view-sel-sp-{}", idx)),
+            if is_sel { 1.0_f32 } else { 0.0_f32 },
+            Spring::new(Duration::from_millis(180)).with_damping(0.88),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+        let hov_t = spring(
+            SharedString::from(format!("tasks-view-hov-sp-{}", idx)),
+            if is_hov && !is_sel { 1.0_f32 } else { 0.0_f32 },
+            Spring::new(Duration::from_millis(160)).with_damping(0.88),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+        let base_bg = with_alpha(palette.bg_muted, hov_t);
+        let row_bg = mix_rgb(base_bg, palette.primary, sel_t);
+        let lbl_col = mix_rgb(palette.fg_primary, palette.primary_fg, sel_t);
+        let cnt_col = mix_rgb(
+            palette.fg_muted,
+            with_alpha(palette.primary_fg, 0.72),
+            sel_t,
+        );
         sidebar = sidebar.child(
             h_flex()
                 .id(SharedString::from(format!("tasks-view-{}", idx)))
@@ -121,12 +153,16 @@ pub fn render_tasks_tab(
                 .items_center()
                 .justify_between()
                 .cursor_pointer()
-                .bg(if is_sel {
-                    palette.primary
-                } else {
-                    hsla(0., 0., 0., 0.)
+                .bg(row_bg)
+                .active(|s| s.opacity(0.80))
+                .on_hover(move |hov, _, cx| {
+                    hov_state.update(cx, |v, cx| {
+                        if *v != *hov {
+                            *v = *hov;
+                            cx.notify();
+                        }
+                    });
                 })
-                .when(!is_sel, |d| d.hover(|s| s.bg(palette.bg_muted)))
                 .on_click(move |_, _, cx| {
                     m_click.update(cx, |m, cx| {
                         m.task_view_filter = flt;
@@ -141,11 +177,7 @@ pub fn render_tasks_tab(
                         } else {
                             gpui::FontWeight::NORMAL
                         })
-                        .text_color(if is_sel {
-                            palette.primary_fg
-                        } else {
-                            palette.fg_primary
-                        })
+                        .text_color(lbl_col)
                         .child(lbl),
                 )
                 .child(
@@ -157,11 +189,7 @@ pub fn render_tasks_tab(
                         .items_center()
                         .justify_center()
                         .text_size(px(12.))
-                        .text_color(if is_sel {
-                            with_alpha(palette.primary_fg, 0.72)
-                        } else {
-                            palette.fg_muted
-                        })
+                        .text_color(cnt_col)
                         .child(cnt.to_string()),
                 ),
         );
@@ -198,6 +226,7 @@ pub fn render_tasks_tab(
                         .text_size(px(15.))
                         .text_color(palette.fg_secondary)
                         .hover(|s| s.bg(palette.bg_muted).text_color(palette.fg_primary))
+                        .active(|s| s.opacity(0.76))
                         .on_click(move |_, _, cx| {
                             m_add_proj_toggle.update(cx, |m, cx| {
                                 m.is_adding_project = !m.is_adding_project;
@@ -216,47 +245,62 @@ pub fn render_tasks_tab(
                 ),
         );
 
-    if is_adding_proj {
+    let add_proj_t = spring(
+        "tasks-add-proj-open",
+        if is_adding_proj { 1.0_f32 } else { 0.0_f32 },
+        Spring::new(Duration::from_millis(200)).with_damping(0.88),
+        window,
+        cx,
+    )
+    .clamp(0.0, 1.0);
+    if add_proj_t > 0.01 {
         let proj_input = inputs.new_project.clone();
         let m_add_proj = model.clone();
         sidebar = sidebar.child(
-            h_flex()
+            div()
                 .w_full()
-                .mb(px(4.))
-                .gap(px(6.))
-                .items_center()
+                .h(px(36.0 * add_proj_t))
+                .opacity(add_proj_t)
+                .overflow_hidden()
                 .child(
-                    div()
-                        .flex_1()
+                    h_flex()
+                        .w_full()
                         .h(px(32.))
-                        .px(px(10.))
-                        .rounded(px(6.))
-                        .bg(palette.bg_background)
-                        .border_1()
-                        .border_color(palette.border)
-                        .flex()
+                        .gap(px(6.))
                         .items_center()
-                        .text_size(px(12.))
-                        .text_color(palette.fg_primary)
-                        .child(Input::new(&inputs.new_project)),
-                )
-                .child(
-                    pill_button(
-                        "tasks-commit-proj",
-                        "Add",
-                        ButtonVariant::Primary,
-                        ButtonSize::Sm,
-                        palette,
-                        move |_, win, cx| {
-                            let name = proj_input.read(cx).value().to_string();
-                            if !name.trim().is_empty() {
-                                proj_input.update(cx, |s, cx| s.set_value("", win, cx));
-                                m_add_proj.update(cx, |m, cx| m.add_project(name, cx));
-                            }
-                        },
-                    )
-                    .h(px(32.))
-                    .px(px(10.)),
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(px(32.))
+                                .px(px(10.))
+                                .rounded(px(6.))
+                                .bg(palette.bg_background)
+                                .border_1()
+                                .border_color(palette.border)
+                                .flex()
+                                .items_center()
+                                .text_size(px(12.))
+                                .text_color(palette.fg_primary)
+                                .child(Input::new(&inputs.new_project)),
+                        )
+                        .child(
+                            pill_button(
+                                "tasks-commit-proj",
+                                "Add",
+                                ButtonVariant::Primary,
+                                ButtonSize::Sm,
+                                palette,
+                                move |_, win, cx| {
+                                    let name = proj_input.read(cx).value().to_string();
+                                    if !name.trim().is_empty() {
+                                        proj_input.update(cx, |s, cx| s.set_value("", win, cx));
+                                        m_add_proj.update(cx, |m, cx| m.add_project(name, cx));
+                                    }
+                                },
+                            )
+                            .h(px(32.))
+                            .px(px(10.)),
+                        ),
                 ),
         );
     }
@@ -282,12 +326,43 @@ pub fn render_tasks_tab(
             .map(|(_, c)| *c)
             .unwrap_or(0);
         let m_pclick = model.clone();
-        let dot_col = if is_sel {
-            palette.primary_fg
-        } else {
-            let guarded = ensure_contrast_hex(phex, card_bg_rgb, 3.0, palette.is_dark);
-            parse_hex_color(&guarded)
-        };
+        let p_hov_state = window.use_keyed_state(
+            SharedString::from(format!("tasks-proj-hov-st-{}", pid)),
+            cx,
+            |_, _| false,
+        );
+        let is_p_hov = *p_hov_state.read(cx);
+        let p_sel_t = spring(
+            SharedString::from(format!("tasks-proj-sel-sp-{}", pid)),
+            if is_sel { 1.0_f32 } else { 0.0_f32 },
+            Spring::new(Duration::from_millis(180)).with_damping(0.88),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+        let p_hov_t = spring(
+            SharedString::from(format!("tasks-proj-hov-sp-{}", pid)),
+            if is_p_hov && !is_sel {
+                1.0_f32
+            } else {
+                0.0_f32
+            },
+            Spring::new(Duration::from_millis(160)).with_damping(0.88),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+        let guarded = ensure_contrast_hex(phex, card_bg_rgb, 3.0, palette.is_dark);
+        let base_dot = parse_hex_color(&guarded);
+        let dot_col = mix_rgb(base_dot, palette.primary_fg, p_sel_t);
+        let base_p_bg = with_alpha(palette.bg_muted, p_hov_t);
+        let p_row_bg = mix_rgb(base_p_bg, palette.primary, p_sel_t);
+        let p_lbl_col = mix_rgb(palette.fg_primary, palette.primary_fg, p_sel_t);
+        let p_cnt_col = mix_rgb(
+            palette.fg_muted,
+            with_alpha(palette.primary_fg, 0.72),
+            p_sel_t,
+        );
         proj_scroll = proj_scroll.child(
             h_flex()
                 .id(SharedString::from(format!("tasks-proj-{}", pid)))
@@ -300,12 +375,16 @@ pub fn render_tasks_tab(
                 .justify_between()
                 .gap(px(8.))
                 .cursor_pointer()
-                .bg(if is_sel {
-                    palette.primary
-                } else {
-                    hsla(0., 0., 0., 0.)
+                .bg(p_row_bg)
+                .active(|s| s.opacity(0.80))
+                .on_hover(move |hov, _, cx| {
+                    p_hov_state.update(cx, |v, cx| {
+                        if *v != *hov {
+                            *v = *hov;
+                            cx.notify();
+                        }
+                    });
                 })
-                .when(!is_sel, |d| d.hover(|s| s.bg(palette.bg_muted)))
                 .on_click(move |_, _, cx| {
                     m_pclick.update(cx, |m, cx| {
                         m.task_view_filter = TaskViewFilter::Project(p_idx);
@@ -337,11 +416,7 @@ pub fn render_tasks_tab(
                                 } else {
                                     gpui::FontWeight::NORMAL
                                 })
-                                .text_color(if is_sel {
-                                    palette.primary_fg
-                                } else {
-                                    palette.fg_primary
-                                })
+                                .text_color(p_lbl_col)
                                 .child(pname.clone()),
                         ),
                 )
@@ -354,11 +429,7 @@ pub fn render_tasks_tab(
                         .items_center()
                         .justify_center()
                         .text_size(px(12.))
-                        .text_color(if is_sel {
-                            with_alpha(palette.primary_fg, 0.72)
-                        } else {
-                            palette.fg_muted
-                        })
+                        .text_color(p_cnt_col)
                         .child(cnt.to_string()),
                 ),
         );
@@ -486,17 +557,54 @@ pub fn render_tasks_tab(
                     None => format!("{}/{} pomodoros", t.completed_pomos, t.estimated_pomos),
                 }
             };
-            let dot_color = if is_sel {
-                palette.primary_fg
-            } else {
-                proj_info
-                    .as_ref()
-                    .map(|(_, hex)| {
-                        let g = ensure_contrast_hex(hex, card_bg_rgb, 3.0, palette.is_dark);
-                        parse_hex_color(&g)
-                    })
-                    .unwrap_or(palette.fg_muted)
-            };
+            let row_sel_t = spring(
+                SharedString::from(format!("task-row-sel-sp-{}", tid)),
+                if is_sel { 1.0_f32 } else { 0.0_f32 },
+                Spring::new(Duration::from_millis(180)).with_damping(0.88),
+                window,
+                cx,
+            )
+            .clamp(0.0, 1.0);
+            let row_hov_t = spring(
+                SharedString::from(format!("task-row-hov-sp-{}", tid)),
+                if is_hovered && !is_sel {
+                    1.0_f32
+                } else {
+                    0.0_f32
+                },
+                Spring::new(Duration::from_millis(160)).with_damping(0.88),
+                window,
+                cx,
+            )
+            .clamp(0.0, 1.0);
+            let row_done_t = spring(
+                SharedString::from(format!("task-row-done-sp-{}", tid)),
+                if completed { 1.0_f32 } else { 0.0_f32 },
+                Spring::new(Duration::from_millis(200)).with_damping(0.88),
+                window,
+                cx,
+            )
+            .clamp(0.0, 1.0);
+
+            let base_dot_col = proj_info
+                .as_ref()
+                .map(|(_, hex)| {
+                    let g = ensure_contrast_hex(hex, card_bg_rgb, 3.0, palette.is_dark);
+                    parse_hex_color(&g)
+                })
+                .unwrap_or(palette.fg_muted);
+            let dot_color = mix_rgb(base_dot_col, palette.primary_fg, row_sel_t);
+            let unhovered_bg = mix_rgb(row_bg_inactive, palette.bg_background, row_hov_t);
+            let row_bg = mix_rgb(unhovered_bg, palette.primary, row_sel_t);
+            let row_border = mix_rgb(palette.border, palette.primary, row_sel_t);
+            let unselected_title_fg = mix_rgb(palette.fg_primary, palette.fg_muted, row_done_t);
+            let title_fg = mix_rgb(unselected_title_fg, palette.primary_fg, row_sel_t);
+            let meta_fg = mix_rgb(
+                palette.fg_secondary,
+                with_alpha(palette.primary_fg, 0.72),
+                row_sel_t,
+            );
+            let dur_fg = mix_rgb(palette.fg_secondary, palette.primary_fg, row_sel_t);
 
             let glide_t = match &last_pinned_toggled_at {
                 Some((last_id, toggled_at)) if last_id == &tid => {
@@ -528,13 +636,12 @@ pub fn render_tasks_tab(
             } else {
                 LucideIcon::Pin
             };
-            let pin_fg = if is_sel {
-                palette.primary_fg
-            } else if group_pinned {
+            let base_pin_fg = if group_pinned {
                 palette.fg_primary
             } else {
                 palette.fg_secondary
             };
+            let pin_fg = mix_rgb(base_pin_fg, palette.primary_fg, row_sel_t);
             let pin_hover_bg = if is_sel {
                 with_alpha(palette.primary_fg, 0.16)
             } else {
@@ -552,23 +659,15 @@ pub fn render_tasks_tab(
                     .flex_shrink_0()
                     .px(px(16.))
                     .rounded(px(10.))
-                    .bg(if is_sel {
-                        palette.primary
-                    } else {
-                        row_bg_inactive
-                    })
+                    .bg(row_bg)
                     .border_1()
-                    .border_color(if is_sel {
-                        palette.primary
-                    } else {
-                        palette.border
-                    })
+                    .border_color(row_border)
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap(px(10.))
                     .cursor_pointer()
-                    .when(!is_sel, |d| d.hover(|s| s.bg(palette.bg_background)))
+                    .active(|s| s.opacity(0.88))
                     .on_hover(move |hovered, _, cx| {
                         m_hov.update(cx, |m, cx| {
                             if *hovered {
@@ -614,13 +713,7 @@ pub fn render_tasks_tab(
                                             .truncate()
                                             .text_size(px(if compact_w { 14. } else { 15. }))
                                             .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(if is_sel {
-                                                palette.primary_fg
-                                            } else if completed {
-                                                palette.fg_muted
-                                            } else {
-                                                palette.fg_primary
-                                            })
+                                            .text_color(title_fg)
                                             .child(title),
                                     )
                                     .child(
@@ -639,11 +732,7 @@ pub fn render_tasks_tab(
                                                 div()
                                                     .truncate()
                                                     .text_size(px(12.))
-                                                    .text_color(if is_sel {
-                                                        with_alpha(palette.primary_fg, 0.72)
-                                                    } else {
-                                                        palette.fg_secondary
-                                                    })
+                                                    .text_color(meta_fg)
                                                     .child(meta_text),
                                             ),
                                     ),
@@ -658,11 +747,7 @@ pub fn render_tasks_tab(
                                 div()
                                     .text_size(px(13.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(if is_sel {
-                                        palette.primary_fg
-                                    } else {
-                                        palette.fg_secondary
-                                    })
+                                    .text_color(dur_fg)
                                     .child(dur_label),
                             )
                             .child(
@@ -679,6 +764,7 @@ pub fn render_tasks_tab(
                                     .when(show_trigger, |b| {
                                         b.cursor_pointer()
                                             .hover(move |s| s.bg(pin_hover_bg))
+                                            .active(|s| s.opacity(0.75))
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                                 cx.stop_propagation();
                                             })
@@ -974,6 +1060,15 @@ pub fn render_tasks_tab(
             let m_sub = model.clone();
             let tid_sub = tid.clone();
             let cur_subs = subtasks.clone();
+            let sub_done_t = spring(
+                SharedString::from(format!("sub-done-sp-{}-{}", tid, s_idx)),
+                if st.completed { 1.0_f32 } else { 0.0_f32 },
+                Spring::new(Duration::from_millis(180)).with_damping(0.88),
+                window,
+                cx,
+            )
+            .clamp(0.0, 1.0);
+            let sub_fg = mix_rgb(palette.fg_primary, palette.fg_muted, sub_done_t);
             sub_list = sub_list.child(
                 h_flex()
                     .w_full()
@@ -1001,11 +1096,7 @@ pub fn render_tasks_tab(
                             .flex_1()
                             .min_w(px(0.))
                             .text_size(px(if compact_w { 12. } else { 13. }))
-                            .text_color(if st.completed {
-                                palette.fg_muted
-                            } else {
-                                palette.fg_primary
-                            })
+                            .text_color(sub_fg)
                             .child(st.title.clone()),
                     ),
             );
@@ -1016,12 +1107,22 @@ pub fn render_tasks_tab(
         let is_gen = t.project_id.is_none();
         let m_gen = model.clone();
         let tid_gen = tid.clone();
-        let gen_dot = if is_gen {
-            palette.primary_fg
-        } else {
+        let gen_sel_t = spring(
+            "insp-proj-gen-sel-sp",
+            if is_gen { 1.0_f32 } else { 0.0_f32 },
+            Spring::new(Duration::from_millis(180)).with_damping(0.88),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+        let gen_base_dot = {
             let g = ensure_contrast_hex(GENERAL_CATEGORY_HEX, card_bg_rgb, 3.0, palette.is_dark);
             parse_hex_color(&g)
         };
+        let gen_dot = mix_rgb(gen_base_dot, palette.primary_fg, gen_sel_t);
+        let gen_bg = mix_rgb(palette.bg_background, palette.primary, gen_sel_t);
+        let gen_border = mix_rgb(palette.border, palette.primary, gen_sel_t);
+        let gen_fg = mix_rgb(palette.fg_secondary, palette.primary_fg, gen_sel_t);
         proj_chips = proj_chips.child(
             h_flex()
                 .id("insp-proj-general")
@@ -1031,18 +1132,11 @@ pub fn render_tasks_tab(
                 .gap(px(5.))
                 .items_center()
                 .cursor_pointer()
-                .bg(if is_gen {
-                    palette.primary
-                } else {
-                    palette.bg_background
-                })
+                .bg(gen_bg)
                 .border_1()
-                .border_color(if is_gen {
-                    palette.primary
-                } else {
-                    palette.border
-                })
+                .border_color(gen_border)
                 .when(!is_gen, |d| d.hover(|s| s.bg(palette.bg_muted)))
+                .active(|s| s.opacity(0.80))
                 .on_click(move |_, _, cx| {
                     m_gen.update(cx, |m, cx| m.set_task_project(&tid_gen, None, cx));
                 })
@@ -1055,11 +1149,7 @@ pub fn render_tasks_tab(
                         } else {
                             gpui::FontWeight::NORMAL
                         })
-                        .text_color(if is_gen {
-                            palette.primary_fg
-                        } else {
-                            palette.fg_secondary
-                        })
+                        .text_color(gen_fg)
                         .child("General"),
                 ),
         );
@@ -1068,12 +1158,22 @@ pub fn render_tasks_tab(
             let m_set_proj = model.clone();
             let tid_p = tid.clone();
             let pid_p = pid.clone();
-            let p_dot = if is_cur {
-                palette.primary_fg
-            } else {
+            let chip_sel_t = spring(
+                SharedString::from(format!("insp-proj-sel-sp-{}", pid)),
+                if is_cur { 1.0_f32 } else { 0.0_f32 },
+                Spring::new(Duration::from_millis(180)).with_damping(0.88),
+                window,
+                cx,
+            )
+            .clamp(0.0, 1.0);
+            let p_base_dot = {
                 let g = ensure_contrast_hex(phex, card_bg_rgb, 3.0, palette.is_dark);
                 parse_hex_color(&g)
             };
+            let p_dot = mix_rgb(p_base_dot, palette.primary_fg, chip_sel_t);
+            let p_bg = mix_rgb(palette.bg_background, palette.primary, chip_sel_t);
+            let p_border = mix_rgb(palette.border, palette.primary, chip_sel_t);
+            let p_fg = mix_rgb(palette.fg_secondary, palette.primary_fg, chip_sel_t);
             proj_chips = proj_chips.child(
                 h_flex()
                     .id(SharedString::from(format!("insp-proj-{}", pid)))
@@ -1083,18 +1183,11 @@ pub fn render_tasks_tab(
                     .gap(px(5.))
                     .items_center()
                     .cursor_pointer()
-                    .bg(if is_cur {
-                        palette.primary
-                    } else {
-                        palette.bg_background
-                    })
+                    .bg(p_bg)
                     .border_1()
-                    .border_color(if is_cur {
-                        palette.primary
-                    } else {
-                        palette.border
-                    })
+                    .border_color(p_border)
                     .when(!is_cur, |d| d.hover(|s| s.bg(palette.bg_muted)))
+                    .active(|s| s.opacity(0.80))
                     .on_click(move |_, _, cx| {
                         m_set_proj.update(cx, |m, cx| {
                             m.set_task_project(&tid_p, Some(pid_p.clone()), cx);
@@ -1111,11 +1204,7 @@ pub fn render_tasks_tab(
                             } else {
                                 gpui::FontWeight::NORMAL
                             })
-                            .text_color(if is_cur {
-                                palette.primary_fg
-                            } else {
-                                palette.fg_secondary
-                            })
+                            .text_color(p_fg)
                             .child(pname.clone()),
                     ),
             );
@@ -1128,6 +1217,25 @@ pub fn render_tasks_tab(
 
         let m_insp_pin = model.clone();
         let tid_insp_pin = tid.clone();
+        let insp_pin_t = spring(
+            "insp-pin-toggle-sp",
+            if is_pinned { 1.0_f32 } else { 0.0_f32 },
+            Spring::new(Duration::from_millis(180)).with_damping(0.88),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+        let insp_pin_bg = mix_rgb(palette.bg_background, palette.primary, insp_pin_t);
+        let insp_pin_border = mix_rgb(palette.border, palette.primary, insp_pin_t);
+        let insp_pin_fg = mix_rgb(palette.fg_secondary, palette.primary_fg, insp_pin_t);
+        let insp_cust_t = spring(
+            "insp-custom-dur-open",
+            if is_custom_dur { 1.0_f32 } else { 0.0_f32 },
+            Spring::new(Duration::from_millis(200)).with_damping(0.88),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
 
         inspector = inspector
             .child(
@@ -1156,22 +1264,15 @@ pub fn render_tasks_tab(
                                     .h(px(30.))
                                     .flex_shrink_0()
                                     .rounded(px(8.))
-                                    .bg(if is_pinned {
-                                        palette.primary
-                                    } else {
-                                        palette.bg_background
-                                    })
+                                    .bg(insp_pin_bg)
                                     .border_1()
-                                    .border_color(if is_pinned {
-                                        palette.primary
-                                    } else {
-                                        palette.border
-                                    })
+                                    .border_color(insp_pin_border)
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
                                     .when(!is_pinned, |d| d.hover(|s| s.bg(palette.bg_muted)))
+                                    .active(|s| s.opacity(0.78))
                                     .on_click(move |_, _, cx| {
                                         m_insp_pin.update(cx, |m, cx| {
                                             m.toggle_task_pin(&tid_insp_pin, cx);
@@ -1184,11 +1285,7 @@ pub fn render_tasks_tab(
                                             LucideIcon::Pin
                                         },
                                         14.0,
-                                        if is_pinned {
-                                            palette.primary_fg
-                                        } else {
-                                            palette.fg_secondary
-                                        },
+                                        insp_pin_fg,
                                     )),
                             ),
                     )
@@ -1227,75 +1324,86 @@ pub fn render_tasks_tab(
                             .child("Focus duration"),
                     )
                     .child(dur_row)
-                    .when(is_custom_dur, |col| {
+                    .when(insp_cust_t > 0.01, |col| {
                         let m_cd_dec = model.clone();
                         let m_cd_inc = model.clone();
                         let tid_cd1 = tid.clone();
                         let tid_cd2 = tid.clone();
                         col.child(
-                            h_flex()
+                            div()
                                 .w_full()
-                                .h(px(40.))
-                                .px(px(6.))
-                                .mt(px(4.))
-                                .rounded(px(8.))
-                                .bg(palette.bg_background)
-                                .border_1()
-                                .border_color(palette.border)
-                                .items_center()
-                                .justify_between()
+                                .h(px(44.0 * insp_cust_t))
+                                .opacity(insp_cust_t)
+                                .overflow_hidden()
                                 .child(
-                                    pill_button(
-                                        "insp-cd-dec",
-                                        "−",
-                                        ButtonVariant::Secondary,
-                                        ButtonSize::Sm,
-                                        palette,
-                                        move |_, _, cx| {
-                                            m_cd_dec.update(cx, |m, cx| {
-                                                m.update_task(
-                                                    &tid_cd1,
-                                                    |tk| {
-                                                        let cur = tk.duration_minutes.unwrap_or(25);
-                                                        tk.duration_minutes =
-                                                            Some((cur - 5).max(1));
-                                                    },
-                                                    cx,
-                                                );
-                                            });
-                                        },
-                                    )
-                                    .w(px(32.)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(palette.fg_primary)
-                                        .child(format!("{} min", cur_dur_val)),
-                                )
-                                .child(
-                                    pill_button(
-                                        "insp-cd-inc",
-                                        "+",
-                                        ButtonVariant::Secondary,
-                                        ButtonSize::Sm,
-                                        palette,
-                                        move |_, _, cx| {
-                                            m_cd_inc.update(cx, |m, cx| {
-                                                m.update_task(
-                                                    &tid_cd2,
-                                                    |tk| {
-                                                        let cur = tk.duration_minutes.unwrap_or(25);
-                                                        tk.duration_minutes =
-                                                            Some((cur + 5).min(180));
-                                                    },
-                                                    cx,
-                                                );
-                                            });
-                                        },
-                                    )
-                                    .w(px(32.)),
+                                    h_flex()
+                                        .w_full()
+                                        .h(px(40.))
+                                        .px(px(6.))
+                                        .mt(px(4.))
+                                        .rounded(px(8.))
+                                        .bg(palette.bg_background)
+                                        .border_1()
+                                        .border_color(palette.border)
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            pill_button(
+                                                "insp-cd-dec",
+                                                "−",
+                                                ButtonVariant::Secondary,
+                                                ButtonSize::Sm,
+                                                palette,
+                                                move |_, _, cx| {
+                                                    m_cd_dec.update(cx, |m, cx| {
+                                                        m.update_task(
+                                                            &tid_cd1,
+                                                            |tk| {
+                                                                let cur = tk
+                                                                    .duration_minutes
+                                                                    .unwrap_or(25);
+                                                                tk.duration_minutes =
+                                                                    Some((cur - 5).max(1));
+                                                            },
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            )
+                                            .w(px(32.)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(13.))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(palette.fg_primary)
+                                                .child(format!("{} min", cur_dur_val)),
+                                        )
+                                        .child(
+                                            pill_button(
+                                                "insp-cd-inc",
+                                                "+",
+                                                ButtonVariant::Secondary,
+                                                ButtonSize::Sm,
+                                                palette,
+                                                move |_, _, cx| {
+                                                    m_cd_inc.update(cx, |m, cx| {
+                                                        m.update_task(
+                                                            &tid_cd2,
+                                                            |tk| {
+                                                                let cur = tk
+                                                                    .duration_minutes
+                                                                    .unwrap_or(25);
+                                                                tk.duration_minutes =
+                                                                    Some((cur + 5).min(180));
+                                                            },
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            )
+                                            .w(px(32.)),
+                                        ),
                                 ),
                         )
                     }),

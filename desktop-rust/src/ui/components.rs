@@ -141,7 +141,7 @@ impl gpui::Styled for SpicyLigerButton {
     }
 }
 
-fn mix_rgb(a: gpui::Hsla, b: gpui::Hsla, t: f32) -> gpui::Hsla {
+pub fn mix_rgb(a: gpui::Hsla, b: gpui::Hsla, t: f32) -> gpui::Hsla {
     let t = t.clamp(0.0, 1.0);
     let ra = gpui::Rgba::from(a);
     let rb = gpui::Rgba::from(b);
@@ -591,8 +591,69 @@ pub fn segmented_pills(
     );
     let total_w = pad * 2.0 + item_width * (labels.len() as f32);
 
+    let mut row = h_flex()
+        .relative()
+        .size_full()
+        .px(px(pad - 1.0))
+        .items_center();
+
+    for (idx, &lbl) in labels.iter().enumerate() {
+        let is_sel = idx == selected_idx;
+        let cb = on_select.clone();
+        let btn_id = SharedString::from(format!("{}-item-{}", base_id, idx));
+        let hov_state_id = SharedString::from(format!("{}-item-hov-{}", base_id, idx));
+        let hov_ent = window.use_keyed_state(hov_state_id, cx, |_, _| false);
+        let is_hov = *hov_ent.read(cx);
+        let hov_t = spring(
+            SharedString::from(format!("{}-item-hov-sp-{}", base_id, idx)),
+            if is_hov && !is_sel { 1.0_f32 } else { 0.0_f32 },
+            Spring::new(Duration::from_millis(180)).with_damping(0.86),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+        let thumb_cx = spring_x + item_width * 0.5;
+        let item_cx = pad + (idx as f32) * item_width + item_width * 0.5;
+        let sel_prox = (1.0 - ((thumb_cx - item_cx).abs() / item_width)).clamp(0.0, 1.0);
+        let base_txt_col = mix_rgb(palette.fg_secondary, palette.fg_primary, hov_t * 0.85);
+        let txt_col = mix_rgb(base_txt_col, palette.primary_fg, sel_prox);
+        let item_bg = with_alpha(palette.fill_secondary, hov_t * 0.55 * (1.0 - sel_prox));
+        let hov_for_cb = hov_ent.clone();
+
+        row = row.child(
+            div()
+                .id(btn_id)
+                .w(px(item_width))
+                .h(px(height - pad * 2.0))
+                .rounded(px(6.))
+                .bg(item_bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_size(px(12.5))
+                .font_weight(if is_sel {
+                    gpui::FontWeight::MEDIUM
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .text_color(txt_col)
+                .on_hover(move |hovered, _, cx| {
+                    hov_for_cb.update(cx, |v, cx| {
+                        if *v != *hovered {
+                            *v = *hovered;
+                            cx.notify();
+                        }
+                    });
+                })
+                .active(|s| s.opacity(0.76))
+                .on_click(move |_, win, cx| cb(idx, win, cx))
+                .child(lbl),
+        );
+    }
+
     div()
-        .id(base_id.clone())
+        .id(base_id)
         .relative()
         .w(px(total_w))
         .h(px(height))
@@ -611,40 +672,7 @@ pub fn segmented_pills(
                 .rounded(px(6.))
                 .bg(palette.primary),
         )
-        .child(
-            h_flex()
-                .relative()
-                .size_full()
-                .px(px(pad - 1.0))
-                .items_center()
-                .children(labels.iter().enumerate().map(|(idx, &lbl)| {
-                    let is_sel = idx == selected_idx;
-                    let cb = on_select.clone();
-                    let btn_id = SharedString::from(format!("{}-item-{}", base_id, idx));
-                    div()
-                        .id(btn_id)
-                        .w(px(item_width))
-                        .h(px(height - pad * 2.0))
-                        .rounded(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_size(px(12.5))
-                        .font_weight(if is_sel {
-                            gpui::FontWeight::MEDIUM
-                        } else {
-                            gpui::FontWeight::NORMAL
-                        })
-                        .text_color(if is_sel {
-                            palette.primary_fg
-                        } else {
-                            palette.fg_secondary
-                        })
-                        .on_click(move |_, win, cx| cb(idx, win, cx))
-                        .child(lbl)
-                })),
-        )
+        .child(row)
 }
 
 pub fn apple_switch(
@@ -663,18 +691,32 @@ pub fn apple_switch(
         window,
         cx,
     );
-    let track_col = if checked {
-        palette.primary
-    } else {
-        palette.bg_muted
-    };
-    let knob_col = if checked {
-        palette.primary_fg
-    } else if palette.is_dark {
+    let check_t = ((knob_x - 3.0) / 18.0).clamp(0.0, 1.0);
+    let hov_id = SharedString::from(format!("{}-sw-hov", base_id));
+    let hov_ent = window.use_keyed_state(hov_id, cx, |_, _| false);
+    let is_hov = *hov_ent.read(cx);
+    let hov_t = spring(
+        SharedString::from(format!("{}-sw-hov-sp", base_id)),
+        if is_hov { 1.0_f32 } else { 0.0_f32 },
+        Spring::new(Duration::from_millis(180)).with_damping(0.86),
+        window,
+        cx,
+    )
+    .clamp(0.0, 1.0);
+
+    let off_track = mix_rgb(palette.bg_muted, palette.fill_secondary, hov_t * 0.65);
+    let on_track = mix_rgb(palette.primary, palette.primary_hover, hov_t * 0.45);
+    let track_col = mix_rgb(off_track, on_track, check_t);
+    let border_col = mix_rgb(palette.border, palette.primary, check_t);
+    let off_knob = if palette.is_dark {
         palette.fg_secondary
     } else {
         rgba_u8(255, 255, 255, 255)
     };
+    let knob_col = mix_rgb(off_knob, palette.primary_fg, check_t);
+    let knob_w = 18.0 + 1.5 * hov_t;
+    let knob_left = knob_x - (0.75 * hov_t * check_t);
+    let hov_for_cb = hov_ent.clone();
 
     Switch::new(base_id)
         .checked(checked)
@@ -683,24 +725,106 @@ pub fn apple_switch(
         .rounded_full()
         .bg(track_col)
         .border_1()
-        .border_color(if checked {
-            palette.primary
-        } else {
-            palette.border
-        })
+        .border_color(border_col)
         .relative()
         .cursor_pointer()
+        .on_hover(move |hovered, _, cx| {
+            hov_for_cb.update(cx, |v, cx| {
+                if *v != *hovered {
+                    *v = *hovered;
+                    cx.notify();
+                }
+            });
+        })
+        .active(|s| s.opacity(0.84))
         .on_change(on_change)
         .child(
             div()
                 .absolute()
-                .left(px(knob_x))
+                .left(px(knob_left))
                 .top(px(2.))
-                .w(px(18.))
+                .w(px(knob_w))
                 .h(px(18.))
                 .rounded_full()
                 .bg(knob_col),
         )
+}
+
+type CheckboxChangeHandler = std::rc::Rc<dyn Fn(bool, &ClickEvent, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct AnimatedCheckbox {
+    id: ElementId,
+    checked: bool,
+    palette: FocusPalette,
+    on_change: CheckboxChangeHandler,
+}
+
+impl gpui::RenderOnce for AnimatedCheckbox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let chk_sp_id = SharedString::from(format!("{:?}-chk-sp", self.id));
+        let chk_t = spring(
+            chk_sp_id,
+            if self.checked { 1.0_f32 } else { 0.0_f32 },
+            Spring::new(Duration::from_millis(220)).with_damping(0.80),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+
+        let hov_state_id = gpui::ElementId::NamedChild(
+            std::sync::Arc::new(self.id.clone()),
+            SharedString::from("chk-hov"),
+        );
+        let hov_ent = window.use_keyed_state(hov_state_id, cx, |_, _| false);
+        let is_hov = *hov_ent.read(cx);
+        let hov_t = spring(
+            SharedString::from(format!("{:?}-chk-hov-sp", self.id)),
+            if is_hov { 1.0_f32 } else { 0.0_f32 },
+            Spring::new(Duration::from_millis(160)).with_damping(0.86),
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+
+        let palette = self.palette;
+        let off_bg = with_alpha(palette.fill_secondary, hov_t * 0.55);
+        let bg_col = mix_rgb(off_bg, palette.primary, chk_t);
+        let off_border = mix_rgb(palette.fg_muted, palette.fg_primary, hov_t * 0.65);
+        let border_col = mix_rgb(off_border, palette.primary, chk_t);
+        let icon_sz = (12.0 * (0.45 + 0.55 * chk_t)).max(5.0);
+        let icon_col = with_alpha(palette.primary_fg, chk_t);
+        let on_change = self.on_change;
+        let hov_for_cb = hov_ent.clone();
+
+        Checkbox::new(self.id)
+            .checked(self.checked)
+            .w(px(18.))
+            .h(px(18.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(border_col)
+            .bg(bg_col)
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .on_hover(move |hovered, _, cx| {
+                hov_for_cb.update(cx, |v, cx| {
+                    if *v != *hovered {
+                        *v = *hovered;
+                        cx.notify();
+                    }
+                });
+            })
+            .active(|s| s.opacity(0.78))
+            .on_change(move |st, ev, win, cx| {
+                on_change(matches!(st, CheckboxState::Checked), ev, win, cx);
+            })
+            .when(chk_t > 0.02, |this| {
+                this.child(lucide_icon(LucideIcon::Check, icon_sz, icon_col))
+            })
+    }
 }
 
 pub fn apple_checkbox(
@@ -709,30 +833,10 @@ pub fn apple_checkbox(
     palette: FocusPalette,
     on_change: impl Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    Checkbox::new(id)
-        .checked(checked)
-        .w(px(18.))
-        .h(px(18.))
-        .rounded(px(5.))
-        .border_1()
-        .border_color(if checked {
-            palette.primary
-        } else {
-            palette.fg_muted
-        })
-        .bg(if checked {
-            palette.primary
-        } else {
-            hsla(0., 0., 0., 0.)
-        })
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .on_change(move |st, ev, win, cx| {
-            on_change(matches!(st, CheckboxState::Checked), ev, win, cx);
-        })
-        .when(checked, |this| {
-            this.child(lucide_icon(LucideIcon::Check, 12.0, palette.primary_fg))
-        })
+    AnimatedCheckbox {
+        id: id.into(),
+        checked,
+        palette,
+        on_change: std::rc::Rc::new(on_change),
+    }
 }

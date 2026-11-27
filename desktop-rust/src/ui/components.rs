@@ -386,11 +386,15 @@ impl gpui::RenderOnce for SpicyLigerButton {
                 palette.primary,
                 ((sel_after_t - 0.85) / 0.15).clamp(0.0, 1.0),
             );
-            let fg = mix_rgb(
-                palette.fg_primary,
-                palette.primary_fg,
-                ((sel_norm_t - 0.15) / 0.65).clamp(0.0, 1.0),
-            );
+            let fg = if locking_from_hover {
+                palette.primary_fg
+            } else {
+                mix_rgb(
+                    palette.fg_primary,
+                    palette.primary_fg,
+                    ((sel_norm_t - 0.15) / 0.65).clamp(0.0, 1.0),
+                )
+            };
             let border = mix_rgb(palette.border, palette.primary, sel_norm_t);
             let use_pri_hover = is_hovered && sel_t > 0.85;
             let wave = if use_pri_hover { pri_wave } else { sec_wave };
@@ -435,7 +439,6 @@ impl gpui::RenderOnce for SpicyLigerButton {
 
         let fg = mix_rgb(base_fg, hover_fg, ((norm_t - 0.15) / 0.65).clamp(0.0, 1.0));
         let border_col = mix_rgb(base_border, hover_border, norm_t);
-        let active_fg = mix_rgb(fg, palette.fg_muted, 0.45);
         let is_dark_rest = palette.is_dark
             || matches!(
                 self.variant,
@@ -484,7 +487,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
                     }
                 });
             })
-            .active(move |s| s.text_color(active_fg).shadow(active_shadows.clone()))
+            .active(move |s| s.shadow(active_shadows.clone()))
             .on_click(move |ev, win, cx| {
                 hovered_for_click.update(cx, |v, _| *v = false);
                 on_click(ev, win, cx);

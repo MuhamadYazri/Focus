@@ -1,4 +1,23 @@
+use std::sync::OnceLock;
 use std::time::Duration;
+
+fn heatmap_cell_id(w_idx: usize, d_idx: usize) -> SharedString {
+    static IDS: OnceLock<Vec<Vec<SharedString>>> = OnceLock::new();
+    let grid = IDS.get_or_init(|| {
+        (0..16)
+            .map(|w| {
+                (0..7)
+                    .map(|d| SharedString::from(format!("heat-cell-{}-{}", w, d)))
+                    .collect()
+            })
+            .collect()
+    });
+    if let Some(id) = grid.get(w_idx).and_then(|row| row.get(d_idx)) {
+        id.clone()
+    } else {
+        SharedString::from(format!("heat-cell-{}-{}", w_idx, d_idx))
+    }
+}
 
 use chrono::Datelike;
 use gpui::{
@@ -679,7 +698,7 @@ pub fn render_reports_tab(
             let dim_unselected = period != ReportPeriod::All && !cell.is_selected;
 
             let base_cell = div()
-                .id(SharedString::from(format!("heat-cell-{}-{}", w_idx, d_idx)))
+                .id(heatmap_cell_id(w_idx, d_idx))
                 .w_full()
                 .flex_1()
                 .min_h(px(8.))

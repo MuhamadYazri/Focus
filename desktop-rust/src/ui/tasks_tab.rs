@@ -70,8 +70,7 @@ pub fn render_tasks_tab(
         hovered_task_id,
         last_pinned_toggled_at,
     ) = model.update(cx, |m, _| {
-        let _ = m.get_or_build_tasks_view();
-        let view = m.cached_tasks_view.clone().unwrap();
+        let view = m.get_or_build_tasks_view();
         let projects: Vec<(String, String, String)> = m
             .cached_projects
             .iter()

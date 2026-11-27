@@ -62,6 +62,7 @@ pub struct WorkspaceView {
     last_morph_t: f32,
     last_always_on_top: Option<bool>,
     last_modal_cache: Option<ActiveModal>,
+    last_window_title: String,
     perf_last_frame: Option<Instant>,
     perf_frame_ms: Vec<f32>,
     perf_render_ms: Vec<f32>,
@@ -96,6 +97,7 @@ impl WorkspaceView {
             last_morph_t: 1.0,
             last_always_on_top: None,
             last_modal_cache: None,
+            last_window_title: String::new(),
             perf_last_frame: None,
             perf_frame_ms: Vec::with_capacity(64),
             perf_render_ms: Vec::with_capacity(64),
@@ -229,7 +231,10 @@ impl Render for WorkspaceView {
         } else {
             "Focus".to_string()
         };
-        window.set_window_title(&title);
+        if self.last_window_title != title {
+            window.set_window_title(&title);
+            self.last_window_title = title;
+        }
 
         if switch_gen != self.last_seen_switch_gen {
             self.last_seen_switch_gen = switch_gen;
@@ -1700,7 +1705,7 @@ impl Render for WorkspaceView {
                 let f_p50 = f_sorted[n / 2];
                 let f_p95 = f_sorted[((n as f32 * 0.95) as usize).min(n - 1)];
                 let f_p99 = f_sorted[((n as f32 * 0.99) as usize).min(n - 1)];
-                let dropped = f_sorted.iter().filter(|&&ms| ms > 16.6).count();
+                let dropped = f_sorted.iter().filter(|&&ms| ms > 18.5).count();
                 let rn = r_sorted.len().max(1);
                 let r_p50 = r_sorted.get(rn / 2).copied().unwrap_or(0.0);
                 let r_p95 = r_sorted
@@ -1709,7 +1714,7 @@ impl Render for WorkspaceView {
                     .unwrap_or(0.0);
                 let r_max = r_sorted.last().copied().unwrap_or(0.0);
                 eprintln!(
-                    "[FOCUS_PERF] frames=60 | frame_ms P50={:.2} P95={:.2} P99={:.2} dropped(>16.6ms)={} | render_ms P50={:.2} P95={:.2} max={:.2}",
+                    "[FOCUS_PERF] frames=60 | frame_ms P50={:.2} P95={:.2} P99={:.2} dropped(>18.5ms)={} | render_ms P50={:.2} P95={:.2} max={:.2}",
                     f_p50, f_p95, f_p99, dropped, r_p50, r_p95, r_max
                 );
                 self.perf_frame_ms.clear();

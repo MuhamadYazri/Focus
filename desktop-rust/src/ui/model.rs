@@ -55,7 +55,7 @@ pub struct FocusModel {
     pub cached_settings: DesktopSettings,
     pub cached_sync_state: SyncStateItem,
 
-    pub cached_tasks_view: Option<CachedTasksView>,
+    pub cached_tasks_view: Option<Arc<CachedTasksView>>,
     pub cached_report_view: Option<Arc<CachedReportView>>,
     pub cached_combobox: Option<ComboboxCacheEntry>,
     pub cached_qr: Option<(String, Arc<RenderImage>)>,
@@ -291,9 +291,7 @@ impl FocusModel {
 
         let rev = self.storage_revision.load(Ordering::Acquire);
         if rev != self.seen_storage_revision {
-            self.seen_storage_revision = rev;
-            let (tasks, projects, sessions, settings, sync) = self.rt_handle.block_on(async {
-                let st = self.storage.read().await;
+            let snapshot = self.storage.try_read().ok().map(|st| {
                 (
                     st.tasks.clone(),
                     st.projects.clone(),
@@ -302,19 +300,22 @@ impl FocusModel {
                     st.sync_state.clone(),
                 )
             });
-            self.cached_tasks = tasks;
-            self.cached_projects = projects;
-            self.cached_sessions = sessions;
-            if settings.updated_at >= self.cached_settings.updated_at {
-                self.cached_settings = settings;
-            }
-            self.cached_sync_state = sync;
-            self.data_revision = self.data_revision.wrapping_add(1);
+            if let Some((tasks, projects, sessions, settings, sync)) = snapshot {
+                self.seen_storage_revision = rev;
+                self.cached_tasks = tasks;
+                self.cached_projects = projects;
+                self.cached_sessions = sessions;
+                if settings.updated_at >= self.cached_settings.updated_at {
+                    self.cached_settings = settings;
+                }
+                self.cached_sync_state = sync;
+                self.data_revision = self.data_revision.wrapping_add(1);
 
-            if self.cached_sync_state.paired_device_id != self.last_known_paired_id {
-                self.last_known_paired_id = self.cached_sync_state.paired_device_id.clone();
-                if let Some(name) = &self.cached_sync_state.paired_device_name {
-                    self.show_toast(format!("Paired with {}.", name), ToastKind::Success, None);
+                if self.cached_sync_state.paired_device_id != self.last_known_paired_id {
+                    self.last_known_paired_id = self.cached_sync_state.paired_device_id.clone();
+                    if let Some(name) = &self.cached_sync_state.paired_device_name {
+                        self.show_toast(format!("Paired with {}.", name), ToastKind::Success, None);
+                    }
                 }
             }
         }
@@ -363,20 +364,20 @@ impl FocusModel {
         });
     }
 
-    pub fn get_or_build_tasks_view(&mut self) -> &CachedTasksView {
+    pub fn get_or_build_tasks_view(&mut self) -> Arc<CachedTasksView> {
         let key = TasksCacheKey {
             data_revision: self.data_revision,
             filter: self.task_view_filter,
             selected_task_id: self.selected_task_id.clone(),
         };
         if self.cached_tasks_view.as_ref().is_none_or(|c| c.key != key) {
-            self.cached_tasks_view = Some(build_tasks_view(
+            self.cached_tasks_view = Some(Arc::new(build_tasks_view(
                 key,
                 &self.cached_tasks,
                 &self.cached_projects,
-            ));
+            )));
         }
-        self.cached_tasks_view.as_ref().unwrap()
+        self.cached_tasks_view.as_ref().unwrap().clone()
     }
 
     pub fn get_or_build_report_view(&mut self) -> Arc<CachedReportView> {

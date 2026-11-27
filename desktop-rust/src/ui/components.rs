@@ -158,6 +158,7 @@ pub fn neumorphic_button_shadows(
     variant: ButtonVariant,
     palette: FocusPalette,
     inset: bool,
+    is_dark_surface: bool,
 ) -> Vec<BoxShadow> {
     if matches!(variant, ButtonVariant::Ghost) && !inset {
         return Vec::new();
@@ -172,14 +173,14 @@ pub fn neumorphic_button_shadows(
         }
         ButtonSize::Default => {
             if inset {
-                (2.0_f32, 5.0_f32)
+                (1.8_f32, 3.5_f32)
             } else {
                 (2.5_f32, 6.0_f32)
             }
         }
         ButtonSize::Lg => {
             if inset {
-                (3.0_f32, 8.0_f32)
+                (2.5_f32, 5.0_f32)
             } else {
                 (3.5_f32, 9.0_f32)
             }
@@ -190,14 +191,10 @@ pub fn neumorphic_button_shadows(
     } else {
         1.0_f32
     };
-    let (dark_shadow, light_shadow) = if inset
-        && matches!(
-            variant,
-            ButtonVariant::Primary | ButtonVariant::DangerFilled
-        ) {
+    let (dark_shadow, light_shadow) = if inset && is_dark_surface {
         (
-            rgba_u8(0, 0, 0, (150.0 * sm_scale) as u8),
-            rgba_u8(255, 255, 255, (28.0 * sm_scale) as u8),
+            rgba_u8(0, 0, 0, (125.0 * sm_scale) as u8),
+            rgba_u8(255, 255, 255, (18.0 * sm_scale) as u8),
         )
     } else if palette.is_dark {
         (
@@ -432,8 +429,16 @@ impl gpui::RenderOnce for SpicyLigerButton {
         let fg = mix_rgb(base_fg, hover_fg, ((norm_t - 0.15) / 0.65).clamp(0.0, 1.0));
         let border_col = mix_rgb(base_border, hover_border, norm_t);
         let active_fg = mix_rgb(fg, palette.fg_muted, 0.45);
-        let rest_shadows = neumorphic_button_shadows(self.size, self.variant, palette, false);
-        let active_shadows = neumorphic_button_shadows(self.size, self.variant, palette, true);
+        let is_dark_rest = palette.is_dark
+            || matches!(
+                self.variant,
+                ButtonVariant::Primary | ButtonVariant::DangerFilled
+            );
+        let is_dark_active = is_dark_rest || norm_t > 0.25;
+        let rest_shadows =
+            neumorphic_button_shadows(self.size, self.variant, palette, false, is_dark_rest);
+        let active_shadows =
+            neumorphic_button_shadows(self.size, self.variant, palette, true, is_dark_active);
 
         let before_t = (norm_t * 1.16).clamp(0.0, 1.0);
         let after_t = ((norm_t - 0.06) / 0.94).clamp(0.0, 1.0);
@@ -628,6 +633,7 @@ pub fn disabled_pill_button(
             ButtonVariant::Secondary,
             palette,
             false,
+            palette.is_dark,
         ))
         .opacity(0.38)
         .text_color(palette.fg_muted)

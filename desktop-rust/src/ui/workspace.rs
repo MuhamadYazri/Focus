@@ -847,6 +847,7 @@ impl Render for WorkspaceView {
                     .child(
                         h_flex()
                             .id("dock-mini-btn")
+                            .relative()
                             .h(px(36.))
                             .px(px(12.))
                             .gap(px(8.))
@@ -854,9 +855,31 @@ impl Render for WorkspaceView {
                             .bg(palette.bg_card)
                             .border_1()
                             .border_color(palette.border)
+                            .shadow(vec![
+                                gpui::BoxShadow {
+                                    color: rgba_u8(
+                                        255,
+                                        255,
+                                        255,
+                                        if palette.is_dark { 30 } else { 220 },
+                                    ),
+                                    offset: gpui::point(px(0.), px(-1.)),
+                                    blur_radius: px(0.),
+                                    spread_radius: px(0.),
+                                    inset: false,
+                                },
+                                gpui::BoxShadow {
+                                    color: rgba_u8(0, 0, 0, if palette.is_dark { 180 } else { 38 }),
+                                    offset: gpui::point(px(0.), px(2.)),
+                                    blur_radius: px(0.),
+                                    spread_radius: px(0.),
+                                    inset: false,
+                                },
+                            ])
                             .items_center()
                             .cursor_pointer()
                             .hover(|s| s.bg(palette.bg_muted))
+                            .active(|s| s.top(px(1.)).opacity(0.86))
                             .on_click(move |_, _, cx| {
                                 m_mini.update(cx, |m, cx| m.toggle_mini_mode(true, cx));
                             })

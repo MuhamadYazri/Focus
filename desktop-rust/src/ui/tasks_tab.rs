@@ -255,7 +255,7 @@ pub fn render_tasks_tab(
         sidebar = sidebar.child(
             div()
                 .w_full()
-                .h(px(36.0 * add_proj_t))
+                .h(px(40.0 * add_proj_t))
                 .opacity(add_proj_t)
                 .overflow_hidden()
                 .child(
@@ -1316,7 +1316,7 @@ pub fn render_tasks_tab(
                         col.child(
                             div()
                                 .w_full()
-                                .h(px(44.0 * insp_cust_t))
+                                .h(px(48.0 * insp_cust_t))
                                 .opacity(insp_cust_t)
                                 .overflow_hidden()
                                 .child(

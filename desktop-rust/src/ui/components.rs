@@ -188,11 +188,12 @@ pub fn neumorphic_button_shadows(
     } else {
         rgba_u8(207, 200, 188, 255) // #CFC8BC
     };
-    let top_rim_col = if is_dark_surface {
-        rgba_u8(255, 255, 255, 48)
-    } else {
-        rgba_u8(255, 255, 255, 210)
-    };
+    let top_rim_col =
+        if is_dark_surface && !(palette.is_dark && matches!(variant, ButtonVariant::Primary)) {
+            rgba_u8(255, 255, 255, 48)
+        } else {
+            rgba_u8(255, 255, 255, 210)
+        };
     let ambient_alpha = if inset {
         if palette.is_dark {
             40
@@ -758,6 +759,8 @@ pub fn segmented_pills(
         .relative()
         .w(px(total_w))
         .h(px(height))
+        .pt(px(2.))
+        .pb(px(3.))
         .rounded(px(8.))
         .bg(palette.bg_card)
         .border_1()

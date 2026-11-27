@@ -184,7 +184,7 @@ pub fn render_settings_tab(
             col.child(
                 div()
                     .w_full()
-                    .h(px(36.0 * goal_cust_t))
+                    .h(px(40.0 * goal_cust_t))
                     .opacity(goal_cust_t)
                     .overflow_hidden()
                     .child(
@@ -1127,7 +1127,7 @@ fn render_int_preset_row(
             col.child(
                 div()
                     .w_full()
-                    .h(px(36.0 * cust_t))
+                    .h(px(40.0 * cust_t))
                     .opacity(cust_t)
                     .overflow_hidden()
                     .child(

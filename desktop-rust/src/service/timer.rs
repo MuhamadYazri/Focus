@@ -154,6 +154,36 @@ impl DesktopTimerEngine {
         let _ = self.event_tx.send(TimerEvent::StateChanged(cloned));
     }
 
+    /// Updates metadata (such as `subtasks_json`, `title`, `project_id`, or `priority`) on the
+    /// currently active task in place without pausing, resetting, or altering `time_left` / `mode`.
+    pub async fn sync_active_task_metadata(&self, updated: TaskItem) {
+        let mut st = self.state.write().await;
+        let mut changed = false;
+        if st
+            .active_task
+            .as_ref()
+            .is_some_and(|at| at.id == updated.id)
+        {
+            st.active_task = Some(updated.clone());
+            changed = true;
+        }
+        if let Some(ref mut sw) = st.suspended_work {
+            if sw
+                .active_task
+                .as_ref()
+                .is_some_and(|at| at.id == updated.id)
+            {
+                sw.active_task = Some(updated);
+                changed = true;
+            }
+        }
+        if changed {
+            let cloned = st.clone();
+            drop(st);
+            let _ = self.event_tx.send(TimerEvent::StateChanged(cloned));
+        }
+    }
+
     /// Switches into Work mode for `task` and starts, or attaches `task` cleanly without
     /// restarting an already-running Focus countdown so completed time saves under `task`.
     pub async fn start_task(&self, task: TaskItem) {
@@ -1063,6 +1093,42 @@ mod tests {
         assert_eq!(
             finished_break,
             Some((TimerMode::ShortBreak, 5, "Short break".to_string(), true))
+        );
+
+        engine.pause().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn test_sync_active_task_metadata_preserves_running_countdown() {
+        let dir = std::env::temp_dir().join(format!("focus_timer_sync_meta_{}", now_ms()));
+        let mut storage = DesktopStorage::with_dir(dir.clone());
+        let mut task = sample_task("t-sub", Some(30));
+        task.subtasks_json = r#"[{"id":"s1","title":"Write spec","completed":false}]"#.to_string();
+        storage.tasks.push(task.clone());
+
+        let storage_arc = Arc::new(RwLock::new(storage));
+        let engine = DesktopTimerEngine::new(storage_arc, Arc::new(DesktopAudioEngine::new()));
+
+        engine.start_task(task.clone()).await;
+        {
+            let mut st = engine.state.write().await;
+            st.time_left = 1423;
+        }
+
+        let mut updated = task;
+        updated.subtasks_json =
+            r#"[{"id":"s1","title":"Write spec","completed":true}]"#.to_string();
+        updated.updated_at = now_ms() + 100;
+        engine.sync_active_task_metadata(updated.clone()).await;
+
+        let st = engine.get_state().await;
+        assert!(st.is_running);
+        assert_eq!(st.mode, TimerMode::Work);
+        assert_eq!(st.time_left, 1423);
+        assert_eq!(
+            st.active_task.as_ref().map(|t| t.subtasks_json.as_str()),
+            Some(updated.subtasks_json.as_str())
         );
 
         engine.pause().await;

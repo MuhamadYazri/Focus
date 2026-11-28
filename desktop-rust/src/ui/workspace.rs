@@ -827,7 +827,7 @@ impl Render for WorkspaceView {
                             "timer-mode-pills",
                             &["Focus", "Short", "Long"],
                             mode_idx,
-                            68.0,
+                            if compact_w { 64.0 } else { 66.0 },
                             36.0,
                             palette,
                             window,

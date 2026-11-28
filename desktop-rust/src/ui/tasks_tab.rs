@@ -454,7 +454,7 @@ pub fn render_tasks_tab(
     let mut unpinned_indices = Vec::new();
     for &idx in &view.filtered_indices {
         if let Some(t) = tasks_snapshot.get(idx) {
-            if is_task_pinned(&t.priority) {
+            if !t.completed && is_task_pinned(&t.priority) {
                 pinned_indices.push(idx);
             } else {
                 unpinned_indices.push(idx);
@@ -742,32 +742,34 @@ pub fn render_tasks_tab(
                                     .text_color(dur_fg)
                                     .child(dur_label),
                             )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("task-pin-{}", tid_pin)))
-                                    .w(px(30.))
-                                    .h(px(30.))
-                                    .flex_shrink_0()
-                                    .rounded(px(8.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .when(trigger_t < 0.999, |d| d.opacity(trigger_t))
-                                    .when(show_trigger, |b| {
-                                        b.cursor_pointer()
-                                            .hover(move |s| s.bg(pin_hover_bg))
-                                            .active(|s| s.opacity(0.75))
-                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                cx.stop_propagation();
-                                            })
-                                            .on_click(move |_, _, cx| {
-                                                m_pin.update(cx, |m, cx| {
-                                                    m.toggle_task_pin(&tid_pin, cx);
-                                                });
-                                            })
-                                    })
-                                    .child(lucide_icon(pin_icon, 14.0, pin_fg)),
-                            ),
+                            .when(!completed, |r| {
+                                r.child(
+                                    div()
+                                        .id(SharedString::from(format!("task-pin-{}", tid_pin)))
+                                        .w(px(30.))
+                                        .h(px(30.))
+                                        .flex_shrink_0()
+                                        .rounded(px(8.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when(trigger_t < 0.999, |d| d.opacity(trigger_t))
+                                        .when(show_trigger, |b| {
+                                            b.cursor_pointer()
+                                                .hover(move |s| s.bg(pin_hover_bg))
+                                                .active(|s| s.opacity(0.75))
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                })
+                                                .on_click(move |_, _, cx| {
+                                                    m_pin.update(cx, |m, cx| {
+                                                        m.toggle_task_pin(&tid_pin, cx);
+                                                    });
+                                                })
+                                        })
+                                        .child(lucide_icon(pin_icon, 14.0, pin_fg)),
+                                )
+                            }),
                     ),
             );
         }
@@ -940,7 +942,7 @@ pub fn render_tasks_tab(
             ),
             None => format!("{} of {} pomodoros", t.completed_pomos, t.estimated_pomos),
         };
-        let insp_meta = if is_pinned {
+        let insp_meta = if is_pinned && !t.completed {
             format!("{} · Pinned", base_meta)
         } else {
             base_meta
@@ -1241,37 +1243,39 @@ pub fn render_tasks_tab(
                                     .text_color(palette.fg_primary)
                                     .child(t.title.clone()),
                             )
-                            .child(
-                                div()
-                                    .id("insp-pin-toggle")
-                                    .w(px(30.))
-                                    .h(px(30.))
-                                    .flex_shrink_0()
-                                    .rounded(px(8.))
-                                    .bg(insp_pin_bg)
-                                    .border_1()
-                                    .border_color(insp_pin_border)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .when(!is_pinned, |d| d.hover(|s| s.bg(palette.bg_muted)))
-                                    .active(|s| s.opacity(0.78))
-                                    .on_click(move |_, _, cx| {
-                                        m_insp_pin.update(cx, |m, cx| {
-                                            m.toggle_task_pin(&tid_insp_pin, cx);
-                                        });
-                                    })
-                                    .child(lucide_icon(
-                                        if is_pinned {
-                                            LucideIcon::PinOff
-                                        } else {
-                                            LucideIcon::Pin
-                                        },
-                                        14.0,
-                                        insp_pin_fg,
-                                    )),
-                            ),
+                            .when(!t.completed, |hdr| {
+                                hdr.child(
+                                    div()
+                                        .id("insp-pin-toggle")
+                                        .w(px(30.))
+                                        .h(px(30.))
+                                        .flex_shrink_0()
+                                        .rounded(px(8.))
+                                        .bg(insp_pin_bg)
+                                        .border_1()
+                                        .border_color(insp_pin_border)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .when(!is_pinned, |d| d.hover(|s| s.bg(palette.bg_muted)))
+                                        .active(|s| s.opacity(0.78))
+                                        .on_click(move |_, _, cx| {
+                                            m_insp_pin.update(cx, |m, cx| {
+                                                m.toggle_task_pin(&tid_insp_pin, cx);
+                                            });
+                                        })
+                                        .child(lucide_icon(
+                                            if is_pinned {
+                                                LucideIcon::PinOff
+                                            } else {
+                                                LucideIcon::Pin
+                                            },
+                                            14.0,
+                                            insp_pin_fg,
+                                        )),
+                                )
+                            }),
                     )
                     .child(
                         h_flex()

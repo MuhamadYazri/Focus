@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::FluentBuilder as _, px, App, Entity, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, hsla, point, prelude::FluentBuilder as _, px, App, BoxShadow, Entity, InteractiveElement,
+    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_base::{h_flex, input::InputState, spring, v_flex, Input, Spring};
 
@@ -13,7 +13,7 @@ use crate::ui::components::{
 use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::model::FocusModel;
 use crate::ui::state::{parse_subtasks, truncate_chars};
-use crate::ui::theme::{with_alpha, FocusPalette};
+use crate::ui::theme::{rgba_u8, with_alpha, FocusPalette};
 
 pub fn render_timer_tab(
     model: Entity<FocusModel>,
@@ -78,39 +78,35 @@ pub fn render_timer_tab(
             (title, meta)
         }
     };
-    struct ActiveSubtaskPill {
-        task_id: String,
-        next: Option<(String, String)>,
-        step_num: usize,
-        total: usize,
-    }
-    let active_subtask_pill_data: Option<ActiveSubtaskPill> =
+
+    let hold_sub: Option<(String, String, String)> =
+        m.timer_subtask_hold
+            .as_ref()
+            .and_then(|(htid, hsid, htitle, hat)| {
+                if hat.elapsed() < Duration::from_secs(3)
+                    && active_task_id.as_deref() == Some(htid.as_str())
+                {
+                    Some((htid.clone(), hsid.clone(), htitle.clone()))
+                } else {
+                    None
+                }
+            });
+
+    // (task_id, sub_id, raw_title, is_checked)
+    let live_subtask_pill: Option<(String, String, String, bool)> =
         m.timer_state.active_task.as_ref().and_then(|t| {
             let subs = parse_subtasks(&t.subtasks_json);
             if subs.is_empty() {
-                None
-            } else {
-                let total = subs.len();
-                let next = subs
-                    .iter()
-                    .enumerate()
-                    .find(|(_, s)| !s.completed)
-                    .map(|(idx, s)| (idx + 1, (s.id.clone(), s.title.clone())));
-                match next {
-                    Some((step_num, pair)) => Some(ActiveSubtaskPill {
-                        task_id: t.id.clone(),
-                        next: Some(pair),
-                        step_num,
-                        total,
-                    }),
-                    None => Some(ActiveSubtaskPill {
-                        task_id: t.id.clone(),
-                        next: None,
-                        step_num: total,
-                        total,
-                    }),
+                return None;
+            }
+            if let Some((htid, hsid, htitle)) = &hold_sub {
+                if htid == &t.id && subs.iter().any(|s| s.id == *hsid && s.completed) {
+                    return Some((t.id.clone(), hsid.clone(), htitle.clone(), true));
                 }
             }
+            subs.into_iter()
+                .find(|s| !s.completed)
+                .map(|s| (t.id.clone(), s.id, s.title, false))
         });
 
     let menu_open = m.timer_task_menu_open;
@@ -341,18 +337,50 @@ pub fn render_timer_tab(
                                 .text_color(palette.fg_secondary)
                                 .child(subtitle),
                         )
-                        .when_some(active_subtask_pill_data, |col, pill| {
-                            let ActiveSubtaskPill {
-                                task_id: tid,
-                                next: next_opt,
-                                step_num,
-                                total,
-                            } = pill;
-                            let m_sub = model.clone();
+                        .child({
+                            let last_pill_state =
+                                window.use_keyed_state("timer-subtask-pill-last", cx, |_, _| {
+                                    None::<(String, String, String, bool)>
+                                });
+                            if let Some(ref cur) = live_subtask_pill {
+                                last_pill_state.update(cx, |st, _| {
+                                    if st.as_ref() != Some(cur) {
+                                        *st = Some(cur.clone());
+                                    }
+                                });
+                            }
+                            let vis_target = if live_subtask_pill.is_some() {
+                                1.0_f32
+                            } else {
+                                0.0_f32
+                            };
+                            let vis_t = spring(
+                                "timer-subtask-pill-vis",
+                                vis_target,
+                                Spring::new(Duration::from_millis(180)).with_damping(0.88),
+                                window,
+                                cx,
+                            )
+                            .clamp(0.0, 1.0);
+                            if (vis_t - vis_target).abs() > 0.005 {
+                                window.request_animation_frame();
+                            }
+                            if live_subtask_pill.is_none() && vis_t <= 0.01 {
+                                last_pill_state.update(cx, |st, _| *st = None);
+                            }
+
+                            let effective_pill = live_subtask_pill.or_else(|| {
+                                if vis_t > 0.01 {
+                                    last_pill_state.read(cx).clone()
+                                } else {
+                                    None
+                                }
+                            });
+
                             let sub_hov_state =
                                 window
                                     .use_keyed_state("timer-subtask-pill-hov-st", cx, |_, _| false);
-                            let is_sub_hov = *sub_hov_state.read(cx);
+                            let is_sub_hov = *sub_hov_state.read(cx) && vis_target > 0.5;
                             let sub_hov_t = spring(
                                 "timer-subtask-pill-hov-sp",
                                 if is_sub_hov { 1.0_f32 } else { 0.0_f32 },
@@ -361,75 +389,147 @@ pub fn render_timer_tab(
                                 cx,
                             )
                             .clamp(0.0, 1.0);
-                            let pill_bg = mix_rgb(palette.bg_card, palette.bg_muted, sub_hov_t);
-                            let box_border =
-                                mix_rgb(palette.fg_muted, palette.fg_primary, sub_hov_t);
-                            col.child(match next_opt {
-                                Some((sid, stitle)) => h_flex()
-                                    .id("timer-active-subtask-pill")
-                                    .mt(px(4.))
-                                    .h(px(28.))
-                                    .max_w(px(360.))
-                                    .px(px(10.))
-                                    .gap(px(8.))
-                                    .rounded(px(8.))
-                                    .bg(pill_bg)
-                                    .border_1()
-                                    .border_color(palette.border)
-                                    .items_center()
-                                    .cursor_pointer()
-                                    .active(|s| s.opacity(0.80))
-                                    .on_hover(move |hov, _, cx| {
-                                        sub_hov_state.update(cx, |v, cx| {
-                                            if *v != *hov {
-                                                *v = *hov;
-                                                cx.notify();
-                                            }
-                                        });
-                                    })
-                                    .on_click(move |_, _, cx| {
-                                        m_sub.update(cx, |m, cx| m.toggle_subtask(&tid, &sid, cx));
-                                    })
-                                    .child(
-                                        div()
-                                            .w(px(12.))
-                                            .h(px(12.))
-                                            .flex_shrink_0()
-                                            .rounded(px(3.))
-                                            .border_1()
-                                            .border_color(box_border),
-                                    )
-                                    .child(
-                                        div()
-                                            .min_w(px(0.))
-                                            .truncate()
-                                            .text_size(px(12.))
-                                            .text_color(palette.fg_primary)
-                                            .child(format!(
-                                                "Step {} of {} · {}",
-                                                step_num, total, stitle
-                                            )),
-                                    )
-                                    .into_any_element(),
-                                None => h_flex()
-                                    .id("timer-active-subtask-pill")
-                                    .mt(px(4.))
-                                    .h(px(28.))
-                                    .px(px(10.))
-                                    .gap(px(6.))
-                                    .rounded(px(8.))
-                                    .bg(palette.bg_card)
-                                    .border_1()
-                                    .border_color(palette.border)
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .text_color(palette.fg_secondary)
-                                            .child(format!("All {} subtasks completed ✓", total)),
-                                    )
-                                    .into_any_element(),
-                            })
+                            if (sub_hov_t - if is_sub_hov { 1.0_f32 } else { 0.0_f32 }).abs()
+                                > 0.005
+                            {
+                                window.request_animation_frame();
+                            }
+
+                            let chk_target = if effective_pill
+                                .as_ref()
+                                .is_some_and(|(_, _, _, checked)| *checked)
+                            {
+                                1.0_f32
+                            } else {
+                                0.0_f32
+                            };
+                            let chk_t = spring(
+                                "timer-subtask-chk-sp",
+                                chk_target,
+                                Spring::new(Duration::from_millis(180)).with_damping(0.86),
+                                window,
+                                cx,
+                            )
+                            .clamp(0.0, 1.0);
+                            if (chk_t - chk_target).abs() > 0.005 {
+                                window.request_animation_frame();
+                            }
+
+                            match effective_pill {
+                                Some((tid, sid, raw_stitle, _)) => {
+                                    let m_sub = model.clone();
+                                    let pill_bg =
+                                        mix_rgb(palette.bg_card, palette.bg_muted, sub_hov_t);
+                                    let unck_border =
+                                        mix_rgb(palette.fg_muted, palette.fg_primary, sub_hov_t);
+                                    let chk_fill = if palette.is_dark {
+                                        palette.primary
+                                    } else {
+                                        rgba_u8(46, 42, 38, 255) // #2E2A26
+                                    };
+                                    let box_bg = mix_rgb(hsla(0., 0., 0., 0.), chk_fill, chk_t);
+                                    let box_border = mix_rgb(unck_border, chk_fill, chk_t);
+                                    let label_fg =
+                                        mix_rgb(palette.fg_primary, palette.fg_muted, chk_t * 0.72);
+                                    let lip_col = if palette.is_dark {
+                                        rgba_u8(16, 15, 13, 255) // #100F0D
+                                    } else {
+                                        rgba_u8(207, 200, 188, 255) // #CFC8BC
+                                    };
+                                    let display_sub = truncate_chars(&raw_stitle, 36);
+                                    let interactive = vis_target > 0.5;
+
+                                    div()
+                                        .mt(px(4.0 * vis_t))
+                                        .h(px(33.0 * vis_t))
+                                        .when(vis_t < 0.999, |d| d.overflow_hidden().opacity(vis_t))
+                                        .child(
+                                            h_flex()
+                                                .id("timer-active-subtask-pill")
+                                                .relative()
+                                                .h(px(30.))
+                                                .max_w(px(360.))
+                                                .px(px(12.))
+                                                .gap(px(8.))
+                                                .rounded(px(8.))
+                                                .bg(pill_bg)
+                                                .border_1()
+                                                .border_color(palette.border)
+                                                .shadow(vec![BoxShadow {
+                                                    color: lip_col,
+                                                    offset: point(px(0.), px(2.)),
+                                                    blur_radius: px(0.5),
+                                                    spread_radius: px(0.),
+                                                    inset: false,
+                                                }])
+                                                .items_center()
+                                                .when(interactive, |p| {
+                                                    p.cursor_pointer()
+                                                        .active(move |s| {
+                                                            s.top(px(1.)).shadow(vec![BoxShadow {
+                                                                color: lip_col,
+                                                                offset: point(px(0.), px(1.)),
+                                                                blur_radius: px(0.5),
+                                                                spread_radius: px(0.),
+                                                                inset: false,
+                                                            }])
+                                                        })
+                                                        .on_hover(move |hov, _, cx| {
+                                                            sub_hov_state.update(cx, |v, cx| {
+                                                                if *v != *hov {
+                                                                    *v = *hov;
+                                                                    cx.notify();
+                                                                }
+                                                            });
+                                                        })
+                                                        .on_click(move |_, _, cx| {
+                                                            m_sub.update(cx, |m, cx| {
+                                                                m.click_timer_subtask_pill(
+                                                                    &tid,
+                                                                    &sid,
+                                                                    &raw_stitle,
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        })
+                                                })
+                                                .child(
+                                                    div()
+                                                        .w(px(14.))
+                                                        .h(px(14.))
+                                                        .flex_shrink_0()
+                                                        .rounded(px(4.))
+                                                        .bg(box_bg)
+                                                        .border_1()
+                                                        .border_color(box_border)
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .when(chk_t > 0.05, |b| {
+                                                            b.child(lucide_icon(
+                                                                LucideIcon::Check,
+                                                                10.0,
+                                                                with_alpha(
+                                                                    palette.primary_fg,
+                                                                    chk_t,
+                                                                ),
+                                                            ))
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .min_w(px(0.))
+                                                        .truncate()
+                                                        .text_size(px(12.5))
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(label_fg)
+                                                        .child(display_sub),
+                                                ),
+                                        )
+                                        .into_any_element()
+                                }
+                                None => div().w(px(0.)).h(px(0.)).into_any_element(),
+                            }
                         }),
                 ),
         )

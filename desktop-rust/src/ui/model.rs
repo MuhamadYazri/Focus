@@ -86,6 +86,8 @@ pub struct FocusModel {
     pub combobox_hovered_idx: usize,
     pub combobox_close_gen: u64,
     pub active_task_swapped_at: Option<Instant>,
+    pub timer_subtask_hold: Option<(String, String, String, Instant)>,
+    pub timer_subtask_hold_gen: u64,
 
     pub report_period: ReportPeriod,
     pub report_offset: i64,
@@ -252,6 +254,8 @@ impl FocusModel {
             combobox_hovered_idx: 0,
             combobox_close_gen: 0,
             active_task_swapped_at: None,
+            timer_subtask_hold: None,
+            timer_subtask_hold_gen: 0,
             report_period: ReportPeriod::Weekly,
             report_offset: 0,
             prev_report_chart_key: initial_chart_key,
@@ -320,6 +324,14 @@ impl FocusModel {
                         self.show_toast(format!("Paired with {}.", name), ToastKind::Success, None);
                     }
                 }
+            }
+        }
+
+        if let Some(ref cur_active) = self.timer_state.active_task {
+            if let Some(newer) = self.cached_tasks.iter().find(|t| {
+                t.id == cur_active.id && !t.is_deleted && t.updated_at > cur_active.updated_at
+            }) {
+                self.timer_state.active_task = Some(newer.clone());
             }
         }
 
@@ -713,6 +725,14 @@ impl FocusModel {
     pub fn select_active_task(&mut self, task: Option<TaskItem>, cx: &mut Context<Self>) {
         let chosen_id = task.as_ref().map(|t| t.id.clone());
         let chosen_idx = self.active_combobox_index(chosen_id.as_deref());
+        if self
+            .timer_subtask_hold
+            .as_ref()
+            .is_some_and(|(htid, _, _, _)| Some(htid.as_str()) != chosen_id.as_deref())
+        {
+            self.timer_subtask_hold = None;
+            self.timer_subtask_hold_gen = self.timer_subtask_hold_gen.wrapping_add(1);
+        }
         self.timer_state.active_task = task.clone();
         self.active_task_swapped_at = Some(Instant::now());
         self.combobox_hovered_idx = chosen_idx;
@@ -743,6 +763,14 @@ impl FocusModel {
     }
 
     pub fn start_task(&mut self, task: TaskItem, cx: &mut Context<Self>) {
+        if self
+            .timer_subtask_hold
+            .as_ref()
+            .is_some_and(|(htid, _, _, _)| htid != &task.id)
+        {
+            self.timer_subtask_hold = None;
+            self.timer_subtask_hold_gen = self.timer_subtask_hold_gen.wrapping_add(1);
+        }
         self.selected_task_id = Some(task.id.clone());
         self.active_task_swapped_at = Some(Instant::now());
         self.set_tab(DesktopTab::Timer, cx);
@@ -858,7 +886,7 @@ impl FocusModel {
             t.updated_at = now_ms();
             updated_clone = Some(t.clone());
         }
-        if let Some(ref updated) = updated_clone {
+        if let Some(updated) = updated_clone {
             if self
                 .timer_state
                 .active_task
@@ -866,6 +894,11 @@ impl FocusModel {
                 .is_some_and(|at| at.id == task_id)
             {
                 self.timer_state.active_task = Some(updated.clone());
+                let engine = self.timer_engine.clone();
+                let updated_for_engine = updated;
+                self.rt_handle.spawn(async move {
+                    engine.sync_active_task_metadata(updated_for_engine).await;
+                });
             }
         }
         self.persist_tasks_async();
@@ -894,6 +927,68 @@ impl FocusModel {
             },
             cx,
         );
+    }
+
+    pub fn click_timer_subtask_pill(
+        &mut self,
+        task_id: &str,
+        sub_id: &str,
+        sub_title: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let is_undoing_hold =
+            self.timer_subtask_hold
+                .as_ref()
+                .is_some_and(|(htid, hsid, _, hat)| {
+                    htid == task_id && hsid == sub_id && hat.elapsed() < Duration::from_secs(3)
+                });
+        self.timer_subtask_hold_gen = self.timer_subtask_hold_gen.wrapping_add(1);
+        let hold_gen = self.timer_subtask_hold_gen;
+
+        if is_undoing_hold {
+            self.timer_subtask_hold = None;
+            let sid = sub_id.to_string();
+            self.update_task(
+                task_id,
+                |t| {
+                    let mut subs = crate::ui::state::parse_subtasks(&t.subtasks_json);
+                    if let Some(item) = subs.iter_mut().find(|s| s.id == sid) {
+                        item.completed = false;
+                    }
+                    t.subtasks_json = serde_json::to_string(&subs).unwrap_or_else(|_| "[]".into());
+                },
+                cx,
+            );
+        } else {
+            self.timer_subtask_hold = Some((
+                task_id.to_string(),
+                sub_id.to_string(),
+                sub_title.to_string(),
+                Instant::now(),
+            ));
+            let sid = sub_id.to_string();
+            self.update_task(
+                task_id,
+                |t| {
+                    let mut subs = crate::ui::state::parse_subtasks(&t.subtasks_json);
+                    if let Some(item) = subs.iter_mut().find(|s| s.id == sid) {
+                        item.completed = true;
+                    }
+                    t.subtasks_json = serde_json::to_string(&subs).unwrap_or_else(|_| "[]".into());
+                },
+                cx,
+            );
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let _ = this.update(cx, |m, cx| {
+                    if m.timer_subtask_hold_gen == hold_gen {
+                        m.timer_subtask_hold = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
     }
 
     pub fn execute_delete_task(&mut self, task_id: &str, cx: &mut Context<Self>) {

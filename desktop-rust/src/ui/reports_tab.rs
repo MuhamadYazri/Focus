@@ -954,7 +954,7 @@ pub fn render_reports_tab(
         ReportPeriod::Monthly => "This month",
         ReportPeriod::All => "All time",
     };
-    let pill_w = if vw < 960.0 { 60.0_f32 } else { 72.0_f32 };
+    let pill_w = if vw < 960.0 { 56.0_f32 } else { 68.0_f32 };
     let kpi_val_sz = if compact_w {
         22.0_f32
     } else if vh < 680.0 {

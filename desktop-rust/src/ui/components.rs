@@ -168,11 +168,6 @@ pub fn neumorphic_button_shadows(
     inset: bool,
     is_dark_surface: bool,
 ) -> Vec<BoxShadow> {
-    if matches!(variant, ButtonVariant::Ghost) {
-        return Vec::new();
-    }
-    let lip_h = tactile_3d_lip_height(size);
-    let active_lip_h = if inset { 1.0_f32 } else { lip_h };
     let lip_color = if is_dark_surface {
         if palette.is_dark && matches!(variant, ButtonVariant::Primary) {
             rgba_u8(184, 176, 163, 255) // #B8B0A3
@@ -181,19 +176,28 @@ pub fn neumorphic_button_shadows(
         } else if palette.is_dark {
             rgba_u8(16, 15, 13, 255) // #100F0D
         } else {
-            rgba_u8(8, 7, 6, 255) // #080706
+            rgba_u8(15, 13, 12, 255) // #0F0D0C crisp pitch-black bottom lip
         }
     } else if palette.is_dark {
         rgba_u8(16, 15, 13, 255) // #100F0D
     } else {
         rgba_u8(207, 200, 188, 255) // #CFC8BC
     };
-    let top_rim_col =
-        if is_dark_surface && !(palette.is_dark && matches!(variant, ButtonVariant::Primary)) {
-            rgba_u8(255, 255, 255, 48)
-        } else {
-            rgba_u8(255, 255, 255, 210)
-        };
+    button_shadows_with_lip(size, variant, palette, inset, lip_color)
+}
+
+fn button_shadows_with_lip(
+    size: ButtonSize,
+    variant: ButtonVariant,
+    palette: FocusPalette,
+    inset: bool,
+    lip_color: gpui::Hsla,
+) -> Vec<BoxShadow> {
+    if matches!(variant, ButtonVariant::Ghost) {
+        return Vec::new();
+    }
+    let lip_h = tactile_3d_lip_height(size);
+    let active_lip_h = if inset { 1.0_f32 } else { lip_h };
     let ambient_alpha = if inset {
         if palette.is_dark {
             40
@@ -225,7 +229,6 @@ pub fn neumorphic_button_shadows(
             inset: false,
         });
     }
-    let _ = top_rim_col;
     shadows
 }
 
@@ -365,12 +368,23 @@ impl gpui::RenderOnce for SpicyLigerButton {
         let sel_after_t = ((sel_norm_t - 0.05) / 0.95).clamp(0.0, 1.0);
 
         let palette = self.palette;
+        let pri_face = if palette.is_dark {
+            palette.primary
+        } else {
+            rgba_u8(46, 42, 38, 255) // #2E2A26 warm charcoal face
+        };
+        let pri_border = if palette.is_dark {
+            palette.primary
+        } else {
+            rgba_u8(64, 58, 53, 255) // #403A35 lighter keycap rim
+        };
+
         let (base_bg, base_fg, base_border, wave_col, hover_fg, hover_border) = if is_primary_or_sec
         {
             let pri_wave = if palette.is_dark {
                 rgba_u8(214, 122, 46, 255)
             } else {
-                rgba_u8(200, 109, 30, 255)
+                rgba_u8(200, 109, 30, 255) // #C86D1E warm terracotta
             };
             let (sec_wave, sec_hover_fg) = if palette.is_dark {
                 (rgba_u8(62, 57, 51, 255), palette.fg_primary)
@@ -386,7 +400,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
             };
             let bg = mix_rgb(
                 rest_unselected_bg,
-                palette.primary,
+                pri_face,
                 ((sel_after_t - 0.85) / 0.15).clamp(0.0, 1.0),
             );
             let fg = if locking_from_hover {
@@ -398,7 +412,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
                     ((sel_norm_t - 0.15) / 0.65).clamp(0.0, 1.0),
                 )
             };
-            let border = mix_rgb(palette.border, palette.primary, sel_norm_t);
+            let border = mix_rgb(palette.border, pri_border, sel_norm_t);
             let use_pri_hover = is_hovered && sel_t > 0.85;
             let wave = if use_pri_hover { pri_wave } else { sec_wave };
             let h_fg = if use_pri_hover {
@@ -448,10 +462,33 @@ impl gpui::RenderOnce for SpicyLigerButton {
                 ButtonVariant::Primary | ButtonVariant::DangerFilled
             );
         let is_dark_active = is_dark_rest || norm_t > 0.25;
-        let rest_shadows =
-            neumorphic_button_shadows(self.size, self.variant, palette, false, is_dark_rest);
-        let active_shadows =
-            neumorphic_button_shadows(self.size, self.variant, palette, true, is_dark_active);
+        let (rest_shadows, active_shadows) = if !palette.is_dark && is_primary_or_sec {
+            let unhov_lip = mix_rgb(
+                rgba_u8(207, 200, 188, 255), // #CFC8BC Secondary lip
+                rgba_u8(15, 13, 12, 255),    // #0F0D0C Primary pitch-black lip
+                sel_norm_t,
+            );
+            let hov_target_lip = if is_hovered && sel_t > 0.85 {
+                rgba_u8(142, 72, 14, 255) // #8E480E burnt-sienna lip under terracotta hover
+            } else {
+                rgba_u8(15, 13, 12, 255) // #0F0D0C dark lip under Secondary hover
+            };
+            let lip = mix_rgb(unhov_lip, hov_target_lip, norm_t);
+            let active_lip = if is_dark_active {
+                lip
+            } else {
+                rgba_u8(207, 200, 188, 255)
+            };
+            (
+                button_shadows_with_lip(self.size, self.variant, palette, false, lip),
+                button_shadows_with_lip(self.size, self.variant, palette, true, active_lip),
+            )
+        } else {
+            (
+                neumorphic_button_shadows(self.size, self.variant, palette, false, is_dark_rest),
+                neumorphic_button_shadows(self.size, self.variant, palette, true, is_dark_active),
+            )
+        };
 
         let before_t = (norm_t * 1.16).clamp(0.0, 1.0);
         let after_t = ((norm_t - 0.06) / 0.94).clamp(0.0, 1.0);
@@ -501,8 +538,8 @@ impl gpui::RenderOnce for SpicyLigerButton {
         let show_sel_wave = is_primary_or_sec && sel_before_t > 0.001 && sel_after_t < 0.999;
         let show_hov_wave = !locking_from_hover && before_t > 0.001 && after_t < 0.999;
         if show_sel_wave || show_hov_wave {
-            let sel_before_col = with_alpha(palette.primary, 0.38);
-            let sel_after_col = palette.primary;
+            let sel_before_col = with_alpha(pri_face, 0.38);
+            let sel_after_col = pri_face;
             let paint_hov_under_sel = is_primary && !is_hovered;
             btn = btn.child(
                 canvas(
@@ -677,22 +714,28 @@ pub fn segmented_pills(
     cx: &mut App,
     on_select: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
+    const PILL_GAP: f32 = 4.0;
     let base_id: SharedString = id.into();
-    let pad = 3.0_f32;
-    let target_x = pad + (selected_idx as f32) * item_width;
-    let spring_x = spring(
-        SharedString::from(format!("{}-spring-x", base_id)),
-        target_x,
-        Spring::new(Duration::from_millis(320)).with_damping(0.68),
+    let n = labels.len();
+    let target_idx = selected_idx as f32;
+    let spring_idx = spring(
+        SharedString::from(format!("{}-spring-idx", base_id)),
+        target_idx,
+        Spring::new(Duration::from_millis(200)).with_damping(0.84),
         window,
         cx,
     );
-    let total_w = pad * 2.0 + item_width * (labels.len() as f32);
+    if (spring_idx - target_idx).abs() > 0.005 {
+        window.request_animation_frame();
+    }
+    // 1px left border + 2px left pad + items + gaps + 2px right pad + 1px right border
+    let total_w = 6.0 + (n as f32) * item_width + ((n.saturating_sub(1)) as f32) * PILL_GAP;
+    let thumb_h = (height - 6.0).max(16.0);
 
     let mut row = h_flex()
         .relative()
         .size_full()
-        .px(px(pad - 1.0))
+        .gap(px(PILL_GAP))
         .items_center();
 
     for (idx, &lbl) in labels.iter().enumerate() {
@@ -710,19 +753,21 @@ pub fn segmented_pills(
             cx,
         )
         .clamp(0.0, 1.0);
-        let thumb_cx = spring_x + item_width * 0.5;
-        let item_cx = pad + (idx as f32) * item_width + item_width * 0.5;
-        let sel_prox = (1.0 - ((thumb_cx - item_cx).abs() / item_width)).clamp(0.0, 1.0);
+        if (hov_t - if is_hov && !is_sel { 1.0_f32 } else { 0.0_f32 }).abs() > 0.005 {
+            window.request_animation_frame();
+        }
+        let sel_prox = (1.0 - (spring_idx - idx as f32).abs()).clamp(0.0, 1.0);
         let base_txt_col = mix_rgb(palette.fg_secondary, palette.fg_primary, hov_t * 0.85);
         let txt_col = mix_rgb(base_txt_col, palette.primary_fg, sel_prox);
-        let item_bg = with_alpha(palette.fill_secondary, hov_t * 0.55 * (1.0 - sel_prox));
+        let item_bg = with_alpha(palette.fill_secondary, hov_t * 0.62 * (1.0 - sel_prox));
         let hov_for_cb = hov_ent.clone();
 
         row = row.child(
             div()
                 .id(btn_id)
                 .w(px(item_width))
-                .h(px(height - pad * 2.0))
+                .h(px(thumb_h))
+                .flex_shrink_0()
                 .rounded(px(6.))
                 .bg(item_bg)
                 .flex()
@@ -730,11 +775,7 @@ pub fn segmented_pills(
                 .justify_center()
                 .cursor_pointer()
                 .text_size(px(12.5))
-                .font_weight(if is_sel {
-                    gpui::FontWeight::MEDIUM
-                } else {
-                    gpui::FontWeight::NORMAL
-                })
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(txt_col)
                 .on_hover(move |hovered, _, cx| {
                     hov_for_cb.update(cx, |v, cx| {
@@ -750,6 +791,17 @@ pub fn segmented_pills(
         );
     }
 
+    let thumb_face = if palette.is_dark {
+        rgba_u8(245, 242, 236, 255) // #F5F2EC
+    } else {
+        rgba_u8(46, 42, 38, 255) // #2E2A26 warm charcoal face
+    };
+    let thumb_lip = if palette.is_dark {
+        rgba_u8(184, 176, 163, 255) // #B8B0A3
+    } else {
+        rgba_u8(15, 13, 12, 255) // #0F0D0C pitch-black 3D bottom lip
+    };
+
     div()
         .id(base_id)
         .relative()
@@ -763,35 +815,25 @@ pub fn segmented_pills(
         .border_1()
         .border_color(palette.border)
         .child(
-            // Sliding GPU-animated 6px thumb (nested inside 8px outer track)
+            // Sliding GPU-animated 6px 3D keycap thumb (nested inside 8px outer track)
             div()
                 .absolute()
-                .left(px(spring_x - 1.0))
-                .top(px(pad - 1.0))
+                .left(px(2.0 + spring_idx * (item_width + PILL_GAP)))
+                .top(px(2.0))
                 .w(px(item_width))
-                .h(px(height - pad * 2.0))
+                .h(px(thumb_h))
                 .rounded(px(6.))
-                .bg(palette.primary)
-                .shadow(vec![
-                    BoxShadow {
-                        color: if palette.is_dark {
-                            rgba_u8(184, 176, 163, 255)
-                        } else {
-                            rgba_u8(8, 7, 6, 255)
-                        },
-                        offset: point(px(0.), px(2.)),
-                        blur_radius: px(0.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    },
-                    BoxShadow {
-                        color: rgba_u8(255, 255, 255, 48),
-                        offset: point(px(0.), px(1.)),
-                        blur_radius: px(0.),
-                        spread_radius: px(0.),
-                        inset: true,
-                    },
-                ]),
+                .bg(thumb_face)
+                .when(!palette.is_dark, |t| {
+                    t.border_1().border_color(rgba_u8(64, 58, 53, 255))
+                })
+                .shadow(vec![BoxShadow {
+                    color: thumb_lip,
+                    offset: point(px(0.), px(2.)),
+                    blur_radius: px(0.5),
+                    spread_radius: px(0.),
+                    inset: false,
+                }]),
         )
         .child(row)
 }

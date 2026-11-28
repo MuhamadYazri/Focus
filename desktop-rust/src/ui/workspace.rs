@@ -220,16 +220,9 @@ impl Render for WorkspaceView {
             crate::ui::app::set_x11_window_always_on_top(window, always_on_top);
         }
 
-        let title = if is_running || time_left > 0 {
-            let ctx_name = active_title.as_deref().unwrap_or("Focus");
-            format!(
-                "{:02}:{:02} · {} — Focus",
-                time_left / 60,
-                time_left % 60,
-                ctx_name
-            )
-        } else {
-            "Focus".to_string()
+        let title = match active_title.as_deref() {
+            Some(ctx_name) if !ctx_name.is_empty() => format!("{} — Focus", ctx_name),
+            _ => "Focus".to_string(),
         };
         if self.last_window_title != title {
             window.set_window_title(&title);

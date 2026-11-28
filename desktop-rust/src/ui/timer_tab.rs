@@ -181,9 +181,16 @@ pub fn render_timer_tab(
         "Start break"
     };
 
-    let min_fsize = ((vh - 240.0) * 0.44).clamp(132.0, 232.0);
-    let sec_fsize = (min_fsize * 0.948).clamp(124.0, 220.0);
+    let min_fsize = ((vh - 240.0) * 0.44).clamp(132.0, 232.0).round();
+    let sec_fsize = (min_fsize * 0.948).clamp(124.0, 220.0).round();
     let min_crop_mb = -(min_fsize * 0.24);
+
+    let warm_key = (min_fsize as u32, sec_fsize as u32);
+    let glyph_warm_state = window.use_keyed_state("timer-glyph-warm-key", cx, |_, _| (0u32, 0u32));
+    let need_glyph_warm = *glyph_warm_state.read(cx) != warm_key;
+    if need_glyph_warm {
+        glyph_warm_state.update(cx, |k, _| *k = warm_key);
+    }
 
     let drop_target = if menu_open { 1.0_f32 } else { 0.0_f32 };
     let drop_t = spring(
@@ -202,6 +209,34 @@ pub fn render_timer_tab(
         .w_full()
         .flex_1()
         .relative()
+        .when(need_glyph_warm, |root| {
+            // Pre-rasterize all 0-9 glyphs into GPUI's glyph atlas on frame 1 so the first
+            // 10 seconds of countdown never suffer 20-49ms glyph-upload stalls.
+            let faint = with_alpha(palette.fg_primary, 0.004);
+            root.child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.))
+                    .w(px(2.))
+                    .h(px(2.))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .text_size(px(min_fsize))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(faint)
+                            .child("0123456789"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(sec_fsize))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(faint)
+                            .child("0123456789"),
+                    ),
+            )
+        })
         // 1. Left-aligned Task Selector Header
         .child(
             div()
@@ -1014,7 +1049,9 @@ fn render_rolling_digit(
     } else if frac > 0.998 && !has_blur {
         &[1]
     } else {
-        &[-1, 0, 1]
+        // Since frac = p - p.floor() is always in [0.0, 1.0), offset = -1 has rel in (-2.0, -1.0]
+        // and is 100% clipped above the box; only [0, 1] can ever intersect the viewport.
+        &[0, 1]
     };
 
     for &offset in offsets {
@@ -1027,34 +1064,26 @@ fn render_rolling_digit(
             .unwrap_or_else(|| SharedString::from(val.to_string()));
         let top_y = base_top + rel * roll_stride;
         if has_blur {
-            let g3_off = dir * fsize * (0.10 + 0.18 * blur_strength);
-            let g2_off = dir * fsize * (0.06 + 0.11 * blur_strength);
-            let g1_off = dir * fsize * (0.03 + 0.055 * blur_strength);
-            let ghosts = [
-                (g3_off, 0.07 * blur_strength),
-                (g2_off, 0.14 * blur_strength),
-                (g1_off, 0.24 * blur_strength),
-            ];
-            for (g_off, g_alpha) in ghosts {
-                col = col.child(
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .right(px(0.))
-                        .top(px(top_y + g_off))
-                        .h_full()
-                        .flex()
-                        .when(align_bottom, |d| d.items_end())
-                        .when(!align_bottom, |d| d.items_center())
-                        .when(align_end, |d| d.justify_end())
-                        .when(!align_end, |d| d.justify_start())
-                        .text_size(px(fsize))
-                        .line_height(px(line_h))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(with_alpha(color, g_alpha))
-                        .child(glyph.clone()),
-                );
-            }
+            let g_off = dir * fsize * (0.045 + 0.085 * blur_strength);
+            let g_alpha = 0.22 * blur_strength;
+            col = col.child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .right(px(0.))
+                    .top(px(top_y + g_off))
+                    .h_full()
+                    .flex()
+                    .when(align_bottom, |d| d.items_end())
+                    .when(!align_bottom, |d| d.items_center())
+                    .when(align_end, |d| d.justify_end())
+                    .when(!align_end, |d| d.justify_start())
+                    .text_size(px(fsize))
+                    .line_height(px(line_h))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(with_alpha(color, g_alpha))
+                    .child(glyph.clone()),
+            );
         }
         col = col.child(
             div()

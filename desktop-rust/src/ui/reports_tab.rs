@@ -174,17 +174,17 @@ pub fn render_reports_tab(
     let goal_str = format_hours_compact((daily_goal_hours * 60.0).round() as i32);
     let focus_sub = report.prev_period_summary.clone().unwrap_or_else(|| {
         if period == ReportPeriod::All {
-            "All time".to_string()
+            "Lifetime total".to_string()
         } else {
-            "No prior data".to_string()
+            "First period".to_string()
         }
     });
 
-    let (kpi3_lbl, kpi3_val, kpi3_sub) = match period {
+    let (kpi2_lbl, kpi2_val, kpi2_sub) = match period {
         ReportPeriod::Daily => (
-            "Longest session",
-            report.longest_session_text.clone(),
-            "Best single".to_string(),
+            "Daily goal",
+            report.daily_goal_pct_text.clone(),
+            report.daily_goal_sub_text.clone(),
         ),
         ReportPeriod::All => (
             "Active day avg",
@@ -198,6 +198,12 @@ pub fn render_reports_tab(
         ),
     };
 
+    let sessions_sub = if report.sessions_count > 0 {
+        format!("Avg {} / session", report.avg_per_session_text)
+    } else {
+        "No sessions yet".to_string()
+    };
+
     let kpis = [
         (
             "Focus time",
@@ -205,17 +211,17 @@ pub fn render_reports_tab(
             focus_sub,
             true,
         ),
+        (kpi2_lbl, kpi2_val, kpi2_sub, false),
         (
             "Sessions",
             report.sessions_count_text.clone(),
-            format!("Avg {} / session", report.avg_per_session_text),
+            sessions_sub,
             false,
         ),
-        (kpi3_lbl, kpi3_val, kpi3_sub, false),
         (
             "Current streak",
             report.streak_text.clone(),
-            "As of today".to_string(),
+            report.best_streak_text.clone(),
             false,
         ),
     ];
@@ -426,6 +432,15 @@ pub fn render_reports_tab(
                 .child(
                     div()
                         .h(px(AXIS_LABEL_H))
+                        .px(px(5.))
+                        .rounded(px(4.))
+                        .when(slot.is_current, |d| {
+                            d.bg(if palette.is_dark {
+                                rgba_u8(214, 122, 46, 36)
+                            } else {
+                                rgba_u8(200, 109, 30, 26)
+                            })
+                        })
                         .flex()
                         .items_center()
                         .text_size(px(11.5))
@@ -435,7 +450,11 @@ pub fn render_reports_tab(
                             gpui::FontWeight::NORMAL
                         })
                         .text_color(if slot.is_current {
-                            palette.fg_primary
+                            if palette.is_dark {
+                                rgba_u8(242, 162, 92, 255)
+                            } else {
+                                rgba_u8(172, 88, 16, 255)
+                            }
                         } else {
                             palette.fg_muted
                         })
@@ -974,27 +993,7 @@ pub fn render_reports_tab(
         0.0
     };
 
-    // 2. Asymmetric Header Bar: Left Period Title + Summary Subtitle, Right Compact Nav + Pills
-    let header_left = h_flex()
-        .items_baseline()
-        .gap(px(10.))
-        .min_w(px(0.))
-        .child(
-            div()
-                .truncate()
-                .text_size(px(if compact_w { 16. } else { 18. }))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(palette.fg_primary)
-                .child(report.date_range_label.clone()),
-        )
-        .child(
-            div()
-                .truncate()
-                .text_size(px(12.))
-                .text_color(palette.fg_muted)
-                .child(report.period_summary_subtitle.clone()),
-        );
-
+    // 2. Asymmetric Header Bar: Left Date + Stepper Arrows + Goal Summary, Right View Scale Pills
     let show_reset_today = period != ReportPeriod::All && offset < 0;
     let reset_target = if show_reset_today { 1.0_f32 } else { 0.0_f32 };
     let reset_t = spring(
@@ -1010,31 +1009,9 @@ pub fn render_reports_tab(
     }
 
     let nav_arrows = h_flex()
+        .flex_shrink_0()
         .gap(px(4.))
         .items_center()
-        .when(show_reset_today || reset_t > 0.01, |row| {
-            row.child(
-                div()
-                    .relative()
-                    .top(px((1.0 - reset_t) * -5.0))
-                    .mr(px(4.0 * reset_t))
-                    .when(reset_t < 0.999, |d| d.opacity(reset_t))
-                    .child(
-                        pill_button(
-                            "rep-reset-today",
-                            reset_label,
-                            ButtonVariant::Secondary,
-                            ButtonSize::Sm,
-                            palette,
-                            move |_, _, cx| {
-                                m_reset.update(cx, |m, cx| m.reset_report_offset(cx));
-                            },
-                        )
-                        .h(px(32.))
-                        .rounded(px(8.)),
-                    ),
-            )
-        })
         .when(period != ReportPeriod::All, |r| {
             r.child(if can_go_prev {
                 pill_button(
@@ -1049,14 +1026,14 @@ pub fn render_reports_tab(
                         });
                     },
                 )
-                .w(px(32.))
-                .h(px(32.))
+                .w(px(30.))
+                .h(px(30.))
                 .rounded(px(8.))
                 .into_any_element()
             } else {
                 disabled_pill_button("rep-prev-disabled", "‹", ButtonSize::Sm, palette)
-                    .w(px(32.))
-                    .h(px(32.))
+                    .w(px(30.))
+                    .h(px(30.))
                     .rounded(px(8.))
                     .into_any_element()
             })
@@ -1073,18 +1050,62 @@ pub fn render_reports_tab(
                         });
                     },
                 )
-                .w(px(32.))
-                .h(px(32.))
+                .w(px(30.))
+                .h(px(30.))
                 .rounded(px(8.))
                 .into_any_element()
             } else {
                 disabled_pill_button("rep-next-disabled", "›", ButtonSize::Sm, palette)
-                    .w(px(32.))
-                    .h(px(32.))
+                    .w(px(30.))
+                    .h(px(30.))
                     .rounded(px(8.))
                     .into_any_element()
             })
+        })
+        .when(show_reset_today || reset_t > 0.01, |row| {
+            row.child(
+                div()
+                    .relative()
+                    .top(px((1.0 - reset_t) * -5.0))
+                    .ml(px(2.0 * reset_t))
+                    .when(reset_t < 0.999, |d| d.opacity(reset_t))
+                    .child(
+                        pill_button(
+                            "rep-reset-today",
+                            reset_label,
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                            palette,
+                            move |_, _, cx| {
+                                m_reset.update(cx, |m, cx| m.reset_report_offset(cx));
+                            },
+                        )
+                        .h(px(30.))
+                        .rounded(px(8.)),
+                    ),
+            )
         });
+
+    let header_left = h_flex()
+        .items_center()
+        .gap(px(10.))
+        .min_w(px(0.))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(px(if compact_w { 16. } else { 18. }))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(palette.fg_primary)
+                .child(report.date_range_label.clone()),
+        )
+        .when(period != ReportPeriod::All, |r| r.child(nav_arrows))
+        .child(
+            div()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(palette.fg_muted)
+                .child(report.period_summary_subtitle.clone()),
+        );
 
     let period_pills = segmented_pills(
         "reports-period-pills",
@@ -1106,29 +1127,49 @@ pub fn render_reports_tab(
         },
     );
 
-    let header_right = h_flex()
-        .items_center()
-        .gap(px(10.))
-        .child(nav_arrows)
-        .child(period_pills);
+    let header_right = h_flex().flex_shrink_0().items_center().child(period_pills);
 
-    // 4. KPI Strip Polish: Top-row Label + Delta, Bottom-row Value, Hero Card 1 Elevation
+    // 4. KPI Strip Polish: Hero Card 1 Typographic Contrast + Animated Goal Progress Bar
     let hero_bg = if palette.is_dark {
         rgba_u8(35, 32, 29, 255)
     } else {
         rgba_u8(239, 233, 223, 255)
     };
     let hero_border = if palette.is_dark {
-        rgba_u8(56, 51, 45, 255)
+        rgba_u8(62, 56, 49, 255)
     } else {
-        rgba_u8(216, 209, 198, 255)
+        rgba_u8(210, 202, 189, 255)
+    };
+    let show_hero_goal_bar = period != ReportPeriod::All && report.goal_mins > 0;
+    let hero_prog_t = spring(
+        "rep-hero-goal-prog-sp",
+        if show_hero_goal_bar {
+            report.goal_progress_ratio
+        } else {
+            0.0_f32
+        },
+        Spring::new(Duration::from_millis(240)).with_damping(0.86),
+        window,
+        cx,
+    )
+    .clamp(0.0, 1.0);
+    let hero_bar_fill = if report.goal_progress_ratio >= 0.999 {
+        if palette.is_dark {
+            rgba_u8(76, 169, 118, 255)
+        } else {
+            rgba_u8(45, 106, 79, 255)
+        }
+    } else if palette.is_dark {
+        rgba_u8(214, 122, 46, 255)
+    } else {
+        rgba_u8(200, 109, 30, 255)
     };
 
     let render_kpi_card = |(cap, val, sub, is_hero): (&str, String, String, bool)| {
         v_flex()
             .when(stack_vertical, |c| c.flex_1())
             .when(!stack_vertical, |c| {
-                c.flex_grow(if is_hero { 1.15 } else { 1.0 })
+                c.flex_grow(if is_hero { 1.18 } else { 1.0 })
                     .flex_basis(px(0.))
             })
             .min_w(px(0.))
@@ -1151,7 +1192,16 @@ pub fn render_reports_tab(
                         div()
                             .flex_shrink_0()
                             .text_size(px(12.))
-                            .text_color(palette.fg_secondary)
+                            .font_weight(if is_hero {
+                                gpui::FontWeight::MEDIUM
+                            } else {
+                                gpui::FontWeight::NORMAL
+                            })
+                            .text_color(if is_hero {
+                                palette.fg_primary
+                            } else {
+                                palette.fg_secondary
+                            })
                             .child(cap.to_string()),
                     )
                     .child(
@@ -1164,11 +1214,56 @@ pub fn render_reports_tab(
                     ),
             )
             .child(
-                div()
-                    .text_size(px(kpi_val_sz))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(palette.fg_primary)
-                    .child(val),
+                v_flex()
+                    .w_full()
+                    .gap(px(if is_hero && show_hero_goal_bar {
+                        6.
+                    } else {
+                        0.
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(if is_hero {
+                                kpi_val_sz + 2.0
+                            } else {
+                                kpi_val_sz
+                            }))
+                            .font_weight(if is_hero {
+                                gpui::FontWeight::SEMIBOLD
+                            } else {
+                                gpui::FontWeight::MEDIUM
+                            })
+                            .text_color(palette.fg_primary)
+                            .child(val),
+                    )
+                    .when(is_hero && show_hero_goal_bar, |col| {
+                        col.child(
+                            h_flex()
+                                .w_full()
+                                .h(px(3.))
+                                .rounded_full()
+                                .overflow_hidden()
+                                .bg(with_alpha(palette.fg_primary, 0.09))
+                                .when(hero_prog_t > 0.005, |bar| {
+                                    bar.child(
+                                        div()
+                                            .flex_grow(hero_prog_t)
+                                            .flex_basis(px(0.))
+                                            .h_full()
+                                            .rounded_full()
+                                            .bg(hero_bar_fill),
+                                    )
+                                })
+                                .when(hero_prog_t < 0.995, |bar| {
+                                    bar.child(
+                                        div()
+                                            .flex_grow((1.0 - hero_prog_t).max(0.001))
+                                            .flex_basis(px(0.))
+                                            .h_full(),
+                                    )
+                                }),
+                        )
+                    }),
             )
     };
 
@@ -1419,6 +1514,7 @@ pub fn render_reports_tab(
                 .child(heat_cols),
         );
 
+    let cat_count = report.cat_stats.len();
     let category_card = v_flex()
         .when(!stack_vertical, |c| {
             c.flex_1().min_h(px(bottom_card_h)).h(px(bottom_card_h))
@@ -1433,19 +1529,38 @@ pub fn render_reports_tab(
         .overflow_hidden()
         .gap(px(8.))
         .child(
-            div()
+            h_flex()
                 .flex_shrink_0()
-                .text_size(px(if compact_w { 15. } else { 16. }))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(palette.fg_primary)
-                .child("By category"),
+                .w_full()
+                .items_baseline()
+                .justify_between()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(if compact_w { 15. } else { 16. }))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.fg_primary)
+                        .child("By category"),
+                )
+                .when(cat_count > 0, |hdr| {
+                    hdr.child(div().text_size(px(11.)).text_color(palette.fg_muted).child(
+                        if cat_count == 1 {
+                            "1 category".to_string()
+                        } else {
+                            format!("{} categories", cat_count)
+                        },
+                    ))
+                }),
         )
-        .child(cat_bar)
+        .when(total_cat_mins > 0, |c| c.child(cat_bar))
         .child(if report.cat_stats.is_empty() {
             div()
+                .flex_1()
+                .flex()
+                .items_center()
                 .text_size(px(12.5))
                 .text_color(palette.fg_muted)
-                .child("No focus sessions logged in this period")
+                .child("Complete a focus session to see category breakdown")
                 .into_any_element()
         } else {
             let has_cat_overflow = report.cat_stats.len() > 4;
@@ -1477,35 +1592,48 @@ pub fn render_reports_tab(
         .gap(px(8.))
         .child(
             h_flex()
+                .flex_shrink_0()
+                .w_full()
                 .items_baseline()
+                .justify_between()
                 .gap(px(8.))
                 .child(
                     div()
                         .text_size(px(if compact_w { 15. } else { 16. }))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(palette.fg_primary)
-                        .child(if offset < 0 {
-                            "Latest sessions"
+                        .child(if period == ReportPeriod::Daily && offset == 0 {
+                            "Today's sessions"
+                        } else if offset < 0 {
+                            "Sessions"
                         } else {
                             "Recent sessions"
                         }),
                 )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(11.))
-                        .text_color(palette.fg_muted)
-                        .child(format!(
-                            "{} · {} total",
-                            report.date_range_label, report.sessions_count_text
-                        )),
-                ),
+                .when(report.sessions_count > 0, |hdr| {
+                    hdr.child(
+                        div()
+                            .truncate()
+                            .text_size(px(11.))
+                            .text_color(palette.fg_muted)
+                            .child(if report.sessions_count > 50 {
+                                format!("Latest 50 of {}", report.sessions_count_text)
+                            } else if report.sessions_count == 1 {
+                                "1 logged".to_string()
+                            } else {
+                                format!("{} logged", report.sessions_count_text)
+                            }),
+                    )
+                }),
         )
         .child(if report.recent_sessions.is_empty() {
             div()
+                .flex_1()
+                .flex()
+                .items_center()
                 .text_size(px(12.5))
                 .text_color(palette.fg_muted)
-                .child("No sessions in this period")
+                .child("No sessions logged yet")
                 .into_any_element()
         } else {
             let has_rec_overflow = report.recent_sessions.len() > 4;

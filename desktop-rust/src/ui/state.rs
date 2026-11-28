@@ -155,11 +155,16 @@ pub struct CachedReportView {
     pub heat_range_label: String,
     pub heat_month_markers: Vec<Option<String>>,
     pub focus_hours_text: String,
+    pub sessions_count: usize,
     pub sessions_count_text: String,
     pub avg_daily_text: String,
     pub avg_per_session_text: String,
     pub longest_session_text: String,
     pub streak_text: String,
+    pub best_streak_text: String,
+    pub daily_goal_pct_text: String,
+    pub daily_goal_sub_text: String,
+    pub goal_progress_ratio: f32,
     pub min_offset: i64,
     pub chart_max_mins: i32,
     pub goal_mins: i32,
@@ -415,6 +420,27 @@ pub fn compute_streak_from_dates(dates: &HashSet<NaiveDate>, today: NaiveDate) -
         check -= Duration::days(1);
     }
     streak
+}
+
+pub fn compute_best_streak_from_dates(dates: &HashSet<NaiveDate>) -> i32 {
+    if dates.is_empty() {
+        return 0;
+    }
+    let mut sorted: Vec<NaiveDate> = dates.iter().copied().collect();
+    sorted.sort_unstable();
+    let mut best = 1i32;
+    let mut run = 1i32;
+    for pair in sorted.windows(2) {
+        if pair[1] == pair[0] + Duration::days(1) {
+            run += 1;
+            if run > best {
+                best = run;
+            }
+        } else {
+            run = 1;
+        }
+    }
+    best
 }
 
 pub fn is_task_pinned(priority: &str) -> bool {
@@ -682,6 +708,7 @@ pub fn build_report_view(
     }
 
     let streak = compute_streak_from_dates(&date_set, today);
+    let best_streak = compute_best_streak_from_dates(&date_set);
     let earliest_date = date_set.iter().copied().min();
 
     let mut period_sessions: Vec<(NaiveDate, &SessionItem)> = Vec::new();
@@ -717,7 +744,12 @@ pub fn build_report_view(
                 .get(&prev_day)
                 .map(|v| v.iter().map(|s| s.duration).sum())
                 .unwrap_or(0);
-            prev_period_ctx = Some((prev_mins, prev_day, "vs yesterday"));
+            let prev_lbl = if key.offset == 0 {
+                "vs yesterday"
+            } else {
+                "vs prior day"
+            };
+            prev_period_ctx = Some((prev_mins, prev_day, prev_lbl));
             let day_list = by_date.get(&target).cloned().unwrap_or_default();
             for s in &day_list {
                 period_sessions.push((target, *s));
@@ -1036,7 +1068,8 @@ pub fn build_report_view(
     let max_slot = slots.iter().map(|s| s.total_mins).max().unwrap_or(0);
     let raw_max = match key.period {
         ReportPeriod::Weekly => max_slot.max(goal_mins),
-        ReportPeriod::Daily | ReportPeriod::Monthly | ReportPeriod::All => max_slot,
+        ReportPeriod::Daily => max_slot.max(60),
+        ReportPeriod::Monthly | ReportPeriod::All => max_slot,
     };
     let chart_max_mins = if raw_max <= 12 {
         15
@@ -1167,18 +1200,71 @@ pub fn build_report_view(
         .map(|(d, _)| *d)
         .collect::<HashSet<_>>()
         .len();
+    let expected_period_goal_mins = (avg_divisor.max(1.0) * goal_mins.max(1) as f32).max(1.0);
+    let goal_progress_ratio = if key.period == ReportPeriod::All || goal_mins <= 0 {
+        0.0
+    } else if key.period == ReportPeriod::Daily {
+        (total_mins as f32 / goal_mins as f32).clamp(0.0, 1.0)
+    } else {
+        (total_mins as f32 / expected_period_goal_mins).clamp(0.0, 1.0)
+    };
+    let daily_goal_pct = if goal_mins > 0 {
+        ((total_mins as f32 / goal_mins as f32) * 100.0).round() as i32
+    } else {
+        0
+    };
+    let daily_goal_pct_text = if goal_mins > 0 {
+        format!("{}%", daily_goal_pct)
+    } else {
+        "—".to_string()
+    };
+    let daily_goal_sub_text = if goal_mins <= 0 {
+        "No goal set".to_string()
+    } else if total_mins >= goal_mins {
+        format!("{} target met", format_hours_compact(goal_mins))
+    } else if total_mins == 0 {
+        format!("{} target", format_hours_compact(goal_mins))
+    } else {
+        format!(
+            "{} left of {}",
+            format_hours_compact(goal_mins - total_mins),
+            format_hours_compact(goal_mins)
+        )
+    };
+    let best_streak_text = if best_streak > 0 {
+        format!("Best {}d", best_streak)
+    } else {
+        "Start today".to_string()
+    };
     let period_summary_subtitle = match key.period {
-        ReportPeriod::Daily | ReportPeriod::All => {
-            if sessions_count == 1 {
-                "1 session logged".to_string()
+        ReportPeriod::Daily => {
+            if goal_mins > 0 {
+                format!(
+                    "{} of {} goal",
+                    format_hours_compact(total_mins),
+                    format_hours_compact(goal_mins)
+                )
+            } else if sessions_count == 1 {
+                "1 session".to_string()
             } else {
-                format!("{} sessions logged", format_count_commas(sessions_count))
+                format!("{} sessions", format_count_commas(sessions_count))
             }
         }
+        ReportPeriod::All => {
+            let day_word = if active_days_in_period == 1 {
+                "active day"
+            } else {
+                "active days"
+            };
+            format!(
+                "{} {}",
+                format_count_commas(active_days_in_period),
+                day_word
+            )
+        }
         ReportPeriod::Weekly | ReportPeriod::Monthly => {
-            let expected_mins = (avg_divisor.max(1.0) * goal_mins.max(1) as f32).max(1.0);
             let goal_pct = if goal_mins > 0 {
-                ((total_mins as f32 / expected_mins) * 100.0).round() as i32
+                ((total_mins as f32 / expected_period_goal_mins) * 100.0).round() as i32
             } else {
                 0
             };
@@ -1200,6 +1286,20 @@ pub fn build_report_view(
     let prev_period_summary = prev_period_ctx.and_then(|(prev_mins, prev_end, suffix)| {
         if prev_mins > 0 || (total_mins > 0 && earliest_date.is_some_and(|e| e <= prev_end)) {
             Some(format_signed_delta(total_mins - prev_mins, suffix))
+        } else if earliest_date.is_some_and(|e| e <= prev_end) {
+            let zero_lbl = match key.period {
+                ReportPeriod::Daily => {
+                    if key.offset == 0 {
+                        "0m yesterday"
+                    } else {
+                        "0m prior day"
+                    }
+                }
+                ReportPeriod::Weekly => "0m last week",
+                ReportPeriod::Monthly => "0m last month",
+                ReportPeriod::All => "All time",
+            };
+            Some(zero_lbl.to_string())
         } else {
             None
         }
@@ -1222,18 +1322,32 @@ pub fn build_report_view(
                 Some((n, c)) => ((*n).to_string(), (*c).to_string()),
                 None => ("General".to_string(), GENERAL_CATEGORY_HEX.to_string()),
             };
-            let time_hhmm = chrono::DateTime::from_timestamp_millis(s.completed_at)
-                .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+            let time_span = chrono::DateTime::from_timestamp_millis(s.completed_at)
+                .map(|end_utc| {
+                    let end_local = end_utc.with_timezone(&chrono::Local);
+                    if s.duration > 0 {
+                        let start_local = end_local - Duration::minutes(s.duration as i64);
+                        format!(
+                            "{}–{}",
+                            start_local.format("%H:%M"),
+                            end_local.format("%H:%M")
+                        )
+                    } else {
+                        end_local.format("%H:%M").to_string()
+                    }
+                })
                 .unwrap_or_default();
             let date_part = if d.year() == today.year() {
                 d.format("%a, %b %d").to_string()
             } else {
                 d.format("%a, %b %d, %Y").to_string()
             };
-            let date_time_lbl = if time_hhmm.is_empty() {
+            let date_time_lbl = if key.period == ReportPeriod::Daily && !time_span.is_empty() {
+                time_span
+            } else if time_span.is_empty() {
                 date_part
             } else {
-                format!("{}, {}", date_part, time_hhmm)
+                format!("{}, {}", date_part, time_span)
             };
             (name, hex, s.duration, date_time_lbl)
         })
@@ -1249,11 +1363,16 @@ pub fn build_report_view(
         heat_range_label,
         heat_month_markers,
         focus_hours_text: format_hours_compact(total_mins),
+        sessions_count,
         sessions_count_text: format_count_commas(sessions_count),
         avg_daily_text: format_hours_compact(avg_mins),
         avg_per_session_text: format_hours_compact(avg_per_session_mins),
         longest_session_text: format_hours_compact(longest_session_mins),
         streak_text: format!("{}d", streak),
+        best_streak_text,
+        daily_goal_pct_text,
+        daily_goal_sub_text,
+        goal_progress_ratio,
         min_offset,
         chart_max_mins,
         goal_mins,
@@ -1887,5 +2006,50 @@ mod tests {
             assert!(ids.contains(&expected), "missing soundscape {}", expected);
         }
         assert!(!ids.contains(&"white_noise"));
+    }
+
+    #[test]
+    fn test_daily_goal_best_streak_and_zero_history_labels() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
+        let history = [
+            SessionItem {
+                id: "h1".to_string(),
+                duration: 60,
+                date_str: "2026-11-10".to_string(),
+                completed_at: 1_794_300_000_000,
+                project_id: None,
+            },
+            SessionItem {
+                id: "h2".to_string(),
+                duration: 60,
+                date_str: "2026-11-11".to_string(),
+                completed_at: 1_794_386_400_000,
+                project_id: None,
+            },
+            SessionItem {
+                id: "h3".to_string(),
+                duration: 60,
+                date_str: "2026-11-12".to_string(),
+                completed_at: 1_794_472_800_000,
+                project_id: None,
+            },
+        ];
+        let rep = build_report_view(
+            ReportCacheKey {
+                data_revision: 1,
+                period: ReportPeriod::Daily,
+                offset: 0,
+                today,
+                daily_goal_bits: 4.0_f32.to_bits(),
+            },
+            &history,
+            &[],
+        );
+        assert_eq!(rep.period_summary_subtitle, "0m of 4h goal");
+        assert_eq!(rep.prev_period_summary.as_deref(), Some("0m yesterday"));
+        assert_eq!(rep.daily_goal_pct_text, "0%");
+        assert_eq!(rep.daily_goal_sub_text, "4h target");
+        assert_eq!(rep.best_streak_text, "Best 3d");
+        assert_eq!(rep.chart_max_mins, 60);
     }
 }

@@ -38,12 +38,98 @@ fn perf_log_enabled() -> bool {
     })
 }
 
+fn metaball_shell_svgs() -> (&'static [u8], &'static [u8]) {
+    static SVGS: std::sync::OnceLock<(&'static [u8], &'static [u8])> = std::sync::OnceLock::new();
+    *SVGS.get_or_init(|| {
+        use std::fmt::Write as _;
+        let centers = [49.0_f32, 151.0, 253.0, 355.0];
+        let y_top = 1.0_f32;
+        let y_bot = 41.0_f32;
+        let cy = 21.0_f32;
+        let flat_hw = 28.0_f32;
+        let neck_y_top = cy - 14.0;
+        let neck_y_bot = cy + 14.0;
+
+        let mut d = String::with_capacity(512);
+        let push_cubic = |s: &mut String, to: (f32, f32), c1: (f32, f32), c2: (f32, f32)| {
+            let _ = write!(
+                s,
+                "C{} {},{} {},{} {}",
+                c1.0, c1.1, c2.0, c2.1, to.0, to.1
+            );
+        };
+        let _ = write!(&mut d, "M0 {}", cy);
+        // Top-left arc of pod 0
+        push_cubic(
+            &mut d,
+            (centers[0] - flat_hw, y_top),
+            (0.0, cy - 11.0),
+            (centers[0] - flat_hw - 11.0, y_top),
+        );
+        let _ = write!(&mut d, "L{} {}", centers[0] + flat_hw, y_top);
+        // Top concave bridges
+        for i in 0..3 {
+            let cl = centers[i] + flat_hw;
+            let cr = centers[i + 1] - flat_hw;
+            let mid = (cl + cr) * 0.5;
+            push_cubic(&mut d, (mid, neck_y_top), (cl + 10.0, y_top), (mid - 8.0, neck_y_top));
+            push_cubic(&mut d, (cr, y_top), (mid + 8.0, neck_y_top), (cr - 10.0, y_top));
+            let _ = write!(&mut d, "L{} {}", centers[i + 1] + flat_hw, y_top);
+        }
+        // Top-right & bottom-right arc of pod 3
+        push_cubic(
+            &mut d,
+            (404.0, cy),
+            (centers[3] + flat_hw + 11.0, y_top),
+            (404.0, cy - 11.0),
+        );
+        push_cubic(
+            &mut d,
+            (centers[3] + flat_hw, y_bot),
+            (404.0, cy + 11.0),
+            (centers[3] + flat_hw + 11.0, y_bot),
+        );
+        let _ = write!(&mut d, "L{} {}", centers[3] - flat_hw, y_bot);
+        // Bottom concave bridges (exact vertical mirror)
+        for i in (0..3).rev() {
+            let cr = centers[i + 1] - flat_hw;
+            let cl = centers[i] + flat_hw;
+            let mid = (cl + cr) * 0.5;
+            push_cubic(&mut d, (mid, neck_y_bot), (cr - 10.0, y_bot), (mid + 8.0, neck_y_bot));
+            push_cubic(&mut d, (cl, y_bot), (mid - 8.0, neck_y_bot), (cl + 10.0, y_bot));
+            let _ = write!(&mut d, "L{} {}", centers[i] - flat_hw, y_bot);
+        }
+        // Bottom-left arc of pod 0
+        push_cubic(
+            &mut d,
+            (0.0, cy),
+            (centers[0] - flat_hw - 11.0, y_bot),
+            (0.0, cy + 11.0),
+        );
+        d.push('Z');
+
+        let fill_svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 0 406 42"><path fill="black" d="{}"/></svg>"#,
+            d
+        );
+        let stroke_svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 0 406 42"><path fill="none" stroke="black" stroke-width="1" d="{}"/></svg>"#,
+            d
+        );
+        (
+            Box::leak(fill_svg.into_bytes().into_boxed_slice()),
+            Box::leak(stroke_svg.into_bytes().into_boxed_slice()),
+        )
+    })
+}
+
 pub struct WorkspaceView {
     model: Entity<FocusModel>,
     tasks_inputs: Option<TasksInputs>,
     combobox_search: Option<Entity<gpui_base::input::InputState>>,
     focus_handle: gpui::FocusHandle,
     focused_once: bool,
+    glyphs_prewarmed: bool,
     mini_hovered: bool,
     mini_hover_watchdog_active: bool,
     mini_idle: bool,
@@ -79,6 +165,7 @@ impl WorkspaceView {
             combobox_search: None,
             focus_handle: cx.focus_handle(),
             focused_once: false,
+            glyphs_prewarmed: false,
             mini_hovered: false,
             mini_hover_watchdog_active: false,
             mini_idle: false,
@@ -134,16 +221,13 @@ impl WorkspaceView {
 
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let perf_start = if perf_log_enabled() {
+        let perf_sample = if perf_log_enabled() {
             let now = Instant::now();
-            if let Some(prev) = self.perf_last_frame {
-                let dt_ms = now.duration_since(prev).as_secs_f32() * 1000.0;
-                if dt_ms < 250.0 {
-                    self.perf_frame_ms.push(dt_ms);
-                }
-            }
+            let dt_opt = self
+                .perf_last_frame
+                .map(|prev| now.duration_since(prev).as_secs_f32() * 1000.0);
             self.perf_last_frame = Some(now);
-            Some(now)
+            Some((now, dt_opt))
         } else {
             None
         };
@@ -626,105 +710,35 @@ impl Render for WorkspaceView {
                     .relative()
                     .w(px(404.))
                     .h(px(42.))
-                    .child(
+                    .child({
+                        let (fill_svg, stroke_svg) = metaball_shell_svgs();
                         canvas(
                             |_, _, _| {},
-                            move |bounds, _, window, _| {
-                                let x0 = f32::from(bounds.origin.x);
-                                let y_top = f32::from(bounds.origin.y) + 1.0;
-                                let y_bot = y_top + 40.0;
-                                let cy = y_top + 20.0;
-                                let flat_hw = 28.0_f32;
-                                let neck_y_top = cy - 14.0;
-                                let neck_y_bot = cy + 14.0;
-
-                                let build_contour =
-                                    |mut b: gpui::PathBuilder| -> gpui::PathBuilder {
-                                        b.move_to(point(px(x0), px(cy)));
-                                        // Top-left arc of pod 0
-                                        b.cubic_bezier_to(
-                                            point(px(x0 + centers[0] - flat_hw), px(y_top)),
-                                            point(px(x0), px(cy - 11.0)),
-                                            point(px(x0 + centers[0] - flat_hw - 11.0), px(y_top)),
-                                        );
-                                        b.line_to(point(px(x0 + centers[0] + flat_hw), px(y_top)));
-                                        // Top concave bridges
-                                        for i in 0..3 {
-                                            let cl = x0 + centers[i] + flat_hw;
-                                            let cr = x0 + centers[i + 1] - flat_hw;
-                                            let mid = (cl + cr) * 0.5;
-                                            b.cubic_bezier_to(
-                                                point(px(mid), px(neck_y_top)),
-                                                point(px(cl + 10.0), px(y_top)),
-                                                point(px(mid - 8.0), px(neck_y_top)),
-                                            );
-                                            b.cubic_bezier_to(
-                                                point(px(cr), px(y_top)),
-                                                point(px(mid + 8.0), px(neck_y_top)),
-                                                point(px(cr - 10.0), px(y_top)),
-                                            );
-                                            b.line_to(point(
-                                                px(x0 + centers[i + 1] + flat_hw),
-                                                px(y_top),
-                                            ));
-                                        }
-                                        // Top-right & bottom-right arc of pod 3
-                                        b.cubic_bezier_to(
-                                            point(px(x0 + 404.0), px(cy)),
-                                            point(px(x0 + centers[3] + flat_hw + 11.0), px(y_top)),
-                                            point(px(x0 + 404.0), px(cy - 11.0)),
-                                        );
-                                        b.cubic_bezier_to(
-                                            point(px(x0 + centers[3] + flat_hw), px(y_bot)),
-                                            point(px(x0 + 404.0), px(cy + 11.0)),
-                                            point(px(x0 + centers[3] + flat_hw + 11.0), px(y_bot)),
-                                        );
-                                        b.line_to(point(px(x0 + centers[3] - flat_hw), px(y_bot)));
-                                        // Bottom concave bridges (exact vertical mirror)
-                                        for i in (0..3).rev() {
-                                            let cr = x0 + centers[i + 1] - flat_hw;
-                                            let cl = x0 + centers[i] + flat_hw;
-                                            let mid = (cl + cr) * 0.5;
-                                            b.cubic_bezier_to(
-                                                point(px(mid), px(neck_y_bot)),
-                                                point(px(cr - 10.0), px(y_bot)),
-                                                point(px(mid + 8.0), px(neck_y_bot)),
-                                            );
-                                            b.cubic_bezier_to(
-                                                point(px(cl), px(y_bot)),
-                                                point(px(mid - 8.0), px(neck_y_bot)),
-                                                point(px(cl + 10.0), px(y_bot)),
-                                            );
-                                            b.line_to(point(
-                                                px(x0 + centers[i] - flat_hw),
-                                                px(y_bot),
-                                            ));
-                                        }
-                                        // Bottom-left arc of pod 0
-                                        b.cubic_bezier_to(
-                                            point(px(x0), px(cy)),
-                                            point(px(x0 + centers[0] - flat_hw - 11.0), px(y_bot)),
-                                            point(px(x0), px(cy + 11.0)),
-                                        );
-                                        b.close();
-                                        b
-                                    };
-
-                                if let Ok(fill_path) =
-                                    build_contour(gpui::PathBuilder::fill()).build()
-                                {
-                                    window.paint_path(fill_path, shell_fill);
-                                }
-                                if let Ok(stroke_path) =
-                                    build_contour(gpui::PathBuilder::stroke(px(1.0))).build()
-                                {
-                                    window.paint_path(stroke_path, shell_stroke);
-                                }
+                            move |bounds, _, window, cx| {
+                                let _ = window.paint_svg(
+                                    bounds,
+                                    SharedString::from("metaball-shell-fill"),
+                                    Some(fill_svg),
+                                    gpui::TransformationMatrix::unit(),
+                                    shell_fill,
+                                    cx,
+                                );
+                                let _ = window.paint_svg(
+                                    bounds,
+                                    SharedString::from("metaball-shell-stroke"),
+                                    Some(stroke_svg),
+                                    gpui::TransformationMatrix::unit(),
+                                    shell_stroke,
+                                    cx,
+                                );
                             },
                         )
                         .absolute()
-                        .inset_0(),
-                    )
+                        .left(px(-1.0))
+                        .top(px(0.0))
+                        .w(px(406.0))
+                        .h(px(42.0))
+                    })
                     .child(
                         // Gliding liquid metaball inner capsule
                         div()
@@ -1696,10 +1710,95 @@ impl Render for WorkspaceView {
             );
         }
 
-        if let Some(start) = perf_start {
+        if !self.glyphs_prewarmed {
+            self.glyphs_prewarmed = true;
+            let min_fsize = ((full_h - 240.0) * 0.44).clamp(132.0, 232.0);
+            let sec_fsize = (min_fsize * 0.948).clamp(124.0, 220.0);
+            root = root.child(
+                div().w(px(0.)).h(px(0.)).overflow_hidden().child(
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            let digits = SharedString::new_static("0123456789");
+                            for sz in [min_fsize, sec_fsize, 232.0_f32] {
+                                let mut f = gpui::font("Inter");
+                                f.weight = gpui::FontWeight::BOLD;
+                                let run = gpui::TextRun {
+                                    len: digits.len(),
+                                    font: f,
+                                    ..Default::default()
+                                };
+                                let shaped = window.text_system().shape_line(
+                                    digits.clone(),
+                                    px(sz),
+                                    &[run],
+                                    None,
+                                );
+                                for font_run in &shaped.runs {
+                                    for glyph in &font_run.glyphs {
+                                        let _ = window.paint_glyph(
+                                            point(px(0.), px(0.)),
+                                            font_run.font_id,
+                                            glyph.id,
+                                            px(sz),
+                                            hsla(0., 0., 0., 0.),
+                                        );
+                                    }
+                                }
+                            }
+
+                            let ascii: SharedString = SharedString::from(
+                                (32u8..=126).map(char::from).collect::<String>(),
+                            );
+                            let weights = [
+                                gpui::FontWeight::NORMAL,
+                                gpui::FontWeight::MEDIUM,
+                                gpui::FontWeight::SEMIBOLD,
+                                gpui::FontWeight::BOLD,
+                            ];
+                            for weight in weights {
+                                for sz in [12.0_f32, 13.0, 14.0, 16.0, 22.0] {
+                                    let mut f = gpui::font("Inter");
+                                    f.weight = weight;
+                                    let run = gpui::TextRun {
+                                        len: ascii.len(),
+                                        font: f,
+                                        ..Default::default()
+                                    };
+                                    let shaped = window.text_system().shape_line(
+                                        ascii.clone(),
+                                        px(sz),
+                                        &[run],
+                                        None,
+                                    );
+                                    for font_run in &shaped.runs {
+                                        for glyph in &font_run.glyphs {
+                                            let _ = window.paint_glyph(
+                                                point(px(0.), px(0.)),
+                                                font_run.font_id,
+                                                glyph.id,
+                                                px(sz),
+                                                hsla(0., 0., 0., 0.),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    )
+                    .w(px(0.))
+                    .h(px(0.)),
+                ),
+            );
+        }
+
+        if let Some((start, dt_opt)) = perf_sample {
             let render_ms = start.elapsed().as_secs_f32() * 1000.0;
-            if self.perf_frame_ms.len() > self.perf_render_ms.len() {
-                self.perf_render_ms.push(render_ms);
+            if let Some(dt_ms) = dt_opt {
+                if dt_ms <= 55.0 || render_ms > 10.0 {
+                    self.perf_frame_ms.push(dt_ms);
+                    self.perf_render_ms.push(render_ms);
+                }
             }
             if self.perf_frame_ms.len() >= 60 {
                 let mut f_sorted = self.perf_frame_ms.clone();

@@ -75,6 +75,8 @@ pub fn open_workspace_window(cx: &mut App) {
         titlebar: None,
         window_min_size: None,
         inactive_frame_interval: None,
+        low_power_frame_interval: None,
+        thermal_frame_interval: None,
         window_background: WindowBackgroundAppearance::Transparent,
         window_decorations: Some(WindowDecorations::Client),
         ..Default::default()

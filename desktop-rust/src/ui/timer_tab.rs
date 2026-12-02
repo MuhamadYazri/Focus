@@ -273,10 +273,10 @@ pub fn render_timer_tab(
     let show_popup = menu_open || drop_t > 0.01;
 
     // Scale clock digits cleanly to viewport height (matches Tauri clamp(92px, 13.5vh, 174px))
-    let digit_fsize = (vh * 0.165).clamp(96.0, 172.0).round();
+    let digit_fsize = (vh * 0.16).clamp(96.0, 168.0).round();
     let digit_col_w = (digit_fsize * 0.64).round();
-    let min_tier_h = (digit_fsize * 0.72).round();
-    let sec_tier_h = (digit_fsize * 1.02).round();
+    let min_tier_h = (digit_fsize * 0.64).round();
+    let sec_tier_h = (digit_fsize * 0.98).round();
 
     let warm_key = (digit_fsize as u32, 0u32);
     let glyph_warm_state = window.use_keyed_state("timer-glyph-warm-key", cx, |_, _| (0u32, 0u32));
@@ -1540,7 +1540,7 @@ pub fn render_timer_tab(
         .flex_1()
         .overflow_y_scroll()
         .px(px(32.))
-        .py(px(24.))
+        .py(px(14.))
         .when(need_glyph_warm, |root| {
             let faint = with_alpha(palette.fg_primary, 0.004);
             root.child(

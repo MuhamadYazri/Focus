@@ -10,8 +10,7 @@ use gpui_base::{h_flex, spring, v_flex, Spring};
 
 use crate::service::timer::TimerMode;
 use crate::ui::components::{
-    external_arrow_icon, liquid_glass_card, mix_rgb, pill_button, segmented_pills, ButtonSize,
-    ButtonVariant,
+    external_arrow_icon, liquid_glass_card, mix_rgb, pill_button, ButtonSize, ButtonVariant,
 };
 use crate::ui::mini_overlay::{render_mini_island_content, MiniIslandProps};
 use crate::ui::model::FocusModel;
@@ -680,19 +679,12 @@ impl Render for WorkspaceView {
         let mini_content_alpha = ((0.80 - morph_t) / 0.40).clamp(0.0, 1.0);
         let m_keys = self.model.clone();
         let m_mini = self.model.clone();
-        let m_mode = self.model.clone();
         let tabs_meta = [
             ("Timer", DesktopTab::Timer),
             ("Tasks", DesktopTab::Tasks),
             ("Reports", DesktopTab::Reports),
             ("Settings", DesktopTab::Settings),
         ];
-
-        let mode_idx = match timer_mode {
-            TimerMode::Work => 0,
-            TimerMode::ShortBreak => 1,
-            TimerMode::LongBreak => 2,
-        };
 
         let top_dock = h_flex()
             .w_full()
@@ -889,26 +881,6 @@ impl Render for WorkspaceView {
                 h_flex()
                     .items_center()
                     .gap(px(12.))
-                    .when(cur_tab == DesktopTab::Timer, |row| {
-                        row.child(segmented_pills(
-                            "timer-mode-pills",
-                            &["Focus", "Short", "Long"],
-                            mode_idx,
-                            if compact_w { 64.0 } else { 66.0 },
-                            36.0,
-                            palette,
-                            window,
-                            cx,
-                            move |idx, _, cx| {
-                                let next_mode = match idx {
-                                    0 => TimerMode::Work,
-                                    1 => TimerMode::ShortBreak,
-                                    _ => TimerMode::LongBreak,
-                                };
-                                m_mode.update(cx, |m, cx| m.switch_mode(next_mode, cx));
-                            },
-                        ))
-                    })
                     .child({
                         let mini_lip = if palette.is_dark {
                             rgba_u8(14, 14, 14, 255)

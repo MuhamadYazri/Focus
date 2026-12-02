@@ -1504,7 +1504,7 @@ impl FocusModel {
             TimerMode::Work => self
                 .timer_state
                 .active_work_total_secs
-                .unwrap_or(1500)
+                .unwrap_or_else(|| (self.cached_settings.work_duration.max(1) as u32) * 60)
                 .max(60),
             TimerMode::ShortBreak => (self.cached_settings.short_break_duration.max(1) as u32) * 60,
             TimerMode::LongBreak => (self.cached_settings.long_break_duration.max(1) as u32) * 60,

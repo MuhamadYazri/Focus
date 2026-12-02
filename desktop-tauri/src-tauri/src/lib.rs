@@ -801,8 +801,10 @@ async fn set_mini_island_visible(
             target_mini_win_pos.y + pad,
         );
 
+        let client_pos = main.inner_position().unwrap_or(main_pos);
+        let client_size = main.inner_size().unwrap_or(main_size);
         let (top, right, bottom, left) =
-            compute_pill_insets(main_pos, main_size, target_pill_pos, scale);
+            compute_pill_insets(client_pos, client_size, target_pill_pos, scale);
         let _ = app.emit(
             "window-morph",
             WindowMorphPayload {
@@ -841,7 +843,9 @@ async fn set_mini_island_visible(
         if let Ok(mut g) = backend.last_mini_pos.lock() {
             *g = Some(mini_pos);
         }
-        let start_pill_pos = PhysicalPosition::new(mini_pos.x + pad, mini_pos.y + pad);
+        let mini_client_pos = mini.inner_position().unwrap_or(mini_pos);
+        let start_pill_pos =
+            PhysicalPosition::new(mini_client_pos.x + pad, mini_client_pos.y + pad);
         let was_max = backend.last_main_maximized.lock().map(|g| *g).unwrap_or(false);
 
         let main_size = backend
@@ -876,8 +880,10 @@ async fn set_mini_island_visible(
             let _ = main.set_position(main_pos);
         }
 
+        let client_pos = main.inner_position().unwrap_or(main_pos);
+        let client_size = main.inner_size().unwrap_or(main_size);
         let (top, right, bottom, left) =
-            compute_pill_insets(main_pos, main_size, start_pill_pos, scale);
+            compute_pill_insets(client_pos, client_size, start_pill_pos, scale);
         let _ = app.emit(
             "window-morph",
             WindowMorphPayload {

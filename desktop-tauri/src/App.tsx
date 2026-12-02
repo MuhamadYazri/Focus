@@ -121,6 +121,7 @@ export function App() {
 
     if (payload.phase === "idle") {
       el.style.clipPath = "";
+      el.style.backgroundColor = "";
       if (contentEl) contentEl.style.opacity = "";
       if (pillEl) pillEl.style.opacity = "0";
       return;
@@ -132,18 +133,24 @@ export function App() {
     }
 
     if (payload.phase === "to-mini") {
-      el.animate([{ clipPath: fullClip }, { clipPath: pillClip }], {
-        duration: 210,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-        fill: "forwards",
-      });
+      el.animate(
+        [
+          { clipPath: fullClip, backgroundColor: "var(--bg)" },
+          { clipPath: pillClip, backgroundColor: "var(--surface)" },
+        ],
+        {
+          duration: 210,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          fill: "forwards",
+        },
+      );
       contentEl?.animate([{ opacity: 1 }, { opacity: 0 }], {
         duration: 130,
         easing: "ease-out",
         fill: "forwards",
       });
       pillEl?.animate(
-        [{ opacity: 0 }, { opacity: 1, offset: 0.55 }, { opacity: 1 }],
+        [{ opacity: 0 }, { opacity: 1, offset: 0.5 }, { opacity: 1 }],
         {
           duration: 200,
           easing: "ease-out",
@@ -151,25 +158,29 @@ export function App() {
         },
       );
     } else if (payload.phase === "from-mini") {
-      // Frame 0: Clipped to exact pill box showing exact Mini Island pill content!
       el.style.clipPath = pillClip;
+      el.style.backgroundColor = "var(--surface)";
       if (contentEl) contentEl.style.opacity = "0";
       if (pillEl) pillEl.style.opacity = "1";
 
       requestAnimationFrame(() => {
         el.style.clipPath = "";
+        el.style.backgroundColor = "";
         if (contentEl) contentEl.style.opacity = "";
         if (pillEl) pillEl.style.opacity = "0";
 
         const anim = el.animate(
-          [{ clipPath: pillClip }, { clipPath: fullClip }],
+          [
+            { clipPath: pillClip, backgroundColor: "var(--surface)" },
+            { clipPath: fullClip, backgroundColor: "var(--bg)" },
+          ],
           {
             duration: 460,
             easing: rbSpringEasing(),
           },
         );
         pillEl?.animate([{ opacity: 1 }, { opacity: 0 }], {
-          duration: 150,
+          duration: 140,
           easing: "ease-out",
         });
         contentEl?.animate(
@@ -181,6 +192,7 @@ export function App() {
         );
         anim.onfinish = () => {
           el.style.clipPath = "";
+          el.style.backgroundColor = "";
           if (contentEl) contentEl.style.opacity = "";
           if (pillEl) pillEl.style.opacity = "0";
         };
@@ -415,11 +427,57 @@ export function App() {
           : "rounded-2xl border border-[var(--border)]",
       )}
     >
-      {/* Dynamic Island Pill Morph Overlay (pinned at exact Mini Island coordinates during morph) */}
+      {/* 8-direction invisible edge/corner resize handles when windowed */}
+      {!isMaximized && isTauriRuntime() && (
+        <>
+          <div
+            onMouseDown={() => getCurrentWindow().startResizeDragging("North")}
+            className="absolute inset-x-3 top-0 z-50 h-1.5 cursor-n-resize"
+          />
+          <div
+            onMouseDown={() => getCurrentWindow().startResizeDragging("South")}
+            className="absolute inset-x-3 bottom-0 z-50 h-1.5 cursor-s-resize"
+          />
+          <div
+            onMouseDown={() => getCurrentWindow().startResizeDragging("West")}
+            className="absolute inset-y-3 left-0 z-50 w-1.5 cursor-w-resize"
+          />
+          <div
+            onMouseDown={() => getCurrentWindow().startResizeDragging("East")}
+            className="absolute inset-y-3 right-0 z-50 w-1.5 cursor-e-resize"
+          />
+          <div
+            onMouseDown={() =>
+              getCurrentWindow().startResizeDragging("NorthWest")
+            }
+            className="absolute top-0 left-0 z-50 h-3 w-3 cursor-nw-resize"
+          />
+          <div
+            onMouseDown={() =>
+              getCurrentWindow().startResizeDragging("NorthEast")
+            }
+            className="absolute top-0 right-0 z-50 h-3 w-3 cursor-ne-resize"
+          />
+          <div
+            onMouseDown={() =>
+              getCurrentWindow().startResizeDragging("SouthWest")
+            }
+            className="absolute bottom-0 left-0 z-50 h-3 w-3 cursor-sw-resize"
+          />
+          <div
+            onMouseDown={() =>
+              getCurrentWindow().startResizeDragging("SouthEast")
+            }
+            className="absolute right-0 bottom-0 z-50 h-3 w-3 cursor-se-resize"
+          />
+        </>
+      )}
+
+      {/* Dynamic Island Pill Morph Overlay (borderless inside the morphing outer capsule) */}
       <div
         ref={pillOverlayRef}
         style={{ opacity: 0 }}
-        className="pointer-events-none absolute z-50 flex h-[44px] w-[260px] items-center justify-between gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)] pr-2 pl-3.5 text-[var(--fg)] select-none"
+        className="pointer-events-none absolute z-40 flex h-[44px] w-[260px] items-center justify-between gap-2.5 pr-2 pl-3.5 text-[var(--fg)] select-none"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span

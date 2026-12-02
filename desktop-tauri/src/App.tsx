@@ -82,6 +82,9 @@ export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [isDark, setIsDark] = useState(true);
   const [miniVisible, setMiniVisible] = useState(false);
+  const [windowMorph, setWindowMorph] = useState<
+    "idle" | "to-mini" | "from-mini"
+  >("idle");
   const [timer, setTimer] = useState<TimerSnapshot>({
     mode: "work",
     timeLeft: 25 * 60,
@@ -130,7 +133,15 @@ export function App() {
     onThemeChanged((dark) => setIsDark(dark)).then((fn) => {
       unlistenTheme = fn;
     });
-    onMiniVisibilityChanged((vis) => setMiniVisible(vis)).then((fn) => {
+    onMiniVisibilityChanged((vis) => {
+      setMiniVisible(vis);
+      if (!vis) {
+        setWindowMorph("from-mini");
+        requestAnimationFrame(() => {
+          setWindowMorph("idle");
+        });
+      }
+    }).then((fn) => {
       unlistenMini = fn;
     });
 
@@ -210,9 +221,18 @@ export function App() {
   const handleToggleMini = useCallback(async () => {
     const next = !miniVisible;
     try {
-      const result = await setMiniIslandVisible(next);
-      setMiniVisible(result);
+      if (next) {
+        setWindowMorph("to-mini");
+        await new Promise((r) => window.setTimeout(r, 145));
+        const result = await setMiniIslandVisible(true);
+        setMiniVisible(result);
+        setWindowMorph("idle");
+      } else {
+        const result = await setMiniIslandVisible(false);
+        setMiniVisible(result);
+      }
     } catch (err) {
+      setWindowMorph("idle");
       toast.error(String(err));
     }
   }, [miniVisible]);
@@ -266,7 +286,18 @@ export function App() {
   const sessions = bootstrap?.sessions ?? [];
 
   return (
-    <div className="flex h-full flex-col bg-[var(--bg)] text-[var(--fg)]">
+    <motion.div
+      animate={{
+        opacity: windowMorph === "idle" ? 1 : 0,
+        scale: windowMorph === "idle" ? 1 : 0.94,
+      }}
+      transition={
+        windowMorph === "to-mini"
+          ? { duration: 0.14, ease: [0.22, 1, 0.36, 1] }
+          : { type: "spring", stiffness: 420, damping: 32 }
+      }
+      className="flex h-full flex-col bg-[var(--bg)] text-[var(--fg)]"
+    >
       <Toaster
         position="bottom-right"
         theme={isDark ? "dark" : "light"}
@@ -501,6 +532,6 @@ export function App() {
           )}
         </AnimatePresence>
       </main>
-    </div>
+    </motion.div>
   );
 }

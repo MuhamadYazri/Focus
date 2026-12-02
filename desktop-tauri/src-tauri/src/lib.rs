@@ -722,8 +722,16 @@ async fn set_mini_island_visible(visible: bool, app: AppHandle) -> Result<bool, 
     if visible {
         let _ = mini.set_always_on_top(true);
         mini.show().map_err(|e| e.to_string())?;
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.hide();
+        }
     } else {
         mini.hide().map_err(|e| e.to_string())?;
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.unminimize();
+            let _ = main.show();
+            let _ = main.set_focus();
+        }
     }
     let _ = app.emit("mini-visibility-changed", visible);
     Ok(visible)

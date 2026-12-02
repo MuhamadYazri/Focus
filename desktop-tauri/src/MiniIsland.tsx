@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { Maximize2, Pause, Play } from "lucide-react";
 import {
   focusMainWindow,
   getBootstrap,
+  onMiniVisibilityChanged,
   onThemeChanged,
   onTimerState,
   setMiniIslandVisible,
@@ -17,6 +18,8 @@ const MODE_LABELS: Record<string, string> = {
   long_break: "Long break",
 };
 
+const IDLE_MS = 5000;
+
 export function MiniIsland() {
   const [timer, setTimer] = useState<TimerSnapshot>({
     mode: "work",
@@ -27,11 +30,43 @@ export function MiniIsland() {
   });
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [isDark, setIsDark] = useState(true);
+  const [isHovered, setIsHovered] = useState(false);
+  const [isIdle, setIsIdle] = useState(false);
+  const [morphPhase, setMorphPhase] = useState<"in" | "visible" | "out">("in");
+
+  const idleTimerRef = useRef<number | null>(null);
+
+  const scheduleIdle = useCallback(() => {
+    if (idleTimerRef.current !== null) {
+      window.clearTimeout(idleTimerRef.current);
+    }
+    setIsIdle(false);
+    idleTimerRef.current = window.setTimeout(() => {
+      setIsIdle(true);
+    }, IDLE_MS);
+  }, []);
+
+  const clearIdle = useCallback(() => {
+    if (idleTimerRef.current !== null) {
+      window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+    setIsIdle(false);
+  }, []);
+
+  useEffect(() => {
+    if (isHovered) {
+      clearIdle();
+    } else if (morphPhase === "visible") {
+      scheduleIdle();
+    }
+  }, [isHovered, morphPhase, clearIdle, scheduleIdle]);
 
   useEffect(() => {
     document.body.classList.add("mini-window");
     let unlistenTimer: (() => void) | undefined;
     let unlistenTheme: (() => void) | undefined;
+    let unlistenMini: (() => void) | undefined;
 
     getBootstrap().then((data) => {
       setTimer(data.timer);
@@ -45,12 +80,42 @@ export function MiniIsland() {
     onThemeChanged((dark) => setIsDark(dark)).then((fn) => {
       unlistenTheme = fn;
     });
+    onMiniVisibilityChanged((visible) => {
+      if (visible) {
+        setMorphPhase("in");
+        setIsIdle(false);
+        requestAnimationFrame(() => {
+          setMorphPhase("visible");
+          scheduleIdle();
+        });
+      }
+    }).then((fn) => {
+      unlistenMini = fn;
+    });
+
+    // Initial enter morph on mount
+    const raf = requestAnimationFrame(() => {
+      setMorphPhase("visible");
+      scheduleIdle();
+    });
 
     return () => {
+      cancelAnimationFrame(raf);
+      clearIdle();
       unlistenTimer?.();
       unlistenTheme?.();
+      unlistenMini?.();
     };
-  }, []);
+  }, [scheduleIdle, clearIdle]);
+
+  const handleExpandToFull = async () => {
+    if (morphPhase === "out") return;
+    clearIdle();
+    setMorphPhase("out");
+    await new Promise((r) => window.setTimeout(r, 150));
+    await setMiniIslandVisible(false);
+    await focusMainWindow();
+  };
 
   const mins = String(Math.floor(timer.timeLeft / 60)).padStart(2, "0");
   const secs = String(timer.timeLeft % 60).padStart(2, "0");
@@ -70,10 +135,20 @@ export function MiniIsland() {
       : "#10b981"
     : "var(--fg-muted)";
 
-  // Progress ring geometry around 32x32 Play/Pause button
   const ringR = 14.5;
   const ringCirc = 2 * Math.PI * ringR;
   const ringOffset = ringCirc * (1 - progress);
+
+  const targetOpacity =
+    morphPhase === "in"
+      ? 0
+      : morphPhase === "out"
+        ? 0
+        : isIdle && !isHovered
+          ? 0.42
+          : 1;
+  const targetScale =
+    morphPhase === "in" ? 0.86 : morphPhase === "out" ? 1.14 : 1;
 
   return (
     <div
@@ -81,8 +156,36 @@ export function MiniIsland() {
         isDark ? "dark h-full w-full p-[18px]" : "h-full w-full p-[18px]"
       }
     >
-      <div
+      <motion.div
         data-tauri-drag-region
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+        onPointerDown={() => {
+          setIsHovered(true);
+          clearIdle();
+        }}
+        onDoubleClick={handleExpandToFull}
+        animate={{
+          opacity: targetOpacity,
+          scale: targetScale,
+          y: morphPhase === "in" ? -6 : 0,
+        }}
+        transition={{
+          opacity: {
+            duration:
+              morphPhase === "out"
+                ? 0.14
+                : isIdle && !isHovered
+                  ? 0.55
+                  : 0.18,
+            ease: "easeOut",
+          },
+          scale:
+            morphPhase === "out"
+              ? { duration: 0.14, ease: [0.22, 1, 0.36, 1] }
+              : { type: "spring", stiffness: 460, damping: 32 },
+          y: { type: "spring", stiffness: 460, damping: 32 },
+        }}
         className="flex h-full w-full cursor-grab items-center justify-between gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 pr-2 pl-3.5 text-[var(--fg)] shadow-[0_4px_10px_rgba(0,0,0,0.10)] backdrop-blur-md active:cursor-grabbing dark:shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
       >
         {/* Left: Status dot + static-width Clash Display countdown + subtle context label */}
@@ -157,7 +260,10 @@ export function MiniIsland() {
               type="button"
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.92 }}
-              onClick={() => timerToggle().then(setTimer)}
+              onClick={() => {
+                scheduleIdle();
+                timerToggle().then(setTimer);
+              }}
               aria-label={timer.isRunning ? "Pause" : "Start"}
               className="relative z-10 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-fg)] transition-colors focus-visible:outline-none"
             >
@@ -173,17 +279,14 @@ export function MiniIsland() {
             type="button"
             whileHover={{ scale: 1.06 }}
             whileTap={{ scale: 0.92 }}
-            onClick={async () => {
-              await setMiniIslandVisible(false);
-              await focusMainWindow();
-            }}
+            onClick={handleExpandToFull}
             aria-label="Expand Focus"
             className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)] focus-visible:outline-none"
           >
             <Maximize2 className="h-3.5 w-3.5 stroke-[1.6]" />
           </motion.button>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }

@@ -357,6 +357,7 @@ export function App() {
                 settings={settings}
                 tasks={tasks}
                 projects={projects}
+                sessions={sessions}
                 onTogglePlay={handleTogglePlay}
                 onRestart={handleRestart}
                 onSkip={handleSkip}

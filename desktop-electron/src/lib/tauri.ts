@@ -1,5 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   BootstrapPayload,
   DesktopSettings,
@@ -9,8 +7,38 @@ import type {
   UpdateCheckPayload,
 } from "../types";
 
+export type UnlistenFn = () => void;
+
+interface FocusElectronApi {
+  invoke: <T = unknown>(channel: string, args?: unknown) => Promise<T>;
+  on: (channel: string, listener: (payload: unknown) => void) => UnlistenFn;
+  windowMinimize: () => Promise<void>;
+  windowClose: () => Promise<void>;
+  openSaveDialog: (defaultPath: string) => Promise<string | null>;
+  openImportDialog: () => Promise<string | null>;
+  openExternal: (url: string) => Promise<void>;
+}
+
+declare global {
+  interface Window {
+    focusApi?: FocusElectronApi;
+  }
+}
+
 export function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  return typeof window !== "undefined" && Boolean(window.focusApi);
+}
+
+function invoke<T>(channel: string, args?: unknown): Promise<T> {
+  if (!window.focusApi) {
+    return Promise.reject(new Error("Electron focusApi not available"));
+  }
+  return window.focusApi.invoke<T>(channel, args);
+}
+
+function listen<T>(channel: string, cb: (payload: T) => void): UnlistenFn {
+  if (!window.focusApi) return () => {};
+  return window.focusApi.on(channel, (payload) => cb(payload as T));
 }
 
 export async function getBootstrap(): Promise<BootstrapPayload> {
@@ -94,8 +122,11 @@ export const createProject = (name: string, color: string) =>
 export const deleteProject = (id: string) =>
   invoke<BootstrapPayload>("delete_project", { id });
 
-export const saveCloudConfig = (url: string, token: string, enabled: boolean) =>
-  invoke<BootstrapPayload>("save_cloud_config", { url, token, enabled });
+export const saveCloudConfig = (
+  url: string,
+  token: string,
+  enabled: boolean,
+) => invoke<BootstrapPayload>("save_cloud_config", { url, token, enabled });
 export const testCloudConnection = (url: string, token: string) =>
   invoke<number>("test_cloud_connection", { url, token });
 export const cloudSyncNow = () => invoke<BootstrapPayload>("cloud_sync_now");
@@ -126,15 +157,41 @@ export async function focusMainWindow(): Promise<void> {
   await invoke("focus_main_window");
 }
 
+export async function windowMinimize(): Promise<void> {
+  await window.focusApi?.windowMinimize();
+}
+
+export async function windowClose(): Promise<void> {
+  await window.focusApi?.windowClose();
+}
+
+export async function openSaveDialog(
+  defaultPath: string,
+): Promise<string | null> {
+  if (!window.focusApi) return null;
+  return window.focusApi.openSaveDialog(defaultPath);
+}
+
+export async function openImportDialog(): Promise<string | null> {
+  if (!window.focusApi) return null;
+  return window.focusApi.openImportDialog();
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (window.focusApi) {
+    await window.focusApi.openExternal(url);
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
 export async function onTimerState(
   cb: (snap: TimerSnapshot) => void,
 ): Promise<UnlistenFn> {
-  if (!isTauriRuntime()) return () => {};
-  return listen<TimerSnapshot>("timer-state", (e) => cb(e.payload));
+  return listen<TimerSnapshot>("timer-state", cb);
 }
 
 export async function onDataChanged(cb: () => void): Promise<UnlistenFn> {
-  if (!isTauriRuntime()) return () => {};
   return listen("data-changed", () => cb());
 }
 
@@ -145,24 +202,19 @@ export async function onSessionFinished(
     durationMins: number;
   }) => void,
 ): Promise<UnlistenFn> {
-  if (!isTauriRuntime()) return () => {};
-  return listen("session-finished", (e) =>
-    cb(e.payload as { title: string; message: string; durationMins: number }),
-  );
+  return listen("session-finished", cb);
 }
 
 export async function onThemeChanged(
   cb: (isDark: boolean) => void,
 ): Promise<UnlistenFn> {
-  if (!isTauriRuntime()) return () => {};
-  return listen<boolean>("theme-changed", (e) => cb(e.payload));
+  return listen<boolean>("theme-changed", cb);
 }
 
 export async function onMiniVisibilityChanged(
   cb: (visible: boolean) => void,
 ): Promise<UnlistenFn> {
-  if (!isTauriRuntime()) return () => {};
-  return listen<boolean>("mini-visibility-changed", (e) => cb(e.payload));
+  return listen<boolean>("mini-visibility-changed", cb);
 }
 
 export interface WindowMorphPayload {
@@ -176,6 +228,5 @@ export interface WindowMorphPayload {
 export async function onWindowMorph(
   cb: (payload: WindowMorphPayload) => void,
 ): Promise<UnlistenFn> {
-  if (!isTauriRuntime()) return () => {};
-  return listen<WindowMorphPayload>("window-morph", (e) => cb(e.payload));
+  return listen<WindowMorphPayload>("window-morph", cb);
 }

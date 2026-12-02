@@ -169,11 +169,10 @@ export function MiniIsland() {
             ? "opacity 550ms ease-out"
             : "opacity 180ms ease-out",
         }}
-        className="flex h-full w-full cursor-grab items-center justify-between gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 pr-2 pl-3.5 text-[var(--fg)] shadow-[0_4px_10px_rgba(0,0,0,0.10)] backdrop-blur-md active:cursor-grabbing dark:shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+        className="app-drag flex h-full w-full cursor-grab items-center justify-between gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 pr-2 pl-3.5 text-[var(--fg)] shadow-[0_4px_10px_rgba(0,0,0,0.10)] backdrop-blur-md active:cursor-grabbing dark:shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
       >
         {/* Left: Status dot + static-width Clash Display countdown + subtle context label */}
         <div
-          data-tauri-drag-region
           className="flex min-w-0 flex-1 items-center gap-2 select-none"
         >
           <span
@@ -181,7 +180,6 @@ export function MiniIsland() {
             style={{ backgroundColor: accentHex }}
           />
           <div
-            data-tauri-drag-region
             className="font-clash flex shrink-0 items-center text-[18px] leading-none font-semibold"
           >
             <span className="inline-block w-[0.68em] text-center">
@@ -202,7 +200,6 @@ export function MiniIsland() {
           </div>
           <span className="h-3.5 w-px shrink-0 bg-[var(--border)]" />
           <span
-            data-tauri-drag-region
             className="truncate text-[12px] font-medium text-[var(--fg-muted)]"
           >
             {subLabel}
@@ -210,7 +207,7 @@ export function MiniIsland() {
         </div>
 
         {/* Right: Play/Pause with SVG progress ring + Expand */}
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="app-no-drag flex shrink-0 items-center gap-1">
           <div className="relative flex h-8 w-8 items-center justify-center">
             <svg
               className="pointer-events-none absolute inset-0 -rotate-90"

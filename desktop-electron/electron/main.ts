@@ -1,0 +1,601 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  screen,
+  shell,
+  type Rectangle,
+} from "electron";
+import type {
+  BootstrapPayload,
+  DesktopSettings,
+  ProjectItem,
+  TaskInput,
+  TaskItem,
+  TimerModeKey,
+} from "../src/types";
+import { FocusStorage } from "./storage";
+import {
+  APP_VERSION,
+  FocusSyncManager,
+  getLanIp,
+  renderQrSvg,
+} from "./sync";
+import { FocusTimerEngine } from "./timer";
+
+// Enable transparent window compositing cleanly on Linux X11/Wayland
+app.commandLine.appendSwitch("enable-transparent-visuals");
+
+const PILL_PAD = 18;
+const PILL_W = 260;
+const PILL_H = 44;
+const MINI_WIN_W = 296;
+const MINI_WIN_H = 80;
+
+let mainWin: BrowserWindow | null = null;
+let miniWin: BrowserWindow | null = null;
+let lastMiniPos: { x: number; y: number } | null = null;
+
+const storage = new FocusStorage();
+const syncManager = new FocusSyncManager(storage, () => {
+  broadcast("data-changed", undefined);
+});
+const timerEngine = new FocusTimerEngine(
+  storage,
+  (snap) => broadcast("timer-state", snap),
+  (evt) => {
+    broadcast("session-finished", evt);
+    broadcast("data-changed", undefined);
+  },
+  () => {
+    syncManager.markDirtyAndSchedule(false);
+    broadcast("data-changed", undefined);
+  },
+);
+
+function broadcast(channel: string, payload: unknown): void {
+  for (const win of [mainWin, miniWin]) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function computePillInsets(
+  mainBounds: Rectangle,
+  pillX: number,
+  pillY: number,
+): { top: number; right: number; bottom: number; left: number } {
+  const mw = mainBounds.width;
+  const mh = mainBounds.height;
+  const pw = Math.min(PILL_W, mw);
+  const ph = Math.min(PILL_H, mh);
+  const left = Math.max(0, Math.min(mw - pw, pillX - mainBounds.x));
+  const top = Math.max(0, Math.min(mh - ph, pillY - mainBounds.y));
+  const right = Math.max(0, mw - left - pw);
+  const bottom = Math.max(0, mh - top - ph);
+  return { top, right, bottom, left };
+}
+
+function pointInRect(r: Rectangle, x: number, y: number): boolean {
+  return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+}
+
+function buildBootstrap(): BootstrapPayload {
+  return {
+    timer: timerEngine.snapshot(),
+    settings: storage.settings,
+    tasks: storage.tasks,
+    projects: storage.projects,
+    sessions: storage.sessions,
+    syncState: storage.syncState,
+    cloudStatus: syncManager.cloudStatus,
+    lanPairingUri: syncManager.getLanPairingUri(),
+    lanIp: getLanIp(),
+    deviceName: syncManager.deviceName,
+    appVersion: APP_VERSION,
+    miniVisible: Boolean(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()),
+  };
+}
+
+function loadWindowUrl(win: BrowserWindow, query = ""): void {
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    void win.loadURL(`${devUrl}${query}`);
+  } else {
+    const indexPath = path.join(__dirname, "../dist/index.html");
+    void win.loadFile(indexPath, query ? { search: query.replace(/^\?/, "") } : undefined);
+  }
+}
+
+function createWindows(): void {
+  const preload = path.join(__dirname, "preload.cjs");
+  const cursor = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(cursor);
+  const wa = display.workArea;
+
+  mainWin = new BrowserWindow({
+    x: wa.x,
+    y: wa.y,
+    width: wa.width,
+    height: wa.height,
+    minWidth: 820,
+    minHeight: 600,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    show: false,
+    title: "Focus",
+    webPreferences: {
+      preload,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  miniWin = new BrowserWindow({
+    width: MINI_WIN_W,
+    height: MINI_WIN_H,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    show: false,
+    title: "Focus Mini",
+    webPreferences: {
+      preload,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  loadWindowUrl(mainWin);
+  loadWindowUrl(miniWin, "?window=mini");
+
+  mainWin.once("ready-to-show", () => {
+    if (!mainWin || mainWin.isDestroyed()) return;
+    mainWin.setBounds(wa);
+    mainWin.show();
+    mainWin.focus();
+  });
+
+  mainWin.on("closed", () => {
+    mainWin = null;
+    if (miniWin && !miniWin.isDestroyed()) {
+      miniWin.close();
+    }
+  });
+}
+
+function registerIpc(): void {
+  ipcMain.handle("get_bootstrap", () => buildBootstrap());
+
+  // Timer controls
+  ipcMain.handle("timer_toggle", () => timerEngine.togglePlay());
+  ipcMain.handle("timer_restart", () => timerEngine.restart());
+  ipcMain.handle("timer_skip", () => timerEngine.skip());
+  ipcMain.handle("timer_set_mode", (_e, args: { mode: TimerModeKey }) =>
+    timerEngine.setMode(args.mode),
+  );
+  ipcMain.handle("timer_select_task", (_e, args: { taskId: string | null }) =>
+    timerEngine.selectTask(args.taskId),
+  );
+  ipcMain.handle("timer_start_task", (_e, args: { taskId: string }) =>
+    timerEngine.startTask(args.taskId),
+  );
+
+  // Sound & Settings
+  ipcMain.handle("set_soundscape", (_e, args: { soundscape: string }) => {
+    const next: DesktopSettings = {
+      ...storage.settings,
+      soundscape: args.soundscape,
+      updatedAt: Date.now(),
+    };
+    storage.saveSettings(next);
+    syncManager.markDirtyAndSchedule(false);
+    broadcast("data-changed", undefined);
+    return next;
+  });
+
+  ipcMain.handle("set_sound_volume", (_e, args: { volume: number }) => {
+    const next: DesktopSettings = {
+      ...storage.settings,
+      soundVolume: Math.max(0, Math.min(1, args.volume)),
+      updatedAt: Date.now(),
+    };
+    storage.saveSettings(next);
+    syncManager.markDirtyAndSchedule(false);
+    broadcast("data-changed", undefined);
+    return next;
+  });
+
+  ipcMain.handle("update_settings", (_e, args: { settings: DesktopSettings }) => {
+    const next: DesktopSettings = {
+      ...args.settings,
+      updatedAt: Date.now(),
+    };
+    storage.saveSettings(next);
+    timerEngine.refreshDurationIfPaused();
+    syncManager.markDirtyAndSchedule(false);
+    broadcast("theme-changed", next.isDarkTheme);
+    broadcast("data-changed", undefined);
+    return buildBootstrap();
+  });
+
+  ipcMain.handle("set_dark_theme", (_e, args: { isDark: boolean }) => {
+    const next: DesktopSettings = {
+      ...storage.settings,
+      isDarkTheme: args.isDark,
+      updatedAt: Date.now(),
+    };
+    storage.saveSettings(next);
+    syncManager.markDirtyAndSchedule(false);
+    broadcast("theme-changed", args.isDark);
+  });
+
+  // Tasks CRUD
+  ipcMain.handle("create_task", (_e, args: { input: TaskInput }) => {
+    const now = Date.now();
+    const task: TaskItem = {
+      id: crypto.randomUUID(),
+      title: args.input.title.trim(),
+      projectId: args.input.projectId,
+      estimatedPomos: Math.max(1, args.input.estimatedPomos || 1),
+      completedPomos: 0,
+      completed: false,
+      priority: args.input.priority || "NORMAL",
+      scheduleType: args.input.scheduleType || "TODAY",
+      scheduledDate: args.input.scheduledDate,
+      weeklyDaysCsv: args.input.weeklyDaysCsv,
+      subtasksJson: args.input.subtasksJson || "[]",
+      durationMinutes: args.input.durationMinutes,
+      createdAt: now,
+      updatedAt: now,
+      isDeleted: false,
+    };
+    storage.saveTasks([task, ...storage.tasks]);
+    syncManager.markDirtyAndSchedule(false);
+    broadcast("data-changed", undefined);
+    return buildBootstrap();
+  });
+
+  ipcMain.handle("update_task", (_e, args: { id: string; input: TaskInput }) => {
+    const now = Date.now();
+    const next = storage.tasks.map((t) =>
+      t.id === args.id
+        ? {
+            ...t,
+            title: args.input.title.trim(),
+            projectId: args.input.projectId,
+            estimatedPomos: Math.max(1, args.input.estimatedPomos || 1),
+            priority: args.input.priority || "NORMAL",
+            scheduleType: args.input.scheduleType || "TODAY",
+            scheduledDate: args.input.scheduledDate,
+            weeklyDaysCsv: args.input.weeklyDaysCsv,
+            subtasksJson: args.input.subtasksJson || "[]",
+            durationMinutes: args.input.durationMinutes,
+            updatedAt: now,
+          }
+        : t,
+    );
+    storage.saveTasks(next);
+    timerEngine.refreshDurationIfPaused();
+    syncManager.markDirtyAndSchedule(false);
+    broadcast("data-changed", undefined);
+    return buildBootstrap();
+  });
+
+  ipcMain.handle("toggle_task_completed", (_e, args: { id: string }) => {
+    const now = Date.now();
+    const next = storage.tasks.map((t) =>
+      t.id === args.id ? { ...t, completed: !t.completed, updatedAt: now } : t,
+    );
+    storage.saveTasks(next);
+    syncManager.markDirtyAndSchedule(false);
+    broadcast("data-changed", undefined);
+    return buildBootstrap();
+  });
+
+  ipcMain.handle(
+    "toggle_subtask",
+    (_e, args: { taskId: string; subtaskId: string }) => {
+      const now = Date.now();
+      const next = storage.tasks.map((t) => {
+        if (t.id !== args.taskId) return t;
+        try {
+          const subs = JSON.parse(t.subtasksJson || "[]") as {
+            id: string;
+            title: string;
+            completed: boolean;
+          }[];
+          const updated = subs.map((s) =>
+            s.id === args.subtaskId ? { ...s, completed: !s.completed } : s,
+          );
+          return { ...t, subtasksJson: JSON.stringify(updated), updatedAt: now };
+        } catch {
+          return t;
+        }
+      });
+      storage.saveTasks(next);
+      syncManager.markDirtyAndSchedule(false);
+      broadcast("data-changed", undefined);
+      return buildBootstrap();
+    },
+  );
+
+  ipcMain.handle("delete_task", (_e, args: { id: string }) => {
+    const now = Date.now();
+    const next = storage.tasks.map((t) =>
+      t.id === args.id ? { ...t, isDeleted: true, updatedAt: now } : t,
+    );
+    storage.saveTasks(next);
+    if (timerEngine.snapshot().activeTaskId === args.id) {
+      timerEngine.selectTask(null);
+    }
+    syncManager.markDirtyAndSchedule(false);
+    broadcast("data-changed", undefined);
+    return buildBootstrap();
+  });
+
+  // Projects / Categories CRUD
+  ipcMain.handle(
+    "create_project",
+    (_e, args: { name: string; color: string }) => {
+      const now = Date.now();
+      const project: ProjectItem = {
+        id: crypto.randomUUID(),
+        name: args.name.trim(),
+        color: args.color || "#6E6A63",
+        updatedAt: now,
+        isDeleted: false,
+      };
+      storage.saveProjects([...storage.projects, project]);
+      syncManager.markDirtyAndSchedule(false);
+      broadcast("data-changed", undefined);
+      return buildBootstrap();
+    },
+  );
+
+  ipcMain.handle("delete_project", (_e, args: { id: string }) => {
+    const now = Date.now();
+    storage.saveProjects(
+      storage.projects.map((p) =>
+        p.id === args.id ? { ...p, isDeleted: true, updatedAt: now } : p,
+      ),
+    );
+    storage.saveTasks(
+      storage.tasks.map((t) =>
+        t.projectId === args.id ? { ...t, projectId: null, updatedAt: now } : t,
+      ),
+    );
+    syncManager.markDirtyAndSchedule(false);
+    broadcast("data-changed", undefined);
+    return buildBootstrap();
+  });
+
+  // Cloud Sync, LAN QR, Backup, Updates
+  ipcMain.handle(
+    "save_cloud_config",
+    (_e, args: { url: string; token: string; enabled: boolean }) => {
+      const trimmedUrl = args.url.trim().replace(/\/+$/, "");
+      const trimmedToken = args.token.trim();
+      storage.saveSyncState({
+        ...storage.syncState,
+        cloudServerUrl: trimmedUrl || null,
+        cloudApiToken: trimmedToken || null,
+        cloudSyncEnabled: args.enabled,
+      });
+      syncManager.restartSse();
+      broadcast("data-changed", undefined);
+      return buildBootstrap();
+    },
+  );
+
+  ipcMain.handle(
+    "test_cloud_connection",
+    (_e, args: { url: string; token: string }) =>
+      syncManager.testCloudConnection(args.url, args.token),
+  );
+
+  ipcMain.handle("cloud_sync_now", async () => {
+    await syncManager.syncCloudNow();
+    return buildBootstrap();
+  });
+
+  ipcMain.handle("get_cloud_qr_svg", (_e, args: { url: string; token: string }) =>
+    renderQrSvg(syncManager.getCloudQrPayload(args.url, args.token)),
+  );
+
+  ipcMain.handle("get_lan_qr_svg", () =>
+    renderQrSvg(syncManager.getLanPairingUri()),
+  );
+
+  ipcMain.handle("export_backup_to_path", (_e, args: { path: string }) => {
+    fs.writeFileSync(args.path, storage.exportBackupJson(), "utf8");
+  });
+
+  ipcMain.handle("import_backup_from_path", (_e, args: { path: string }) => {
+    const raw = fs.readFileSync(args.path, "utf8");
+    storage.importBackupJson(raw);
+    timerEngine.selectTask(null);
+    timerEngine.refreshDurationIfPaused();
+    syncManager.markDirtyAndSchedule(true);
+    broadcast("data-changed", undefined);
+    return buildBootstrap();
+  });
+
+  ipcMain.handle("reset_all_data", () => {
+    storage.saveTasks([]);
+    storage.saveProjects([]);
+    storage.saveSessions([]);
+    timerEngine.selectTask(null);
+    timerEngine.restart();
+    syncManager.markDirtyAndSchedule(true);
+    broadcast("data-changed", undefined);
+    return buildBootstrap();
+  });
+
+  ipcMain.handle("check_for_updates", () => syncManager.checkForUpdates());
+
+  // Window actions & Dialogs
+  ipcMain.handle("window_minimize", () => {
+    mainWin?.minimize();
+  });
+
+  ipcMain.handle("window_close", () => {
+    mainWin?.close();
+  });
+
+  ipcMain.handle("focus_main_window", () => {
+    if (!mainWin || mainWin.isDestroyed()) return;
+    if (mainWin.isMinimized()) mainWin.restore();
+    mainWin.show();
+    mainWin.focus();
+  });
+
+  ipcMain.handle(
+    "dialog_save_backup",
+    async (_e, args: { defaultPath: string }) => {
+      if (!mainWin) return null;
+      const res = await dialog.showSaveDialog(mainWin, {
+        defaultPath: args.defaultPath,
+        filters: [{ name: "JSON Backup", extensions: ["json"] }],
+      });
+      return res.canceled ? null : res.filePath ?? null;
+    },
+  );
+
+  ipcMain.handle("dialog_open_backup", async () => {
+    if (!mainWin) return null;
+    const res = await dialog.showOpenDialog(mainWin, {
+      properties: ["openFile"],
+      filters: [{ name: "JSON Backup", extensions: ["json"] }],
+    });
+    return res.canceled ? null : res.filePaths[0] ?? null;
+  });
+
+  ipcMain.handle("open_external", (_e, args: { url: string }) =>
+    shell.openExternal(args.url),
+  );
+
+  // Multi-monitor 60fps Dynamic Island GPU clip-path morphing
+  ipcMain.handle(
+    "set_mini_island_visible",
+    async (_e, args: { visible: boolean }) => {
+      if (!mainWin || !miniWin || mainWin.isDestroyed() || miniWin.isDestroyed()) {
+        return false;
+      }
+
+      if (args.visible) {
+        const mainBounds = mainWin.getBounds();
+        const display = screen.getDisplayMatching(mainBounds);
+        const wa = display.workArea;
+
+        let targetMini: { x: number; y: number };
+        if (
+          lastMiniPos &&
+          pointInRect(
+            display.bounds,
+            lastMiniPos.x + MINI_WIN_W / 2,
+            lastMiniPos.y + MINI_WIN_H / 2,
+          )
+        ) {
+          targetMini = lastMiniPos;
+        } else {
+          targetMini = {
+            x: Math.round(wa.x + (wa.width - MINI_WIN_W) / 2),
+            y: Math.round(wa.y + 16),
+          };
+        }
+
+        const insets = computePillInsets(
+          mainBounds,
+          targetMini.x + PILL_PAD,
+          targetMini.y + PILL_PAD,
+        );
+        broadcast("window-morph", { phase: "to-mini", ...insets });
+
+        await sleep(195);
+        miniWin.setAlwaysOnTop(true, "floating");
+        miniWin.setBounds({
+          x: targetMini.x,
+          y: targetMini.y,
+          width: MINI_WIN_W,
+          height: MINI_WIN_H,
+        });
+        miniWin.showInactive();
+
+        await sleep(42);
+        mainWin.hide();
+        broadcast("window-morph", {
+          phase: "idle",
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+        });
+      } else {
+        const miniBounds = miniWin.getBounds();
+        lastMiniPos = { x: miniBounds.x, y: miniBounds.y };
+
+        // Expand onto whichever monitor the user dragged Mini Island to
+        const targetDisplay = screen.getDisplayNearestPoint({
+          x: Math.round(miniBounds.x + MINI_WIN_W / 2),
+          y: Math.round(miniBounds.y + MINI_WIN_H / 2),
+        });
+        const wa = targetDisplay.workArea;
+
+        mainWin.setBounds(wa);
+        await sleep(16);
+
+        const insets = computePillInsets(
+          wa,
+          miniBounds.x + PILL_PAD,
+          miniBounds.y + PILL_PAD,
+        );
+        broadcast("window-morph", { phase: "from-mini", ...insets });
+        await sleep(22);
+
+        if (mainWin.isMinimized()) mainWin.restore();
+        mainWin.setBounds(wa);
+        mainWin.show();
+        mainWin.setBounds(wa);
+        mainWin.focus();
+
+        await sleep(36);
+        miniWin.hide();
+      }
+
+      broadcast("mini-visibility-changed", args.visible);
+      return args.visible;
+    },
+  );
+}
+
+app.whenReady().then(() => {
+  registerIpc();
+  syncManager.startLanServer();
+  syncManager.restartSse();
+  createWindows();
+});
+
+app.on("before-quit", () => {
+  timerEngine.dispose();
+  syncManager.dispose();
+});
+
+app.on("window-all-closed", () => {
+  app.quit();
+});

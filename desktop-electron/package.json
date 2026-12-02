@@ -1,0 +1,43 @@
+{
+  "name": "focus-desktop-electron",
+  "private": true,
+  "version": "1.0.2",
+  "main": "dist-electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist-electron --out-extension:.js=.cjs",
+    "dev:vite": "vite",
+    "dev": "npm run build:electron && concurrently -k \"npm:dev:vite\" \"wait-on http://localhost:1420 && VITE_DEV_SERVER_URL=http://localhost:1420 electron .\"",
+    "build": "tsc -b && vite build && npm run build:electron",
+    "start": "npm run build && electron .",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.0.0",
+    "@number-flow/react": "^0.5.10",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.511.0",
+    "motion": "^12.15.0",
+    "qrcode": "^1.5.4",
+    "recharts": "^2.15.3",
+    "sonner": "^2.0.3",
+    "tailwind-merge": "^3.3.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/node": "^22.15.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.4",
+    "@vitejs/plugin-react": "^4.5.0",
+    "concurrently": "^9.1.2",
+    "electron": "^35.2.1",
+    "esbuild": "^0.25.2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tailwindcss": "^4.1.7",
+    "typescript": "~5.8.3",
+    "vite": "^6.3.5",
+    "wait-on": "^8.0.3"
+  }
+}

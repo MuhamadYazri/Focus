@@ -2,11 +2,6 @@ import { useEffect, useState } from "react";
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { Dialog } from "@base-ui/react/dialog";
 import { Switch } from "@base-ui/react/switch";
-import {
-  open as openFileDialog,
-  save as saveFileDialog,
-} from "@tauri-apps/plugin-dialog";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Cloud,
@@ -32,6 +27,9 @@ import {
   getCloudQrSvg,
   getLanQrSvg,
   importBackupFromPath,
+  openExternalUrl,
+  openImportDialog,
+  openSaveDialog,
   resetAllData,
   saveCloudConfig,
   testCloudConnection,
@@ -291,10 +289,7 @@ export function SettingsTab({
     setDataBusy("export");
     try {
       const today = new Date().toISOString().slice(0, 10);
-      const path = await saveFileDialog({
-        defaultPath: `focus-backup-${today}.json`,
-        filters: [{ name: "JSON Backup", extensions: ["json"] }],
-      });
+      const path = await openSaveDialog(`focus-backup-${today}.json`);
       if (!path) return;
       await exportBackupToPath(path);
       toast.success("Backup exported");
@@ -307,10 +302,7 @@ export function SettingsTab({
 
   const handlePickRestoreFile = async () => {
     if (dataBusy) return;
-    const selected = await openFileDialog({
-      multiple: false,
-      filters: [{ name: "JSON Backup", extensions: ["json"] }],
-    });
+    const selected = await openImportDialog();
     if (!selected || typeof selected !== "string") return;
     setPendingRestorePath(selected);
   };
@@ -809,7 +801,9 @@ export function SettingsTab({
                       </div>
                       <button
                         onClick={() =>
-                          openUrl(updateState.result!.update!.downloadUrl)
+                          openExternalUrl(
+                            updateState.result!.update!.downloadUrl,
+                          )
                         }
                         className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[10px] bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-fg)]"
                       >

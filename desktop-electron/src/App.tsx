@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AnimatePresence, motion } from "motion/react";
 import {
   BarChart3,
@@ -20,6 +19,7 @@ import { ReportsTab } from "./components/ReportsTab";
 import { SettingsTab } from "./components/SettingsTab";
 import { TasksTab } from "./components/TasksTab";
 import { TimerTab } from "./components/TimerTab";
+import { playCompletionChime, syncSoundscapeAudio } from "./lib/audio";
 import {
   createProject,
   createTask,
@@ -47,6 +47,8 @@ import {
   toggleTaskCompleted,
   updateSettings,
   updateTask,
+  windowClose,
+  windowMinimize,
   type WindowMorphPayload,
 } from "./lib/tauri";
 import { cn, rbSpringEasing } from "./lib/utils";
@@ -229,6 +231,7 @@ export function App() {
       unlistenData = fn;
     });
     onSessionFinished((evt) => {
+      playCompletionChime();
       toast.success(evt.title, { description: evt.message });
     }).then((fn) => {
       unlistenFinished = fn;
@@ -395,6 +398,10 @@ export function App() {
   const tasks = bootstrap?.tasks ?? [];
   const projects = bootstrap?.projects ?? [];
   const sessions = bootstrap?.sessions ?? [];
+
+  useEffect(() => {
+    syncSoundscapeAudio(settings.soundscape, settings.soundVolume);
+  }, [settings.soundscape, settings.soundVolume]);
 
   const morphMins = String(Math.floor(timer.timeLeft / 60)).padStart(2, "0");
   const morphSecs = String(timer.timeLeft % 60).padStart(2, "0");
@@ -587,7 +594,7 @@ export function App() {
               title="Hide"
               aria-label="Hide"
               onClick={() => {
-                if (isTauriRuntime()) getCurrentWindow().minimize();
+                if (isTauriRuntime()) void windowMinimize();
               }}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--fg)]"
             >
@@ -598,7 +605,7 @@ export function App() {
               title="Close"
               aria-label="Close"
               onClick={() => {
-                if (isTauriRuntime()) getCurrentWindow().close();
+                if (isTauriRuntime()) void windowClose();
               }}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[#ef4444]/15 hover:text-[#ef4444]"
             >

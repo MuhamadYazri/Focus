@@ -2,7 +2,7 @@
 
 @font-face {
   font-family: "Clash Display";
-  src: url("/fonts/clash_display_regular.ttf") format("truetype");
+  src: url("./fonts/clash_display_regular.ttf") format("truetype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -10,7 +10,7 @@
 
 @font-face {
   font-family: "Clash Display";
-  src: url("/fonts/clash_display_medium.ttf") format("truetype");
+  src: url("./fonts/clash_display_medium.ttf") format("truetype");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -18,7 +18,7 @@
 
 @font-face {
   font-family: "Clash Display";
-  src: url("/fonts/clash_display_semibold.ttf") format("truetype");
+  src: url("./fonts/clash_display_semibold.ttf") format("truetype");
   font-weight: 600;
   font-style: normal;
   font-display: swap;
@@ -26,10 +26,18 @@
 
 @font-face {
   font-family: "Clash Display";
-  src: url("/fonts/clash_display_bold.ttf") format("truetype");
+  src: url("./fonts/clash_display_bold.ttf") format("truetype");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
+}
+
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
 }
 
 /* Pure monochrome neutral ramp (R == G == B) with focused semantic accents */

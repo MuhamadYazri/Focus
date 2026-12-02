@@ -7,9 +7,9 @@
   "scripts": {
     "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist-electron --out-extension:.js=.cjs",
     "dev:vite": "vite",
-    "dev": "npm run build:electron && concurrently -k \"npm:dev:vite\" \"wait-on http://localhost:1420 && VITE_DEV_SERVER_URL=http://localhost:1420 electron .\"",
+    "dev": "npm run build:electron && concurrently -k \"npm:dev:vite\" \"wait-on http://localhost:1420 && VITE_DEV_SERVER_URL=http://localhost:1420 electron --no-sandbox .\"",
     "build": "tsc -b && vite build && npm run build:electron",
-    "start": "npm run build && electron .",
+    "start": "npm run build && electron --no-sandbox .",
     "preview": "vite preview"
   },
   "dependencies": {

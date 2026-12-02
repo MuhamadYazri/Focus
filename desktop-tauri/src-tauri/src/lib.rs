@@ -15,7 +15,9 @@ use focus_core::{
 use qrcode::{render::svg, QrCode};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State};
+use tauri::{
+    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, State, WebviewWindow,
+};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -26,9 +28,6 @@ pub struct AppBackend {
     pub sync_server: Arc<SyncServerState>,
     pub cloud_sync: Arc<CloudSyncState>,
     pub last_mini_pos: Mutex<Option<PhysicalPosition<i32>>>,
-    pub last_main_pos: Mutex<Option<PhysicalPosition<i32>>>,
-    pub last_main_size: Mutex<Option<PhysicalSize<u32>>>,
-    pub last_main_maximized: Mutex<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -747,6 +746,55 @@ fn compute_pill_insets(
     (top, right, bottom, left)
 }
 
+fn point_in_monitor(mon: &Monitor, x: i32, y: i32) -> bool {
+    let p = mon.position();
+    let s = mon.size();
+    x >= p.x && x < p.x + (s.width as i32) && y >= p.y && y < p.y + (s.height as i32)
+}
+
+fn find_monitor_for_point(monitors: &[Monitor], x: i32, y: i32) -> Option<Monitor> {
+    if let Some(exact) = monitors.iter().find(|m| point_in_monitor(m, x, y)) {
+        return Some(exact.clone());
+    }
+    monitors
+        .iter()
+        .min_by_key(|m| {
+            let p = m.position();
+            let s = m.size();
+            let cx = p.x + (s.width as i32) / 2;
+            let cy = p.y + (s.height as i32) / 2;
+            let dx = (x - cx) as i64;
+            let dy = (y - cy) as i64;
+            dx * dx + dy * dy
+        })
+        .cloned()
+}
+
+fn monitor_target_rect(mon: &Monitor) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let mpos = *mon.position();
+    let msize = *mon.size();
+    let wa = mon.work_area();
+    let valid_inside = wa.size.width >= 400
+        && wa.size.height >= 300
+        && wa.position.x >= mpos.x
+        && wa.position.y >= mpos.y
+        && wa.position.x + (wa.size.width as i32) <= mpos.x + (msize.width as i32)
+        && wa.position.y + (wa.size.height as i32) <= mpos.y + (msize.height as i32);
+    if valid_inside {
+        (wa.position, wa.size)
+    } else {
+        (mpos, msize)
+    }
+}
+
+fn snap_window_to_monitor(win: &WebviewWindow, mon: &Monitor) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let (wa_pos, wa_size) = monitor_target_rect(mon);
+    let _ = win.unmaximize();
+    let _ = win.set_size(wa_size);
+    let _ = win.set_position(wa_pos);
+    (wa_pos, wa_size)
+}
+
 #[tauri::command]
 async fn set_mini_island_visible(
     visible: bool,
@@ -760,39 +808,45 @@ async fn set_mini_island_visible(
         .get_webview_window("main")
         .ok_or_else(|| "main window not found".to_string())?;
 
-    let scale = main.scale_factor().unwrap_or(1.0);
-    let pad = (18.0 * scale).round() as i32;
-
     if visible {
-        let was_max = main.is_maximized().unwrap_or(false);
-        if let Ok(mut g) = backend.last_main_maximized.lock() {
-            *g = was_max;
-        }
+        let scale = main.scale_factor().unwrap_or(1.0);
+        let pad = (18.0 * scale).round() as i32;
         let main_pos = main
             .outer_position()
             .unwrap_or(PhysicalPosition::new(0, 0));
         let main_size = main.outer_size().unwrap_or(PhysicalSize::new(
-            (1060.0 * scale) as u32,
-            (740.0 * scale) as u32,
+            (1920.0 * scale) as u32,
+            (1080.0 * scale) as u32,
         ));
-        if let Ok(mut g) = backend.last_main_pos.lock() {
-            *g = Some(main_pos);
-        }
-        if let Ok(mut g) = backend.last_main_size.lock() {
-            *g = Some(main_size);
-        }
+        let monitors = main.available_monitors().unwrap_or_default();
+        let main_cx = main_pos.x + (main_size.width as i32) / 2;
+        let main_cy = main_pos.y + (main_size.height as i32) / 2;
+        let current_mon = find_monitor_for_point(&monitors, main_cx, main_cy)
+            .or_else(|| main.current_monitor().ok().flatten());
 
         let saved_mini = backend.last_mini_pos.lock().ok().and_then(|g| *g);
-        let target_mini_win_pos = if let Some(pos) = saved_mini {
-            pos
-        } else if let Ok(Some(mon)) = main.current_monitor() {
-            let mpos = mon.position();
-            let msize = mon.size();
+        let target_mini_win_pos = if let (Some(pos), Some(mon)) = (saved_mini, current_mon.as_ref()) {
+            let pill_cx = pos.x + (148.0 * scale).round() as i32;
+            let pill_cy = pos.y + (40.0 * scale).round() as i32;
+            if point_in_monitor(mon, pill_cx, pill_cy) {
+                pos
+            } else {
+                let (wa_pos, wa_size) = monitor_target_rect(mon);
+                let mw = (296.0 * scale).round() as i32;
+                PhysicalPosition::new(
+                    wa_pos.x + (wa_size.width as i32 - mw) / 2,
+                    wa_pos.y + (16.0 * scale).round() as i32,
+                )
+            }
+        } else if let Some(mon) = current_mon.as_ref() {
+            let (wa_pos, wa_size) = monitor_target_rect(mon);
             let mw = (296.0 * scale).round() as i32;
             PhysicalPosition::new(
-                mpos.x + (msize.width as i32 - mw) / 2,
-                mpos.y + (36.0 * scale).round() as i32,
+                wa_pos.x + (wa_size.width as i32 - mw) / 2,
+                wa_pos.y + (16.0 * scale).round() as i32,
             )
+        } else if let Some(pos) = saved_mini {
+            pos
         } else {
             PhysicalPosition::new(main_pos.x + 120, main_pos.y + 24)
         };
@@ -837,6 +891,7 @@ async fn set_mini_island_visible(
             },
         );
     } else {
+        let mini_scale = mini.scale_factor().unwrap_or(1.0);
         let mini_pos = mini
             .outer_position()
             .unwrap_or(PhysicalPosition::new(400, 80));
@@ -844,46 +899,36 @@ async fn set_mini_island_visible(
             *g = Some(mini_pos);
         }
         let mini_client_pos = mini.inner_position().unwrap_or(mini_pos);
+
+        // Find whichever monitor the Mini Island pill was dragged onto
+        let monitors = mini.available_monitors().unwrap_or_default();
+        let pill_cx = mini_pos.x + (148.0 * mini_scale).round() as i32;
+        let pill_cy = mini_pos.y + (40.0 * mini_scale).round() as i32;
+        let target_mon = find_monitor_for_point(&monitors, pill_cx, pill_cy)
+            .or_else(|| mini.current_monitor().ok().flatten())
+            .or_else(|| main.primary_monitor().ok().flatten());
+
+        let mon_scale = target_mon
+            .as_ref()
+            .map(|m| m.scale_factor())
+            .unwrap_or(mini_scale);
+        let pad = (18.0 * mon_scale).round() as i32;
         let start_pill_pos =
             PhysicalPosition::new(mini_client_pos.x + pad, mini_client_pos.y + pad);
-        let was_max = backend.last_main_maximized.lock().map(|g| *g).unwrap_or(false);
 
-        let main_size = backend
-            .last_main_size
-            .lock()
-            .ok()
-            .and_then(|g| *g)
-            .unwrap_or(PhysicalSize::new(
-                (1060.0 * scale).round() as u32,
-                (740.0 * scale).round() as u32,
-            ));
-        let main_pos = backend
-            .last_main_pos
-            .lock()
-            .ok()
-            .and_then(|g| *g)
-            .unwrap_or_else(|| {
-                if let Ok(Some(mon)) = mini.current_monitor() {
-                    let mpos = mon.position();
-                    let msize = mon.size();
-                    PhysicalPosition::new(
-                        mpos.x + (msize.width as i32 - main_size.width as i32) / 2,
-                        mpos.y + (msize.height as i32 - main_size.height as i32) / 2,
-                    )
-                } else {
-                    PhysicalPosition::new(200, 120)
-                }
-            });
+        let (wa_pos, wa_size) = if let Some(ref mon) = target_mon {
+            snap_window_to_monitor(&main, mon)
+        } else {
+            let p = main.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
+            let s = main.outer_size().unwrap_or(PhysicalSize::new(1920, 1080));
+            (p, s)
+        };
 
-        if !was_max {
-            let _ = main.set_size(main_size);
-            let _ = main.set_position(main_pos);
-        }
+        // Allow WebKitGTK to update its viewport layout when switching between monitors
+        tokio::time::sleep(std::time::Duration::from_millis(16)).await;
 
-        let client_pos = main.inner_position().unwrap_or(main_pos);
-        let client_size = main.inner_size().unwrap_or(main_size);
         let (top, right, bottom, left) =
-            compute_pill_insets(client_pos, client_size, start_pill_pos, scale);
+            compute_pill_insets(wa_pos, wa_size, start_pill_pos, mon_scale);
         let _ = app.emit(
             "window-morph",
             WindowMorphPayload {
@@ -895,19 +940,18 @@ async fn set_mini_island_visible(
             },
         );
         // Let main webview apply initial pill clip-path before mapping
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(22)).await;
 
         let _ = main.unminimize();
+        let _ = main.set_position(wa_pos);
+        let _ = main.set_size(wa_size);
         let _ = main.show();
-        if was_max {
-            let _ = main.maximize();
-        } else {
-            let _ = main.set_position(main_pos);
-        }
+        let _ = main.set_position(wa_pos);
+        let _ = main.set_size(wa_size);
         let _ = main.set_focus();
 
-        // Keep mini visible for 2 frames while X11 maps main so there is zero empty desktop flash
-        tokio::time::sleep(std::time::Duration::from_millis(36)).await;
+        // Keep mini visible for 2 frames while X11 maps main on target monitor
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
         mini.hide().map_err(|e| e.to_string())?;
     }
 
@@ -944,9 +988,6 @@ pub fn run() {
         sync_server: sync_server.clone(),
         cloud_sync: cloud_sync.clone(),
         last_mini_pos: Mutex::new(None),
-        last_main_pos: Mutex::new(None),
-        last_main_size: Mutex::new(None),
-        last_main_maximized: Mutex::new(false),
     };
 
     tauri::Builder::default()
@@ -955,6 +996,28 @@ pub fn run() {
         .manage(backend)
         .setup(move |app| {
             let handle = app.handle().clone();
+
+            // Snap main window immediately to the monitor under the cursor on startup
+            if let Some(main) = app.get_webview_window("main") {
+                let monitors = main.available_monitors().unwrap_or_default();
+                let startup_mon = main
+                    .cursor_position()
+                    .ok()
+                    .and_then(|cp| {
+                        find_monitor_for_point(&monitors, cp.x.round() as i32, cp.y.round() as i32)
+                    })
+                    .or_else(|| main.current_monitor().ok().flatten())
+                    .or_else(|| main.primary_monitor().ok().flatten());
+                if let Some(mon) = startup_mon {
+                    let (wa_pos, wa_size) = snap_window_to_monitor(&main, &mon);
+                    let _ = main.show();
+                    let _ = main.set_position(wa_pos);
+                    let _ = main.set_size(wa_size);
+                } else {
+                    let _ = main.show();
+                }
+                let _ = main.set_focus();
+            }
 
             // Wake React UI whenever Cloud Sync SSE pulls new data
             let waker_handle = handle.clone();

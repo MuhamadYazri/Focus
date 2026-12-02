@@ -11,7 +11,6 @@ import {
   PictureInPicture2,
   Play,
   Settings,
-  Square,
   Sun,
   Timer,
   X,
@@ -91,11 +90,9 @@ export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [isDark, setIsDark] = useState(true);
   const [miniVisible, setMiniVisible] = useState(false);
-  const [isMaximized, setIsMaximized] = useState(false);
   const shellRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const pillOverlayRef = useRef<HTMLDivElement>(null);
-  const isMaxRef = useRef(false);
   const [timer, setTimer] = useState<TimerSnapshot>({
     mode: "work",
     timeLeft: 25 * 60,
@@ -117,8 +114,7 @@ export function App() {
     );
 
     const pillClip = `inset(${payload.top}px ${payload.right}px ${payload.bottom}px ${payload.left}px round 22px)`;
-    const fullRadius = isMaxRef.current ? 0 : 16;
-    const fullClip = `inset(0px 0px 0px 0px round ${fullRadius}px)`;
+    const fullClip = "inset(0px 0px 0px 0px round 0px)";
 
     if (payload.phase === "idle") {
       el.style.clipPath = "";
@@ -224,19 +220,6 @@ export function App() {
 
     refreshBootstrap();
 
-    const syncMax = () => {
-      if (!isTauriRuntime()) return;
-      getCurrentWindow()
-        .isMaximized()
-        .then((m) => {
-          isMaxRef.current = m;
-          setIsMaximized(m);
-        })
-        .catch(() => {});
-    };
-    syncMax();
-    window.addEventListener("resize", syncMax);
-
     onTimerState((snap) => setTimer(snap)).then((fn) => {
       unlistenTimer = fn;
     });
@@ -265,7 +248,6 @@ export function App() {
     });
 
     return () => {
-      window.removeEventListener("resize", syncMax);
       unlistenTimer?.();
       unlistenData?.();
       unlistenFinished?.();
@@ -441,58 +423,8 @@ export function App() {
   return (
     <div
       ref={shellRef}
-      className={cn(
-        "relative flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]",
-        isMaximized
-          ? "rounded-none border-0"
-          : "rounded-2xl border border-[var(--border)]",
-      )}
+      className="relative flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]"
     >
-      {/* 8-direction invisible edge/corner resize handles when windowed */}
-      {!isMaximized && isTauriRuntime() && (
-        <>
-          <div
-            onMouseDown={() => getCurrentWindow().startResizeDragging("North")}
-            className="absolute inset-x-3 top-0 z-50 h-1.5 cursor-n-resize"
-          />
-          <div
-            onMouseDown={() => getCurrentWindow().startResizeDragging("South")}
-            className="absolute inset-x-3 bottom-0 z-50 h-1.5 cursor-s-resize"
-          />
-          <div
-            onMouseDown={() => getCurrentWindow().startResizeDragging("West")}
-            className="absolute inset-y-3 left-0 z-50 w-1.5 cursor-w-resize"
-          />
-          <div
-            onMouseDown={() => getCurrentWindow().startResizeDragging("East")}
-            className="absolute inset-y-3 right-0 z-50 w-1.5 cursor-e-resize"
-          />
-          <div
-            onMouseDown={() =>
-              getCurrentWindow().startResizeDragging("NorthWest")
-            }
-            className="absolute top-0 left-0 z-50 h-3 w-3 cursor-nw-resize"
-          />
-          <div
-            onMouseDown={() =>
-              getCurrentWindow().startResizeDragging("NorthEast")
-            }
-            className="absolute top-0 right-0 z-50 h-3 w-3 cursor-ne-resize"
-          />
-          <div
-            onMouseDown={() =>
-              getCurrentWindow().startResizeDragging("SouthWest")
-            }
-            className="absolute bottom-0 left-0 z-50 h-3 w-3 cursor-sw-resize"
-          />
-          <div
-            onMouseDown={() =>
-              getCurrentWindow().startResizeDragging("SouthEast")
-            }
-            className="absolute right-0 bottom-0 z-50 h-3 w-3 cursor-se-resize"
-          />
-        </>
-      )}
 
       {/* Dynamic Island Pill Morph Overlay (border-transparent matches MiniIsland 1px border-box without drawing a double ring) */}
       <div
@@ -578,25 +510,13 @@ export function App() {
 
       <div ref={contentRef} className="flex h-full min-h-0 w-full flex-col">
         {/* Frameless Custom Titlebar + Top Navigation Bar */}
-        <header
-          data-tauri-drag-region
-          onDoubleClick={() => {
-          if (isTauriRuntime()) getCurrentWindow().toggleMaximize();
-        }}
-        className="flex h-15 shrink-0 items-center justify-between border-b border-[var(--border)] px-5 select-none"
-      >
-        <div
-          data-tauri-drag-region
-          className="flex items-center gap-2.5"
-        >
-          <div className="h-2.5 w-2.5 rounded-full bg-[var(--accent-orange)]" />
-          <span
-            data-tauri-drag-region
-            className="text-[16px] font-semibold tracking-tight"
-          >
-            Focus
-          </span>
-        </div>
+        <header className="flex h-15 shrink-0 items-center justify-between border-b border-[var(--border)] px-5 select-none">
+          <div className="flex items-center gap-2.5">
+            <div className="h-2.5 w-2.5 rounded-full bg-[var(--accent-orange)]" />
+            <span className="text-[16px] font-semibold tracking-tight">
+              Focus
+            </span>
+          </div>
 
         <nav className="relative flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
           {TABS.map((tab) => {
@@ -664,7 +584,8 @@ export function App() {
           <div className="flex items-center gap-0.5">
             <button
               type="button"
-              aria-label="Minimize"
+              title="Hide"
+              aria-label="Hide"
               onClick={() => {
                 if (isTauriRuntime()) getCurrentWindow().minimize();
               }}
@@ -674,16 +595,7 @@ export function App() {
             </button>
             <button
               type="button"
-              aria-label={isMaximized ? "Restore" : "Maximize"}
-              onClick={() => {
-                if (isTauriRuntime()) getCurrentWindow().toggleMaximize();
-              }}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--fg)]"
-            >
-              <Square className="h-3 w-3 stroke-[1.6]" />
-            </button>
-            <button
-              type="button"
+              title="Close"
               aria-label="Close"
               onClick={() => {
                 if (isTauriRuntime()) getCurrentWindow().close();

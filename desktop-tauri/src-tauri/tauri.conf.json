@@ -22,7 +22,7 @@
         "decorations": false,
         "transparent": true,
         "shadow": false,
-        "center": true
+        "visible": false
       },
       {
         "label": "mini-island",

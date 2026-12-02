@@ -1663,6 +1663,8 @@ pub fn render_reports_tab(
     div()
         .relative()
         .w_full()
+        .max_w(px(1440.))
+        .mx_auto()
         .flex_1()
         .overflow_hidden()
         .child(

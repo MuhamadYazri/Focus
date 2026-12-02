@@ -28,6 +28,13 @@ pub enum LucideIcon {
     SkipForward = 18,
     RefreshCw = 19,
     Folder = 20,
+    Lock = 21,
+    LockOpen = 22,
+    Volume2 = 23,
+    VolumeX = 24,
+    Trees = 25,
+    CloudRain = 26,
+    Waves = 27,
 }
 
 impl LucideIcon {
@@ -54,6 +61,13 @@ impl LucideIcon {
             Self::SkipForward => "skip-forward",
             Self::RefreshCw => "refresh-cw",
             Self::Folder => "folder",
+            Self::Lock => "lock",
+            Self::LockOpen => "lock-open",
+            Self::Volume2 => "volume-2",
+            Self::VolumeX => "volume-x",
+            Self::Trees => "trees",
+            Self::CloudRain => "cloud-rain",
+            Self::Waves => "waves",
         }
     }
 
@@ -88,11 +102,32 @@ impl LucideIcon {
                 r#"<path d="M5.07 8A8 8 0 0 1 19.52 9.26M21 3V8.5H15.5M18.93 16A8 8 0 0 1 4.48 14.74M3 21V15.5H8.5"/>"#
             }
             Self::Folder => r#"<path d="M4 4H9.2L11.4 7H20L21.5 8.5V18.5L20 20H4L2.5 18.5V5.5Z"/>"#,
+            Self::Lock => {
+                r#"<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>"#
+            }
+            Self::LockOpen => {
+                r#"<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>"#
+            }
+            Self::Volume2 => {
+                r#"<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>"#
+            }
+            Self::VolumeX => {
+                r#"<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/>"#
+            }
+            Self::Trees => {
+                r#"<path d="M10 10v.2A3 3 0 0 1 8.9 16H5a3 3 0 0 1-1-5.8V10a3 3 0 0 1 6 0Z"/><path d="M7 16v6"/><path d="M13 19v3"/><path d="M12 19h8.3a1 1 0 0 0 .7-1.7L18 14h.3a1 1 0 0 0 .7-1.7L16 9h.2a1 1 0 0 0 .8-1.7L13 3l-1.4 1.5"/>"#
+            }
+            Self::CloudRain => {
+                r#"<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M16 14v6"/><path d="M8 14v6"/><path d="M12 16v6"/>"#
+            }
+            Self::Waves => {
+                r#"<path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/>"#
+            }
         }
     }
 }
 
-const ICON_COUNT: usize = 21;
+const ICON_COUNT: usize = 28;
 const SW_MIN_TENTHS: u32 = 13;
 const SW_BUCKETS: usize = 10; // 13..=22
 type CachedSvgSlot = OnceLock<(SharedString, &'static [u8])>;

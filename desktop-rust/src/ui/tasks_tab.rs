@@ -804,7 +804,54 @@ pub fn render_tasks_tab(
                                     .child(row.dur_label.clone()),
                             )
                             .when(!completed, |r| {
+                                let m_play = model.clone();
+                                let tid_play = tid_pin.clone();
+                                let play_id = SharedString::from(format!("tasks-play-{}", row.id));
                                 r.child(
+                                    div()
+                                        .id(play_id)
+                                        .w(px(30.))
+                                        .h(px(30.))
+                                        .flex_shrink_0()
+                                        .rounded(px(8.))
+                                        .border_1()
+                                        .border_color(if is_sel {
+                                            with_alpha(palette.primary_fg, 0.25)
+                                        } else {
+                                            palette.border
+                                        })
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(pin_hover_bg))
+                                        .active(|s| s.opacity(0.75))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            m_play.update(cx, |m, cx| {
+                                                if let Some(tk) = m
+                                                    .cached_tasks
+                                                    .iter()
+                                                    .find(|t| t.id == tid_play && !t.is_deleted)
+                                                    .cloned()
+                                                {
+                                                    m.start_task(tk, cx);
+                                                }
+                                            });
+                                        })
+                                        .child(lucide_icon(
+                                            LucideIcon::Play,
+                                            12.0,
+                                            if is_sel {
+                                                palette.primary_fg
+                                            } else {
+                                                palette.fg_secondary
+                                            },
+                                        )),
+                                )
+                                .child(
                                     div()
                                         .id(row.pin_id.clone())
                                         .w(px(30.))
@@ -848,6 +895,21 @@ pub fn render_tasks_tab(
         TaskViewFilter::All => "No tasks in workspace",
         TaskViewFilter::Project(_) => "No tasks in this project",
     };
+    let active_view_title: String = match cur_filter {
+        TaskViewFilter::Today => "Today".to_string(),
+        TaskViewFilter::Planned => "Planned".to_string(),
+        TaskViewFilter::Completed => "Completed".to_string(),
+        TaskViewFilter::All => "All tasks".to_string(),
+        TaskViewFilter::Project(idx) => active_projects
+            .get(idx)
+            .map(|(_, name, _)| name.clone())
+            .unwrap_or_else(|| "Category".to_string()),
+    };
+    let active_proj_chip = match cur_filter {
+        TaskViewFilter::Project(idx) => active_projects.get(idx).cloned(),
+        _ => None,
+    };
+    let m_clear_proj = model.clone();
 
     let queue_col = v_flex()
         .flex_1()
@@ -858,6 +920,74 @@ pub fn render_tasks_tab(
         .border_1()
         .border_color(palette.border)
         .gap(px(12.))
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .text_size(px(18.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(palette.fg_primary)
+                                .child(active_view_title),
+                        )
+                        .child(
+                            div()
+                                .h(px(22.))
+                                .px(px(8.))
+                                .rounded_full()
+                                .bg(palette.bg_muted)
+                                .flex()
+                                .items_center()
+                                .text_size(px(12.))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(palette.fg_secondary)
+                                .child(format!("{}", view.filtered_indices.len())),
+                        ),
+                )
+                .when_some(active_proj_chip, |hdr, (_, pname, pcolor)| {
+                    hdr.child(
+                        h_flex()
+                            .id("tasks-clear-proj-filter")
+                            .h(px(26.))
+                            .px(px(10.))
+                            .gap(px(6.))
+                            .items_center()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(palette.border)
+                            .bg(palette.bg_background)
+                            .cursor_pointer()
+                            .hover(|s| s.border_color(with_alpha(palette.fg_primary, 0.3)))
+                            .on_click(move |_, _, cx| {
+                                m_clear_proj.update(cx, |m, cx| {
+                                    m.task_view_filter = TaskViewFilter::Today;
+                                    cx.notify();
+                                });
+                            })
+                            .child(
+                                div()
+                                    .w(px(7.))
+                                    .h(px(7.))
+                                    .rounded_full()
+                                    .bg(crate::ui::theme::parse_hex_color(&pcolor)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(palette.fg_primary)
+                                    .child(pname),
+                            )
+                            .child(lucide_icon(LucideIcon::X, 11.0, palette.fg_muted)),
+                    )
+                }),
+        )
         .child(
             // Add task input bar: concentric 10px outer / 6px inner with uniform 4px top/bottom/right inset
             h_flex()
@@ -1672,6 +1802,8 @@ pub fn render_tasks_tab(
 
     h_flex()
         .w_full()
+        .max_w(px(1440.))
+        .mx_auto()
         .flex_1()
         .gap(px(gap))
         .overflow_hidden()

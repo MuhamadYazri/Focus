@@ -71,7 +71,7 @@ pub fn render_settings_tab(
     let vh: f32 = viewport.height.into();
     let stack_vertical = vw < 860.0;
     let compact_h = vh < 560.0;
-    let gap = if vh < 620.0 { 12.0_f32 } else { 16.0_f32 };
+    let _gap = if vh < 620.0 { 12.0_f32 } else { 16.0_f32 };
     let card_pad = if vh < 620.0 { 16.0_f32 } else { 20.0_f32 };
 
     let (
@@ -1565,53 +1565,152 @@ pub fn render_settings_tab(
         );
 
     // =========================================================================
-    // 2x2 Bento Grid (SP1: fill_bento stretches both rows evenly)
+    // Tauri-parity 240px Left Category Sidebar + Focused Right Detail Pane
     // =========================================================================
-    v_flex()
-        .id("settings-scroll")
-        .w_full()
-        .flex_1()
-        .pb(px(16.))
-        .gap(px(gap))
-        .overflow_y_scroll()
-        .child(if stack_vertical {
-            v_flex()
-                .w_full()
-                .flex_shrink_0()
-                .gap(px(gap))
-                .child(timer_card)
-                .child(sync_card)
-                .into_any_element()
-        } else {
-            h_flex()
-                .w_full()
-                .when(fill_bento, |r| r.flex_1())
-                .when(!fill_bento, |r| r.flex_shrink_0())
-                .items_stretch()
-                .gap(px(gap))
-                .child(timer_card)
-                .child(sync_card)
-                .into_any_element()
-        })
-        .child(if stack_vertical {
-            v_flex()
-                .w_full()
-                .flex_shrink_0()
-                .gap(px(gap))
-                .child(audio_shortcuts_card)
-                .child(automation_card)
-                .into_any_element()
-        } else {
-            h_flex()
-                .w_full()
-                .when(fill_bento, |r| r.flex_1())
-                .when(!fill_bento, |r| r.flex_shrink_0())
-                .items_stretch()
-                .gap(px(gap))
-                .child(audio_shortcuts_card)
-                .child(automation_card)
-                .into_any_element()
-        })
+    let section_state =
+        window.use_keyed_state("settings-active-section", cx, |_, _| 0usize);
+    let active_section = *section_state.read(cx);
+
+    let sections = [
+        (0usize, "Timer", "Durations & daily goal"),
+        (1usize, "Sync", "Cloud & LAN device sync"),
+        (2usize, "Sound & keys", "Soundscapes & shortcuts"),
+        (3usize, "Data & system", "Automation, backup & updates"),
+    ];
+
+    let active_card = match active_section {
+        1 => sync_card.into_any_element(),
+        2 => audio_shortcuts_card.into_any_element(),
+        3 => automation_card.into_any_element(),
+        _ => timer_card.into_any_element(),
+    };
+
+    if stack_vertical {
+        let mut pills = h_flex().w_full().gap(px(6.)).flex_wrap();
+        for (idx, title, _) in sections {
+            let selected = active_section == idx;
+            let st = section_state.clone();
+            pills = pills.child(
+                div()
+                    .id(gpui::ElementId::named_usize("settings-nav-pill", idx))
+                    .h(px(34.))
+                    .px(px(14.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .flex()
+                    .items_center()
+                    .text_size(px(13.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .when(selected, |d| {
+                        d.bg(palette.primary)
+                            .border_color(palette.primary)
+                            .text_color(palette.primary_fg)
+                    })
+                    .when(!selected, |d| {
+                        d.bg(palette.bg_card)
+                            .border_color(palette.border)
+                            .text_color(palette.fg_secondary)
+                            .hover(|s| s.text_color(palette.fg_primary))
+                    })
+                    .on_click(move |_, _, cx| {
+                        st.update(cx, |v, cx| {
+                            *v = idx;
+                            cx.notify();
+                        });
+                    })
+                    .child(title),
+            );
+        }
+
+        v_flex()
+            .id("settings-scroll")
+            .w_full()
+            .max_w(px(1160.))
+            .mx_auto()
+            .flex_1()
+            .pb(px(16.))
+            .gap(px(14.))
+            .overflow_y_scroll()
+            .child(pills)
+            .child(active_card)
+            .into_any_element()
+    } else {
+        let mut sidebar = v_flex()
+            .w(px(240.))
+            .flex_shrink_0()
+            .p(px(12.))
+            .gap(px(4.))
+            .rounded(px(14.))
+            .bg(palette.bg_card)
+            .border_1()
+            .border_color(palette.border);
+
+        for (idx, title, subtitle) in sections {
+            let selected = active_section == idx;
+            let st = section_state.clone();
+            sidebar = sidebar.child(
+                v_flex()
+                    .id(gpui::ElementId::named_usize("settings-nav-item", idx))
+                    .w_full()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .gap(px(2.))
+                    .rounded(px(10.))
+                    .cursor_pointer()
+                    .when(selected, |d| d.bg(palette.primary))
+                    .when(!selected, |d| d.hover(|s| s.bg(palette.bg_muted)))
+                    .on_click(move |_, _, cx| {
+                        st.update(cx, |v, cx| {
+                            *v = idx;
+                            cx.notify();
+                        });
+                    })
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if selected {
+                                palette.primary_fg
+                            } else {
+                                palette.fg_primary
+                            })
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(if selected {
+                                with_alpha(palette.primary_fg, 0.72)
+                            } else {
+                                palette.fg_secondary
+                            })
+                            .child(subtitle),
+                    ),
+            );
+        }
+
+        h_flex()
+            .w_full()
+            .max_w(px(1160.))
+            .mx_auto()
+            .flex_1()
+            .items_start()
+            .gap(px(20.))
+            .overflow_hidden()
+            .child(sidebar)
+            .child(
+                v_flex()
+                    .id("settings-scroll")
+                    .flex_1()
+                    .min_w(px(0.))
+                    .h_full()
+                    .pb(px(16.))
+                    .overflow_y_scroll()
+                    .child(active_card),
+            )
+            .into_any_element()
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

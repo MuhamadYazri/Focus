@@ -1,19 +1,65 @@
 use std::time::Duration;
 
+use chrono::Local;
 use gpui::{
-    div, hsla, point, prelude::FluentBuilder as _, px, App, BoxShadow, Entity, InteractiveElement,
+    div, point, prelude::FluentBuilder as _, px, App, BoxShadow, Entity, InteractiveElement,
     IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use gpui_base::{h_flex, input::InputState, spring, v_flex, Input, Spring};
 
 use crate::service::timer::TimerMode;
-use crate::ui::components::{
-    liquid_glass_card, mix_rgb, pill_button, with_scroll_fade_masks, ButtonSize, ButtonVariant,
-};
 use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::model::FocusModel;
-use crate::ui::state::truncate_chars;
-use crate::ui::theme::{rgba_u8, with_alpha, FocusPalette};
+use crate::ui::state::{classify_task_schedule, truncate_chars};
+use crate::ui::theme::{parse_hex_color, with_alpha, FocusPalette};
+
+const SOUNDSCAPE_CARDS: [(&str, &str); 4] = [
+    ("none", "Silent"),
+    ("forest", "Forest"),
+    ("rain", "Rain"),
+    ("waves", "Waves"),
+];
+
+fn format_hours_minutes(total_mins: i32) -> String {
+    let mins = total_mins.max(0);
+    let h = mins / 60;
+    let m = mins % 60;
+    if h == 0 {
+        format!("{m}m")
+    } else if m == 0 {
+        format!("{h}h")
+    } else {
+        format!("{h}h {m}m")
+    }
+}
+
+fn format_editorial_lines(title: Option<&str>, mode: TimerMode) -> Vec<String> {
+    if let Some(raw) = title {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let words: Vec<&str> = trimmed.split_whitespace().collect();
+            if words.len() <= 2 {
+                return vec![truncate_chars(trimmed, 30)];
+            }
+            if words.len() == 3 {
+                return vec![
+                    truncate_chars(&format!("{} {}", words[0], words[1]), 28),
+                    truncate_chars(words[2], 28),
+                ];
+            }
+            let mid = words.len().div_ceil(2);
+            return vec![
+                truncate_chars(&words[..mid].join(" "), 28),
+                truncate_chars(&words[mid..].join(" "), 28),
+            ];
+        }
+    }
+    match mode {
+        TimerMode::Work => vec!["Focus".to_string(), "Session".to_string()],
+        TimerMode::ShortBreak => vec!["Short".to_string(), "Break".to_string()],
+        TimerMode::LongBreak => vec!["Long".to_string(), "Break".to_string()],
+    }
+}
 
 pub fn render_timer_tab(
     model: Entity<FocusModel>,
@@ -29,93 +75,143 @@ pub fn render_timer_tab(
     } else {
         window.viewport_size()
     };
+    let vw: f32 = viewport.width.into();
     let vh: f32 = viewport.height.into();
-    let compact_w = viewport.width < px(960.);
-    let compact_h = vh < 760.0;
-    let pad_x = if compact_w { 24.0_f32 } else { 32.0_f32 };
+    let stacked = vw < 940.0;
+    let rail_w = if vw >= 1240.0 { 400.0_f32 } else { 370.0_f32 };
+
     let mode = m.timer_state.mode;
     let is_running = m.timer_state.is_running;
     let time_left = m.timer_state.time_left;
-    let completed_pomos_cycle = m.timer_state.cycle_count as i32;
+    let total_mode_secs = m.current_mode_total_seconds().max(60);
+    let strict_mode = m.cached_settings.strict_mode;
     let long_break_interval = m.cached_settings.long_break_interval.max(1);
+    let daily_goal_hours = m.cached_settings.daily_goal_hours.max(0.5);
+    let daily_goal_label = if (daily_goal_hours - daily_goal_hours.round()).abs() < 0.05 {
+        format!("{}h", daily_goal_hours.round() as i32)
+    } else {
+        format!("{daily_goal_hours:.1}h")
+    };
+    let current_sound = if SOUNDSCAPE_CARDS
+        .iter()
+        .any(|(id, _)| *id == m.cached_settings.soundscape)
+    {
+        m.cached_settings.soundscape.clone()
+    } else {
+        "none".to_string()
+    };
+    let sound_vol = m.cached_settings.sound_volume.clamp(0.0, 1.0);
+    let sound_vol_pct = (sound_vol * 100.0).round() as i32;
+    let is_sound_active = current_sound != "none";
+    let sound_label = SOUNDSCAPE_CARDS
+        .iter()
+        .find(|(id, _)| *id == current_sound)
+        .map(|(_, label)| *label)
+        .unwrap_or("Silent");
 
-    let active_task_id = m.timer_state.active_task.as_ref().map(|t| t.id.clone());
-    let (active_title, subtitle) = match &m.timer_state.active_task {
-        Some(t) => {
-            let proj_name = t
-                .project_id
-                .as_deref()
-                .and_then(|pid| {
-                    m.cached_projects
-                        .iter()
-                        .find(|p| p.id == pid && !p.is_deleted)
-                })
-                .map(|p| p.name.as_str())
-                .unwrap_or("Task");
-            let meta = format!(
-                "{} · {} of {} pomodoros",
-                proj_name, t.completed_pomos, t.estimated_pomos
-            );
-            (truncate_chars(&t.title, 28), meta)
+    let active_task = m.timer_state.active_task.clone();
+    let active_task_id = active_task.as_ref().map(|t| t.id.clone());
+    let active_project = active_task.as_ref().and_then(|t| {
+        t.project_id.as_deref().and_then(|pid| {
+            m.cached_projects
+                .iter()
+                .find(|p| p.id == pid && !p.is_deleted)
+                .cloned()
+        })
+    });
+
+    // Today's Daily Goal progress from completed sessions
+    let now = Local::now();
+    let today_naive = now.date_naive();
+    let today_iso = now.format("%Y-%m-%d").to_string();
+    let day_short = format!("{},", now.format("%a"));
+    let date_short = now.format("%-d %b").to_string();
+
+    let today_mins: i32 = m
+        .cached_sessions
+        .iter()
+        .filter(|s| s.date_str == today_iso)
+        .map(|s| s.duration)
+        .sum();
+    let daily_goal_mins = (daily_goal_hours * 60.0).round().max(30.0) as i32;
+    let daily_goal_pct = ((today_mins as f32 / daily_goal_mins as f32) * 100.0)
+        .round()
+        .clamp(0.0, 100.0) as i32;
+
+    // Cycle drum numbers
+    let total_cycles = active_task
+        .as_ref()
+        .map(|t| t.estimated_pomos.max(1))
+        .unwrap_or(long_break_interval);
+    let current_cycle = active_task
+        .as_ref()
+        .map(|t| t.completed_pomos.max(0))
+        .unwrap_or_else(|| ((m.timer_state.cycle_count as i32 - 1).rem_euclid(total_cycles)) + 1);
+    let prev_cycle = if active_task.is_some() {
+        if current_cycle > 0 {
+            current_cycle - 1
+        } else {
+            total_cycles
         }
-        None => {
-            let title = match mode {
-                TimerMode::Work => "Focus".to_string(),
-                TimerMode::ShortBreak => "Short break".to_string(),
-                TimerMode::LongBreak => "Long break".to_string(),
-            };
-            let cycle_num = completed_pomos_cycle.clamp(1, long_break_interval);
-            let meta = match mode {
-                TimerMode::Work => {
-                    format!(
-                        "Free focus · {} of {} pomodoros",
-                        cycle_num, long_break_interval
-                    )
-                }
-                TimerMode::ShortBreak | TimerMode::LongBreak => {
-                    format!("Cycle {} of {} completed", cycle_num, long_break_interval)
-                }
-            };
-            (title, meta)
+    } else if current_cycle > 1 {
+        current_cycle - 1
+    } else {
+        total_cycles
+    };
+    let next_cycle = if active_task.is_some() {
+        if current_cycle < total_cycles {
+            current_cycle + 1
+        } else {
+            0
         }
+    } else if current_cycle < total_cycles {
+        current_cycle + 1
+    } else {
+        1
     };
 
-    let hold_sub: Option<(String, String, String)> =
-        m.timer_subtask_hold
-            .as_ref()
-            .and_then(|(htid, hsid, htitle, hat)| {
-                if hat.elapsed() < Duration::from_secs(3)
-                    && active_task_id.as_deref() == Some(htid.as_str())
-                {
-                    Some((htid.clone(), hsid.clone(), htitle.clone()))
-                } else {
-                    None
-                }
-            });
+    // Up Next queue: today's pending tasks first, then remaining incomplete tasks
+    let mut in_today = Vec::new();
+    let mut others = Vec::new();
+    for t in m.cached_tasks.iter() {
+        if t.is_deleted || t.completed {
+            continue;
+        }
+        if active_task_id.as_deref() == Some(t.id.as_str()) {
+            continue;
+        }
+        let (is_today, _) = classify_task_schedule(t, today_naive);
+        if is_today {
+            in_today.push(t.clone());
+        } else {
+            others.push(t.clone());
+        }
+    }
+    let today_queue_count = in_today.len();
+    let mut up_next = in_today;
+    up_next.extend(others);
+    up_next.truncate(3);
 
-    // (task_id, sub_id, raw_title, is_checked)
-    let live_subtask_pill: Option<(String, String, String, bool)> =
-        active_subtasks.and_then(|(tid, subs)| {
-            if subs.is_empty() {
-                return None;
-            }
-            if let Some((htid, hsid, htitle)) = &hold_sub {
-                if *htid == tid && subs.iter().any(|s| s.id == *hsid && s.completed) {
-                    return Some((tid, hsid.clone(), htitle.clone(), true));
-                }
-            }
-            subs.iter()
-                .find(|s| !s.completed)
-                .map(|s| (tid, s.id.clone(), s.title.clone(), false))
-        });
+    let project_lookup: Vec<(String, String, String)> = m
+        .cached_projects
+        .iter()
+        .filter(|p| !p.is_deleted)
+        .map(|p| (p.id.clone(), p.name.clone(), p.color.clone()))
+        .collect();
+
+    let editorial_lines =
+        format_editorial_lines(active_task.as_ref().map(|t| t.title.as_str()), mode);
+    let duration_label = active_task
+        .as_ref()
+        .and_then(|t| t.duration_minutes)
+        .map(|mins| format!("{mins}m focus"))
+        .unwrap_or_else(|| format!("{}m focus", (total_mode_secs / 60).max(1)));
 
     let menu_open = m.timer_task_menu_open;
-    let combobox_opened_at = m.combobox_opened_at;
     let combobox_hovered_idx = m.combobox_hovered_idx;
-    let active_task_swapped_at = m.active_task_swapped_at;
 
+    // Rolling digit wheel springs
     let total_secs = time_left as i32;
-
     let min_tens_target = (total_secs / 600) as f32;
     let min_ones_target = (total_secs / 60) as f32;
     let sec_tens_target = (total_secs / 10) as f32;
@@ -163,31 +259,6 @@ pub fn render_timer_tab(
         window.request_animation_frame();
     }
 
-    let model_menu_toggle = model.clone();
-    let model_no_task = model.clone();
-    let model_reset = model.clone();
-    let model_play = model.clone();
-    let model_skip = model.clone();
-
-    let primary_label = if is_running {
-        "Pause"
-    } else if mode == TimerMode::Work {
-        "Start"
-    } else {
-        "Start break"
-    };
-
-    let min_fsize = ((vh - 240.0) * 0.44).clamp(132.0, 232.0).round();
-    let sec_fsize = (min_fsize * 0.948).clamp(124.0, 220.0).round();
-    let min_crop_mb = -(min_fsize * 0.24);
-
-    let warm_key = (min_fsize as u32, sec_fsize as u32);
-    let glyph_warm_state = window.use_keyed_state("timer-glyph-warm-key", cx, |_, _| (0u32, 0u32));
-    let need_glyph_warm = *glyph_warm_state.read(cx) != warm_key;
-    if need_glyph_warm {
-        glyph_warm_state.update(cx, |k, _| *k = warm_key);
-    }
-
     let drop_target = if menu_open { 1.0_f32 } else { 0.0_f32 };
     let drop_t = spring(
         "timer-combobox-open",
@@ -201,13 +272,1241 @@ pub fn render_timer_tab(
     }
     let show_popup = menu_open || drop_t > 0.01;
 
+    // Scale clock digits cleanly to viewport height (matches Tauri clamp(92px, 13.5vh, 174px))
+    let digit_fsize = (vh * 0.165).clamp(96.0, 172.0).round();
+    let digit_col_w = (digit_fsize * 0.64).round();
+    let min_tier_h = (digit_fsize * 0.72).round();
+    let sec_tier_h = (digit_fsize * 1.02).round();
+
+    let warm_key = (digit_fsize as u32, 0u32);
+    let glyph_warm_state = window.use_keyed_state("timer-glyph-warm-key", cx, |_, _| (0u32, 0u32));
+    let need_glyph_warm = *glyph_warm_state.read(cx) != warm_key;
+    if need_glyph_warm {
+        glyph_warm_state.update(cx, |k, _| *k = warm_key);
+    }
+
+    // ── LEFT HERO STAGE ────────────────────────────────────────────────────────
+    let mut mode_bar = h_flex()
+        .items_center()
+        .gap(px(2.))
+        .p(px(4.))
+        .rounded_full()
+        .bg(palette.bg_card)
+        .border_1()
+        .border_color(palette.border);
+
+    for (m_val, label, eid) in [
+        (TimerMode::Work, "Focus", "timer-mode-work"),
+        (TimerMode::ShortBreak, "Short", "timer-mode-short"),
+        (TimerMode::LongBreak, "Long", "timer-mode-long"),
+    ] {
+        let selected = mode == m_val;
+        let m_click = model.clone();
+        mode_bar = mode_bar.child(
+            div()
+                .id(eid)
+                .min_w(px(68.))
+                .h(px(30.))
+                .px(px(14.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .cursor_pointer()
+                .when(selected, |d| {
+                    d.bg(palette.primary).text_color(palette.primary_fg)
+                })
+                .when(!selected, |d| {
+                    d.text_color(palette.fg_secondary)
+                        .hover(|s| s.text_color(palette.fg_primary))
+                })
+                .on_click(move |_, _, cx| {
+                    m_click.update(cx, |m, cx| m.switch_mode(m_val, cx));
+                })
+                .child(label),
+        );
+    }
+
+    let m_strict = model.clone();
+    let strict_btn = h_flex()
+        .id("timer-strict-toggle")
+        .h(px(36.))
+        .px(px(14.))
+        .gap(px(8.))
+        .items_center()
+        .rounded_full()
+        .border_1()
+        .cursor_pointer()
+        .text_size(px(13.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .when(strict_mode, |d| {
+            d.bg(palette.primary)
+                .border_color(palette.primary)
+                .text_color(palette.primary_fg)
+        })
+        .when(!strict_mode, |d| {
+            d.bg(palette.bg_card)
+                .border_color(palette.border)
+                .text_color(palette.fg_secondary)
+                .hover(|s| s.text_color(palette.fg_primary))
+        })
+        .on_click(move |_, _, cx| {
+            m_strict.update(cx, |m, cx| {
+                let next = !m.cached_settings.strict_mode;
+                m.apply_settings_change(false, true, move |s| s.strict_mode = next, cx);
+            });
+        })
+        .child(lucide_icon(
+            if strict_mode {
+                LucideIcon::Lock
+            } else {
+                LucideIcon::LockOpen
+            },
+            14.0,
+            if strict_mode {
+                palette.primary_fg
+            } else {
+                palette.fg_secondary
+            },
+        ))
+        .child(if strict_mode {
+            "Strict: On"
+        } else {
+            "Strict: Off"
+        });
+
+    let top_strip = h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(px(12.))
+        .child(mode_bar)
+        .child(strict_btn);
+
+    // Stacked Clash Display Filmstrip Clock
+    let clock_min_color = palette.minutes_stone;
+    let clock_sec_color = palette.fg_primary;
+
+    let clock_stack = v_flex()
+        .flex_shrink_0()
+        .child(div().w_full().h(px(1.)).bg(palette.border))
+        // Tier 1: Minutes (bottom ~28% cropped into hairline)
+        .child(
+            div()
+                .relative()
+                .h(px(min_tier_h))
+                .pr(px(34.))
+                .overflow_hidden()
+                .flex()
+                .items_start()
+                .child(
+                    h_flex()
+                        .h(px(digit_fsize))
+                        .items_start()
+                        .font_family("Clash Display")
+                        .child(render_rolling_digit(
+                            min_tens_pos,
+                            min_tens_vel,
+                            10,
+                            digit_fsize,
+                            digit_col_w,
+                            clock_min_color,
+                            false,
+                            false,
+                            -(digit_fsize * 0.04),
+                        ))
+                        .child(
+                            div().ml(px(-(digit_fsize * 0.08))).h_full().child(
+                                render_rolling_digit(
+                                    min_ones_pos,
+                                    min_ones_vel,
+                                    10,
+                                    digit_fsize,
+                                    digit_col_w,
+                                    clock_min_color,
+                                    false,
+                                    false,
+                                    -(digit_fsize * 0.04),
+                                ),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(10.))
+                        .right(px(0.))
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(clock_min_color)
+                        .child("min"),
+                ),
+        )
+        .child(div().w_full().h(px(1.)).bg(palette.border))
+        // Tier 2: Seconds (full height)
+        .child(
+            div()
+                .relative()
+                .h(px(sec_tier_h))
+                .pr(px(34.))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .child(
+                    h_flex()
+                        .h(px(digit_fsize))
+                        .items_center()
+                        .font_family("Clash Display")
+                        .child(render_rolling_digit(
+                            sec_tens_pos,
+                            sec_tens_vel,
+                            6,
+                            digit_fsize,
+                            digit_col_w,
+                            clock_sec_color,
+                            false,
+                            false,
+                            0.0,
+                        ))
+                        .child(
+                            div().ml(px(-(digit_fsize * 0.08))).h_full().child(
+                                render_rolling_digit(
+                                    sec_ones_pos,
+                                    sec_ones_vel,
+                                    10,
+                                    digit_fsize,
+                                    digit_col_w,
+                                    clock_sec_color,
+                                    false,
+                                    false,
+                                    0.0,
+                                ),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(12.))
+                        .right(px(0.))
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(clock_sec_color)
+                        .child("sec"),
+                ),
+        )
+        .child(div().w_full().h(px(1.)).bg(palette.border));
+
+    // Date & Vertical Pomodoro Cycle Drum
+    let cycle_drum = v_flex()
+        .flex_1()
+        .justify_between()
+        .py(px(4.))
+        .child(
+            v_flex()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.fg_secondary)
+                        .child(day_short),
+                )
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(palette.fg_primary)
+                        .child(date_short),
+                ),
+        )
+        .child(
+            v_flex()
+                .items_start()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(24.))
+                        .line_height(px(26.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(with_alpha(palette.fg_primary, 0.18))
+                        .child(format!("{:02}", prev_cycle)),
+                )
+                .child(
+                    h_flex()
+                        .items_end()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_size(px(42.))
+                                .line_height(px(44.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(palette.fg_primary)
+                                .child(format!("{:02}", current_cycle)),
+                        )
+                        .child(
+                            div()
+                                .pb(px(6.))
+                                .text_size(px(13.))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(palette.fg_secondary)
+                                .child(format!("/{:02}", total_cycles)),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(24.))
+                        .line_height(px(26.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(with_alpha(palette.fg_primary, 0.18))
+                        .child(format!("{:02}", next_cycle)),
+                ),
+        );
+
+    let clock_row = h_flex()
+        .w_full()
+        .items_stretch()
+        .gap(px(32.))
+        .child(clock_stack)
+        .child(cycle_drum);
+
+    // Editorial Task Title Block
+    let title_fsize = (vh * 0.042).clamp(28.0, 40.0).round();
+    let mut title_block = v_flex().gap(px(4.));
+    for line in editorial_lines {
+        title_block = title_block.child(
+            div()
+                .text_size(px(title_fsize))
+                .line_height(px(title_fsize * 1.12))
+                .font_weight(gpui::FontWeight::NORMAL)
+                .text_color(palette.fg_primary)
+                .child(line),
+        );
+    }
+
+    let mut meta_row = h_flex()
+        .mt(px(4.))
+        .items_center()
+        .gap(px(8.))
+        .text_size(px(13.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(palette.fg_secondary);
+
+    if let Some(ref proj) = active_project {
+        meta_row = meta_row
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .w(px(8.))
+                            .h(px(8.))
+                            .rounded_full()
+                            .bg(parse_hex_color(&proj.color)),
+                    )
+                    .child(proj.name.clone()),
+            )
+            .child("·");
+    }
+    meta_row = meta_row.child(duration_label);
+    if let Some(ref task) = active_task {
+        meta_row = meta_row
+            .child("·")
+            .child(format!("{}/{} pomos", task.completed_pomos, task.estimated_pomos));
+    }
+    title_block = title_block.child(meta_row);
+
+    // Left-Aligned Architectural Transport Dock
+    let model_play = model.clone();
+    let model_reset = model.clone();
+    let model_skip = model.clone();
+
+    let primary_label = if is_running {
+        "Pause"
+    } else if mode == TimerMode::Work {
+        "Start Focus"
+    } else {
+        "Start Break"
+    };
+
+    let transport_dock = v_flex()
+        .gap(px(10.))
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    h_flex()
+                        .id("timer-primary-play")
+                        .h(px(48.))
+                        .min_w(px(160.))
+                        .px(px(24.))
+                        .gap(px(10.))
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(palette.primary)
+                        .text_color(palette.primary_fg)
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(palette.primary_hover))
+                        .active(|s| s.opacity(0.86))
+                        .on_click(move |_, _, cx| {
+                            model_play.update(cx, |m, cx| m.toggle_timer(cx));
+                        })
+                        .child(lucide_icon(
+                            if is_running {
+                                LucideIcon::Pause
+                            } else {
+                                LucideIcon::Play
+                            },
+                            15.0,
+                            palette.primary_fg,
+                        ))
+                        .child(primary_label),
+                )
+                .child(
+                    div()
+                        .id("timer-btn-restart")
+                        .h(px(44.))
+                        .px(px(20.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(palette.border)
+                        .bg(palette.bg_card)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.fg_secondary)
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(palette.fg_primary))
+                        .active(|s| s.opacity(0.8))
+                        .on_click(move |_, _, cx| {
+                            model_reset.update(cx, |m, cx| m.restart_timer(cx));
+                        })
+                        .child("Restart"),
+                )
+                .child(
+                    div()
+                        .id("timer-btn-skip")
+                        .h(px(44.))
+                        .px(px(20.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(palette.border)
+                        .bg(palette.bg_card)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.fg_secondary)
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(palette.fg_primary))
+                        .active(|s| s.opacity(0.8))
+                        .on_click(move |_, _, cx| {
+                            model_skip.update(cx, |m, cx| m.skip_timer(cx));
+                        })
+                        .child("Skip"),
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(palette.fg_secondary)
+                .child("Space Start / Pause · R Restart · Ctrl+M Mini Island"),
+        );
+
+    let left_stage = v_flex()
+        .flex_1()
+        .min_w(px(0.))
+        .justify_between()
+        .gap(px(24.))
+        .child(top_strip)
+        .child(clock_row)
+        .child(title_block)
+        .child(transport_dock);
+
+    // ── RIGHT COMPANION RAIL ───────────────────────────────────────────────────
+    // Card 1: Unified Daily Goal + Current Focus & Live Subtasks
+    let model_menu_toggle = model.clone();
+    let combobox_focus = combobox_search.clone();
+    let mut focus_card_body = v_flex()
+        .gap(px(12.))
+        // Daily Goal section
+        .child(
+            v_flex()
+                .gap(px(6.))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(palette.fg_secondary)
+                                .child("Daily goal"),
+                        )
+                        .child(
+                            div()
+                                .h(px(24.))
+                                .px(px(8.))
+                                .rounded(px(6.))
+                                .bg(palette.bg_muted)
+                                .flex()
+                                .items_center()
+                                .text_size(px(12.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(palette.fg_primary)
+                                .child(format!("{daily_goal_pct}%")),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .items_end()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_size(px(28.))
+                                .line_height(px(30.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(palette.fg_primary)
+                                .child(format_hours_minutes(today_mins)),
+                        )
+                        .child(
+                            div()
+                                .pb(px(3.))
+                                .text_size(px(14.))
+                                .text_color(palette.fg_secondary)
+                                .child(format!("/ {daily_goal_label}")),
+                        ),
+                )
+                .child(
+                    div()
+                        .mt(px(4.))
+                        .w_full()
+                        .h(px(8.))
+                        .rounded_full()
+                        .bg(palette.bg_muted)
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative((daily_goal_pct as f32 / 100.0).clamp(0.0, 1.0)))
+                                .rounded_full()
+                                .bg(palette.fg_primary),
+                        ),
+                ),
+        )
+        .child(div().w_full().h(px(1.)).bg(palette.border))
+        // Current Focus header + Switch button
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.fg_secondary)
+                        .child("Current focus"),
+                )
+                .child(
+                    div()
+                        .id("timer-switch-task-btn")
+                        .h(px(28.))
+                        .px(px(10.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(palette.border)
+                        .bg(palette.bg_background)
+                        .flex()
+                        .items_center()
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.fg_secondary)
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(palette.fg_primary))
+                        .on_click(move |_, win, cx| {
+                            let will_open = !model_menu_toggle.read(cx).timer_task_menu_open;
+                            model_menu_toggle.update(cx, |m, cx| {
+                                m.set_timer_task_menu_open(will_open, cx);
+                            });
+                            if will_open {
+                                combobox_focus.update(cx, |s, cx| {
+                                    s.set_value("", win, cx);
+                                    s.focus(win, cx);
+                                });
+                            }
+                        })
+                        .child(if active_task.is_some() {
+                            "Switch"
+                        } else {
+                            "Pick task"
+                        }),
+                ),
+        );
+
+    if let Some(ref task) = active_task {
+        let mut chips = h_flex()
+            .items_center()
+            .gap(px(8.))
+            .text_size(px(12.))
+            .text_color(palette.fg_secondary);
+
+        if let Some(ref proj) = active_project {
+            chips = chips.child(
+                h_flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .py(px(2.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(palette.border)
+                    .bg(palette.bg_background)
+                    .text_color(palette.fg_primary)
+                    .child(
+                        div()
+                            .w(px(7.))
+                            .h(px(7.))
+                            .rounded_full()
+                            .bg(parse_hex_color(&proj.color)),
+                    )
+                    .child(proj.name.clone()),
+            );
+        }
+        chips = chips.child(format!(
+            "{}/{} pomos",
+            task.completed_pomos, task.estimated_pomos
+        ));
+        if let Some(dm) = task.duration_minutes {
+            chips = chips.child(format!("· {dm}m"));
+        }
+
+        let mut subs_col = v_flex().gap(px(4.));
+        if let Some((ref tid, ref subs)) = active_subtasks {
+            if !subs.is_empty() {
+                let done_count = subs.iter().filter(|s| s.completed).count();
+                chips = chips.child(format!("· Subtasks {}/{}", done_count, subs.len()));
+                for sub in subs.iter().take(4) {
+                    let m_sub = model.clone();
+                    let tid_c = tid.clone();
+                    let sid_c = sub.id.clone();
+                    let checked = sub.completed;
+                    subs_col = subs_col.child(
+                        h_flex()
+                            .id(SharedString::from(format!("timer-sub-{}", sub.id)))
+                            .w_full()
+                            .px(px(8.))
+                            .py(px(5.))
+                            .gap(px(10.))
+                            .items_center()
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(palette.bg_background))
+                            .on_click(move |_, _, cx| {
+                                m_sub.update(cx, |m, cx| m.toggle_subtask(&tid_c, &sid_c, cx));
+                            })
+                            .child(
+                                div()
+                                    .w(px(16.))
+                                    .h(px(16.))
+                                    .rounded(px(5.))
+                                    .border_1()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .when(checked, |d| {
+                                        d.bg(palette.primary)
+                                            .border_color(palette.primary)
+                                            .child(lucide_icon(
+                                                LucideIcon::Check,
+                                                10.0,
+                                                palette.primary_fg,
+                                            ))
+                                    })
+                                    .when(!checked, |d| {
+                                        d.bg(palette.bg_background).border_color(palette.border)
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .text_size(px(13.))
+                                    .when(checked, |d| {
+                                        d.text_color(palette.fg_muted).line_through()
+                                    })
+                                    .when(!checked, |d| d.text_color(palette.fg_primary))
+                                    .child(truncate_chars(&sub.title, 34)),
+                            ),
+                    );
+                }
+            }
+        }
+
+        focus_card_body = focus_card_body
+            .child(
+                v_flex()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.fg_primary)
+                            .child(truncate_chars(&task.title, 36)),
+                    )
+                    .child(chips),
+            )
+            .when(
+                active_subtasks.as_ref().is_some_and(|(_, s)| !s.is_empty()),
+                |card| card.child(subs_col),
+            );
+    } else {
+        focus_card_body = focus_card_body.child(
+            div()
+                .text_size(px(13.))
+                .text_color(palette.fg_secondary)
+                .child("Free focus session — pick a task to track pomos and subtasks."),
+        );
+    }
+
+    let card_1 = div()
+        .relative()
+        .w_full()
+        .p(px(18.))
+        .rounded(px(16.))
+        .border_1()
+        .border_color(palette.border)
+        .bg(palette.bg_card)
+        .child(focus_card_body);
+
+    // Card 2: Up Next Queue
+    let mut up_next_list = v_flex().gap(px(8.));
+    if up_next.is_empty() {
+        up_next_list = up_next_list.child(
+            div()
+                .w_full()
+                .py(px(16.))
+                .rounded(px(12.))
+                .border_1()
+                .border_color(palette.border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(palette.fg_secondary)
+                .child("All queued tasks are done"),
+        );
+    } else {
+        for task in up_next {
+            let proj_info = task.project_id.as_deref().and_then(|pid| {
+                project_lookup
+                    .iter()
+                    .find(|(id, _, _)| id == pid)
+                    .map(|(_, name, color)| (name.as_str(), parse_hex_color(color)))
+            });
+            let dot_color = proj_info
+                .map(|(_, c)| c)
+                .unwrap_or(palette.fg_muted);
+            let meta_str = match proj_info {
+                Some((pname, _)) => format!(
+                    "{pname} · {}/{} pomos",
+                    task.completed_pomos, task.estimated_pomos
+                ),
+                None => format!("{}/{} pomos", task.completed_pomos, task.estimated_pomos),
+            };
+            let m_sel = model.clone();
+            let task_clone = task.clone();
+            up_next_list = up_next_list.child(
+                h_flex()
+                    .id(SharedString::from(format!("timer-upnext-{}", task.id)))
+                    .w_full()
+                    .px(px(12.))
+                    .py(px(9.))
+                    .gap(px(10.))
+                    .items_center()
+                    .justify_between()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(palette.border)
+                    .bg(palette.bg_background)
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(with_alpha(palette.fg_primary, 0.3)))
+                    .on_click(move |_, _, cx| {
+                        let t = task_clone.clone();
+                        m_sel.update(cx, |m, cx| m.select_active_task(Some(t), cx));
+                    })
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .items_center()
+                            .gap(px(10.))
+                            .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(dot_color))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(palette.fg_primary)
+                                            .child(truncate_chars(&task.title, 28)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(palette.fg_secondary)
+                                            .child(meta_str),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(28.))
+                            .h(px(28.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(palette.border)
+                            .bg(palette.bg_card)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(lucide_icon(LucideIcon::Play, 11.0, palette.fg_secondary)),
+                    ),
+            );
+        }
+    }
+
+    let card_2 = v_flex()
+        .w_full()
+        .p(px(18.))
+        .gap(px(10.))
+        .rounded(px(16.))
+        .border_1()
+        .border_color(palette.border)
+        .bg(palette.bg_card)
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.fg_primary)
+                        .child("Up next"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(palette.fg_secondary)
+                        .child(format!("Today · {today_queue_count}")),
+                ),
+        )
+        .child(up_next_list);
+
+    // Card 3: Ambient Soundscape
+    let mut sound_grid = h_flex().w_full().gap(px(6.));
+    for (sid, slabel) in SOUNDSCAPE_CARDS {
+        let active = current_sound == sid;
+        let m_snd = model.clone();
+        sound_grid = sound_grid.child(
+            div()
+                .id(SharedString::from(format!("timer-snd-{sid}")))
+                .flex_1()
+                .h(px(34.))
+                .rounded(px(10.))
+                .border_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .cursor_pointer()
+                .when(active, |d| {
+                    d.bg(palette.primary)
+                        .border_color(palette.primary)
+                        .text_color(palette.primary_fg)
+                })
+                .when(!active, |d| {
+                    d.bg(palette.bg_background)
+                        .border_color(palette.border)
+                        .text_color(palette.fg_secondary)
+                        .hover(|s| s.text_color(palette.fg_primary))
+                })
+                .on_click(move |_, _, cx| {
+                    let snd = sid.to_string();
+                    m_snd.update(cx, |m, cx| {
+                        let vol = m.cached_settings.sound_volume;
+                        if snd == "none" {
+                            m.audio_engine.stop();
+                        } else {
+                            m.audio_engine.play(&snd, vol);
+                        }
+                        m.apply_settings_change(
+                            false,
+                            true,
+                            move |s| s.soundscape = snd.clone(),
+                            cx,
+                        );
+                    });
+                })
+                .child(slabel),
+        );
+    }
+
+    let mut vol_bar = h_flex().flex_1().h(px(16.)).items_center().gap(px(4.));
+    for seg_idx in 1..=10 {
+        let target_vol = (seg_idx as f32) * 0.1;
+        let filled = sound_vol + 0.01 >= target_vol;
+        let seg_bg = if filled {
+            palette.primary
+        } else {
+            palette.bg_muted
+        };
+        let m_vol = model.clone();
+        vol_bar = vol_bar.child(
+            div()
+                .id(gpui::ElementId::named_usize("timer-vol-seg", seg_idx))
+                .flex_1()
+                .h(px(6.))
+                .rounded_full()
+                .bg(seg_bg)
+                .when(is_sound_active, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.opacity(0.84))
+                        .on_click(move |_, _, cx| {
+                            m_vol.update(cx, |m, cx| {
+                                m.audio_engine.refresh_playing_volume(target_vol);
+                                m.apply_settings_change(
+                                    false,
+                                    true,
+                                    move |s| s.sound_volume = target_vol,
+                                    cx,
+                                );
+                            });
+                        })
+                }),
+        );
+    }
+
+    let card_3 = v_flex()
+        .w_full()
+        .p(px(18.))
+        .gap(px(10.))
+        .rounded(px(16.))
+        .border_1()
+        .border_color(palette.border)
+        .bg(palette.bg_card)
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.fg_secondary)
+                        .child("Ambient soundscape"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(palette.fg_secondary)
+                        .child(if is_sound_active {
+                            format!("{sound_label} · {sound_vol_pct}%")
+                        } else {
+                            "Silent".to_string()
+                        }),
+                ),
+        )
+        .child(sound_grid)
+        .child(
+            h_flex()
+                .mt(px(2.))
+                .items_center()
+                .gap(px(10.))
+                .when(!is_sound_active, |d| d.opacity(0.4))
+                .child(lucide_icon(
+                    if is_sound_active {
+                        LucideIcon::Volume2
+                    } else {
+                        LucideIcon::VolumeX
+                    },
+                    15.0,
+                    palette.fg_secondary,
+                ))
+                .child(vol_bar)
+                .child(
+                    div()
+                        .w(px(34.))
+                        .text_size(px(12.))
+                        .text_color(palette.fg_secondary)
+                        .child(format!("{sound_vol_pct}%")),
+                ),
+        );
+
+    let right_rail = v_flex()
+        .when(!stacked, |d| d.w(px(rail_w)).flex_shrink_0())
+        .when(stacked, |d| d.w_full())
+        .gap(px(12.))
+        .child(card_1)
+        .child(card_2)
+        .child(card_3);
+
+    // Searchable Task Picker Popup (anchored cleanly near Right Rail Card 1)
+    let popup_overlay = if show_popup {
+        let query = combobox_search.read(cx).value().trim().to_lowercase();
+        let candidates = model.update(cx, |m, _| m.get_or_build_combobox_candidates(palette.is_dark));
+        let filtered: Vec<_> = candidates
+            .iter()
+            .filter(|c| {
+                query.is_empty()
+                    || c.title_lower.contains(&query)
+                    || c.proj_name_lower.contains(&query)
+            })
+            .take(24)
+            .cloned()
+            .collect();
+
+        let m_backdrop = model.clone();
+        let m_free = model.clone();
+        let search_clear = combobox_search.clone();
+        let query_empty = query.is_empty();
+
+        let mut rows = v_flex()
+            .id("timer-picker-rows")
+            .max_h(px(240.))
+            .overflow_y_scroll()
+            .gap(px(2.))
+            .child(
+                h_flex()
+                    .id("timer-picker-free")
+                    .w_full()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .items_center()
+                    .justify_between()
+                    .cursor_pointer()
+                    .when(active_task_id.is_none(), |d| d.bg(palette.bg_muted))
+                    .hover(|s| s.bg(palette.bg_background))
+                    .on_click(move |_, _, cx| {
+                        m_free.update(cx, |m, cx| {
+                            m.select_active_task(None, cx);
+                            m.set_timer_task_menu_open(false, cx);
+                        });
+                    })
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(palette.fg_primary)
+                            .child("No task (free focus)"),
+                    )
+                    .when(active_task_id.is_none(), |d| {
+                        d.child(lucide_icon(LucideIcon::Check, 13.0, palette.fg_primary))
+                    }),
+            );
+
+        if filtered.is_empty() {
+            rows = rows.child(
+                div()
+                    .py(px(20.))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(13.))
+                    .text_color(palette.fg_secondary)
+                    .child("No matching tasks"),
+            );
+        } else {
+            for (idx, cand) in filtered.into_iter().enumerate() {
+                let selected = active_task_id.as_deref() == Some(cand.id.as_str());
+                let hovered = combobox_hovered_idx == idx;
+                let m_pick = model.clone();
+                let cand_id = cand.id.clone();
+                let right_meta = cand
+                    .dur_label
+                    .clone()
+                    .unwrap_or_else(|| SharedString::new_static(""));
+                rows = rows.child(
+                    h_flex()
+                        .id(cand.drop_id.clone())
+                        .w_full()
+                        .px(px(10.))
+                        .py(px(8.))
+                        .gap(px(8.))
+                        .rounded(px(8.))
+                        .items_center()
+                        .justify_between()
+                        .cursor_pointer()
+                        .when(selected || hovered, |d| d.bg(palette.bg_muted))
+                        .hover(|s| s.bg(palette.bg_background))
+                        .on_click(move |_, _, cx| {
+                            let id_str = cand_id.clone();
+                            m_pick.update(cx, |m, cx| {
+                                let found = m
+                                    .cached_tasks
+                                    .iter()
+                                    .find(|t| t.id == id_str && !t.is_deleted)
+                                    .cloned();
+                                if let Some(t) = found {
+                                    m.select_active_task(Some(t), cx);
+                                }
+                                m.set_timer_task_menu_open(false, cx);
+                            });
+                        })
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .w(px(8.))
+                                        .h(px(8.))
+                                        .rounded_full()
+                                        .bg(cand.dot_color),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(palette.fg_primary)
+                                        .child(cand.display_title.clone()),
+                                ),
+                        )
+                        .when(!right_meta.is_empty(), |row| {
+                            row.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(palette.fg_secondary)
+                                    .child(right_meta),
+                            )
+                        }),
+                );
+            }
+        }
+
+        Some(
+            div()
+                .id("timer-picker-backdrop")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_start()
+                .justify_end()
+                .pt(px(180.))
+                .pr(px(36.))
+                .on_click(move |_, _, cx| {
+                    m_backdrop.update(cx, |m, cx| m.set_timer_task_menu_open(false, cx));
+                })
+                .child(
+                    v_flex()
+                        .id("timer-picker-popup")
+                        .w(px(340.))
+                        .p(px(10.))
+                        .gap(px(8.))
+                        .rounded(px(16.))
+                        .border_1()
+                        .border_color(palette.border)
+                        .bg(palette.bg_card)
+                        .opacity(drop_t.clamp(0.0, 1.0))
+                        .shadow(vec![BoxShadow {
+                            color: with_alpha(
+                                gpui::black(),
+                                if palette.is_dark { 0.45 } else { 0.14 },
+                            ),
+                            offset: point(px(0.), px(12.)),
+                            blur_radius: px(28.),
+                            spread_radius: px(0.),
+                            inset: false,
+                        }])
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(
+                            h_flex()
+                                .h(px(36.))
+                                .px(px(10.))
+                                .gap(px(8.))
+                                .items_center()
+                                .rounded(px(10.))
+                                .border_1()
+                                .border_color(palette.border)
+                                .bg(palette.bg_background)
+                                .child(lucide_icon(LucideIcon::Search, 14.0, palette.fg_muted))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .text_size(px(13.))
+                                        .text_color(palette.fg_primary)
+                                        .child(Input::new(combobox_search)),
+                                )
+                                .when(!query_empty, |bar| {
+                                    bar.child(
+                                        div()
+                                            .id("timer-picker-clear")
+                                            .cursor_pointer()
+                                            .on_click(move |_, win, cx| {
+                                                search_clear.update(cx, |s, cx| {
+                                                    s.set_value("", win, cx);
+                                                });
+                                            })
+                                            .child(lucide_icon(
+                                                LucideIcon::X,
+                                                12.0,
+                                                palette.fg_muted,
+                                            )),
+                                    )
+                                }),
+                        )
+                        .child(rows),
+                ),
+        )
+    } else {
+        None
+    };
+
+    let studio_container = if stacked {
+        v_flex()
+            .w_full()
+            .max_w(px(1180.))
+            .mx_auto()
+            .gap(px(24.))
+            .child(left_stage)
+            .child(right_rail)
+    } else {
+        h_flex()
+            .w_full()
+            .max_w(px(1180.))
+            .mx_auto()
+            .my_auto()
+            .items_stretch()
+            .gap(px(44.))
+            .child(left_stage)
+            .child(right_rail)
+    };
+
     v_flex()
+        .id("timer-studio-root")
+        .relative()
         .w_full()
         .flex_1()
-        .relative()
+        .overflow_y_scroll()
+        .px(px(32.))
+        .py(px(24.))
         .when(need_glyph_warm, |root| {
-            // Pre-rasterize all 0-9 glyphs into GPUI's glyph atlas on frame 1 so the first
-            // 10 seconds of countdown never suffer 20-49ms glyph-upload stalls.
             let faint = with_alpha(palette.fg_primary, 0.004);
             root.child(
                 div()
@@ -217,897 +1516,15 @@ pub fn render_timer_tab(
                     .w(px(2.))
                     .h(px(2.))
                     .overflow_hidden()
-                    .child(
-                        div()
-                            .text_size(px(min_fsize))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(faint)
-                            .child("0123456789"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(sec_fsize))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(faint)
-                            .child("0123456789"),
-                    ),
+                    .font_family("Clash Display")
+                    .text_size(px(digit_fsize))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(faint)
+                    .child("0123456789"),
             )
         })
-        // 1. Left-aligned Task Selector Header
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .px(px(pad_x))
-                .pt(px(if vh < 680.0 {
-                    14.
-                } else if compact_h {
-                    18.
-                } else {
-                    24.
-                }))
-                .pb(px(if vh < 680.0 {
-                    10.
-                } else if compact_h {
-                    12.
-                } else {
-                    18.
-                }))
-                .child(
-                    v_flex()
-                        .max_w_full()
-                        .items_start()
-                        .gap(px(4.))
-                        .child({
-                            let swap_elapsed = active_task_swapped_at
-                                .map(|t| t.elapsed().as_secs_f32())
-                                .unwrap_or(1.0);
-                            let raw_swap = (swap_elapsed / 0.34).clamp(0.0, 1.0);
-                            if raw_swap < 1.0 {
-                                window.request_animation_frame();
-                            }
-                            let swap_t = 1.0 - (1.0 - raw_swap).powi(3);
-                            let search_ent_open = combobox_search.clone();
-                            let sel_hov_state =
-                                window.use_keyed_state("timer-task-sel-hov-st", cx, |_, _| false);
-                            let is_sel_hov = *sel_hov_state.read(cx);
-                            let sel_hov_t = spring(
-                                "timer-task-sel-hov-sp",
-                                if is_sel_hov || menu_open {
-                                    1.0_f32
-                                } else {
-                                    0.0_f32
-                                },
-                                Spring::new(Duration::from_millis(180)).with_damping(0.88),
-                                window,
-                                cx,
-                            )
-                            .clamp(0.0, 1.0);
-                            let chevron_col =
-                                mix_rgb(palette.fg_muted, palette.fg_primary, sel_hov_t);
-                            h_flex()
-                                .id("timer-task-selector")
-                                .max_w_full()
-                                .gap(px(10.))
-                                .items_center()
-                                .cursor_pointer()
-                                .active(|s| s.opacity(0.78))
-                                .on_hover(move |hov, _, cx| {
-                                    sel_hov_state.update(cx, |v, cx| {
-                                        if *v != *hov {
-                                            *v = *hov;
-                                            cx.notify();
-                                        }
-                                    });
-                                })
-                                .on_mouse_down(gpui::MouseButton::Left, move |_, win, cx| {
-                                    cx.stop_propagation();
-                                    let next_open =
-                                        !model_menu_toggle.read(cx).timer_task_menu_open;
-                                    if next_open {
-                                        search_ent_open
-                                            .update(cx, |s, cx| s.set_value("", win, cx));
-                                    }
-                                    model_menu_toggle.update(cx, |m, cx| {
-                                        m.set_timer_task_menu_open(next_open, cx);
-                                    });
-                                })
-                                .child(
-                                    div()
-                                        .relative()
-                                        .top(px(7.0 * (1.0 - swap_t)))
-                                        .when(swap_t < 0.999, |d| d.opacity(swap_t.clamp(0.0, 1.0)))
-                                        .min_w(px(0.))
-                                        .truncate()
-                                        .text_size(px(if compact_h { 24. } else { 28. }))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(palette.fg_primary)
-                                        .child(active_title),
-                                )
-                                .child(div().flex_shrink_0().pt(px(2.0 - 1.2 * sel_hov_t)).child(
-                                    lucide_icon(LucideIcon::ChevronsUpDown, 16.0, chevron_col),
-                                ))
-                        })
-                        .child(
-                            div()
-                                .max_w_full()
-                                .truncate()
-                                .text_size(px(14.))
-                                .font_weight(gpui::FontWeight::NORMAL)
-                                .text_color(palette.fg_secondary)
-                                .child(subtitle),
-                        )
-                        .child({
-                            let last_pill_state =
-                                window.use_keyed_state("timer-subtask-pill-last", cx, |_, _| {
-                                    None::<(String, String, String, bool)>
-                                });
-                            if let Some(ref cur) = live_subtask_pill {
-                                last_pill_state.update(cx, |st, _| {
-                                    if st.as_ref() != Some(cur) {
-                                        *st = Some(cur.clone());
-                                    }
-                                });
-                            }
-                            let vis_target = if live_subtask_pill.is_some() {
-                                1.0_f32
-                            } else {
-                                0.0_f32
-                            };
-                            let vis_t = spring(
-                                "timer-subtask-pill-vis",
-                                vis_target,
-                                Spring::new(Duration::from_millis(180)).with_damping(0.88),
-                                window,
-                                cx,
-                            )
-                            .clamp(0.0, 1.0);
-                            if (vis_t - vis_target).abs() > 0.005 {
-                                window.request_animation_frame();
-                            }
-                            if live_subtask_pill.is_none() && vis_t <= 0.01 {
-                                last_pill_state.update(cx, |st, _| *st = None);
-                            }
-
-                            let effective_pill = live_subtask_pill.or_else(|| {
-                                if vis_t > 0.01 {
-                                    last_pill_state.read(cx).clone()
-                                } else {
-                                    None
-                                }
-                            });
-
-                            let sub_hov_state =
-                                window
-                                    .use_keyed_state("timer-subtask-pill-hov-st", cx, |_, _| false);
-                            let is_sub_hov = *sub_hov_state.read(cx) && vis_target > 0.5;
-                            let sub_hov_t = spring(
-                                "timer-subtask-pill-hov-sp",
-                                if is_sub_hov { 1.0_f32 } else { 0.0_f32 },
-                                Spring::new(Duration::from_millis(180)).with_damping(0.88),
-                                window,
-                                cx,
-                            )
-                            .clamp(0.0, 1.0);
-                            if (sub_hov_t - if is_sub_hov { 1.0_f32 } else { 0.0_f32 }).abs()
-                                > 0.005
-                            {
-                                window.request_animation_frame();
-                            }
-
-                            let chk_target = if effective_pill
-                                .as_ref()
-                                .is_some_and(|(_, _, _, checked)| *checked)
-                            {
-                                1.0_f32
-                            } else {
-                                0.0_f32
-                            };
-                            let chk_t = spring(
-                                "timer-subtask-chk-sp",
-                                chk_target,
-                                Spring::new(Duration::from_millis(180)).with_damping(0.86),
-                                window,
-                                cx,
-                            )
-                            .clamp(0.0, 1.0);
-                            if (chk_t - chk_target).abs() > 0.005 {
-                                window.request_animation_frame();
-                            }
-
-                            match effective_pill {
-                                Some((tid, sid, raw_stitle, _)) => {
-                                    let m_sub = model.clone();
-                                    let pill_bg =
-                                        mix_rgb(palette.bg_card, palette.bg_muted, sub_hov_t);
-                                    let unck_border =
-                                        mix_rgb(palette.fg_muted, palette.fg_primary, sub_hov_t);
-                                    let chk_fill = if palette.is_dark {
-                                        palette.primary
-                                    } else {
-                                        rgba_u8(36, 36, 36, 255) // #242424
-                                    };
-                                    let box_bg = mix_rgb(hsla(0., 0., 0., 0.), chk_fill, chk_t);
-                                    let box_border = mix_rgb(unck_border, chk_fill, chk_t);
-                                    let label_fg =
-                                        mix_rgb(palette.fg_primary, palette.fg_muted, chk_t * 0.72);
-                                    let lip_col = if palette.is_dark {
-                                        rgba_u8(14, 14, 14, 255) // #0E0E0E
-                                    } else {
-                                        rgba_u8(207, 207, 207, 255) // #CFCFCF
-                                    };
-                                    let display_sub = truncate_chars(&raw_stitle, 36);
-                                    let interactive = vis_target > 0.5;
-
-                                    div()
-                                        .mt(px(4.0 * vis_t))
-                                        .h(px(33.0 * vis_t))
-                                        .when(vis_t < 0.999, |d| d.overflow_hidden().opacity(vis_t))
-                                        .child(
-                                            h_flex()
-                                                .id("timer-active-subtask-pill")
-                                                .relative()
-                                                .h(px(30.))
-                                                .max_w(px(360.))
-                                                .px(px(12.))
-                                                .gap(px(8.))
-                                                .rounded(px(8.))
-                                                .bg(pill_bg)
-                                                .border_1()
-                                                .border_color(palette.border)
-                                                .shadow(vec![BoxShadow {
-                                                    color: lip_col,
-                                                    offset: point(px(0.), px(2.)),
-                                                    blur_radius: px(0.5),
-                                                    spread_radius: px(0.),
-                                                    inset: false,
-                                                }])
-                                                .items_center()
-                                                .when(interactive, |p| {
-                                                    p.cursor_pointer()
-                                                        .active(move |s| {
-                                                            s.top(px(1.)).shadow(vec![BoxShadow {
-                                                                color: lip_col,
-                                                                offset: point(px(0.), px(1.)),
-                                                                blur_radius: px(0.5),
-                                                                spread_radius: px(0.),
-                                                                inset: false,
-                                                            }])
-                                                        })
-                                                        .on_hover(move |hov, _, cx| {
-                                                            sub_hov_state.update(cx, |v, cx| {
-                                                                if *v != *hov {
-                                                                    *v = *hov;
-                                                                    cx.notify();
-                                                                }
-                                                            });
-                                                        })
-                                                        .on_click(move |_, _, cx| {
-                                                            m_sub.update(cx, |m, cx| {
-                                                                m.click_timer_subtask_pill(
-                                                                    &tid,
-                                                                    &sid,
-                                                                    &raw_stitle,
-                                                                    cx,
-                                                                );
-                                                            });
-                                                        })
-                                                })
-                                                .child(
-                                                    div()
-                                                        .w(px(14.))
-                                                        .h(px(14.))
-                                                        .flex_shrink_0()
-                                                        .rounded(px(4.))
-                                                        .bg(box_bg)
-                                                        .border_1()
-                                                        .border_color(box_border)
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .when(chk_t > 0.05, |b| {
-                                                            b.child(lucide_icon(
-                                                                LucideIcon::Check,
-                                                                10.0,
-                                                                with_alpha(
-                                                                    palette.primary_fg,
-                                                                    chk_t,
-                                                                ),
-                                                            ))
-                                                        }),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .min_w(px(0.))
-                                                        .truncate()
-                                                        .text_size(px(12.5))
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(label_fg)
-                                                        .child(display_sub),
-                                                ),
-                                        )
-                                        .into_any_element()
-                                }
-                                None => div().w(px(0.)).h(px(0.)).into_any_element(),
-                            }
-                        }),
-                ),
-        )
-        // 2. 2-Tier Los Angeles Cropped Architectural Hairline Clock
-        .child(
-            v_flex()
-                .w_full()
-                .flex_1()
-                // Hairline Top
-                .child(div().w_full().h(px(1.)).bg(palette.border))
-                // Tier 1: Minutes (full-height rolling column, cropped ~25% at bottom edge into Mid Hairline)
-                .child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .flex_1()
-                        .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            h_flex()
-                                .h_full()
-                                .items_center()
-                                .justify_center()
-                                .gap(px(8.))
-                                .child(render_rolling_digit(
-                                    min_tens_pos,
-                                    min_tens_vel,
-                                    10,
-                                    min_fsize,
-                                    min_fsize * 0.64,
-                                    palette.minutes_stone,
-                                    true,
-                                    true,
-                                    -min_crop_mb,
-                                ))
-                                .child(render_rolling_digit(
-                                    min_ones_pos,
-                                    min_ones_vel,
-                                    10,
-                                    min_fsize,
-                                    min_fsize * 0.64,
-                                    palette.minutes_stone,
-                                    false,
-                                    true,
-                                    -min_crop_mb,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(12.))
-                                .right(px(pad_x))
-                                .text_size(px(13.))
-                                .font_weight(gpui::FontWeight::NORMAL)
-                                .text_color(palette.fg_muted)
-                                .child("min"),
-                        ),
-                )
-                // Hairline Mid + 4px Side Calibration Notches
-                .child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .h(px(1.))
-                        .bg(palette.border)
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(0.))
-                                .top(px(-3.))
-                                .w(px(6.))
-                                .h(px(7.))
-                                .bg(palette.minutes_stone),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .right(px(0.))
-                                .top(px(-3.))
-                                .w(px(6.))
-                                .h(px(7.))
-                                .bg(palette.minutes_stone),
-                        ),
-                )
-                // Tier 2: Seconds (Tens & Ones rolling filmstrip)
-                .child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .flex_1()
-                        .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(12.))
-                                .right(px(pad_x))
-                                .text_size(px(13.))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(palette.fg_primary)
-                                .child("sec"),
-                        )
-                        .child(
-                            h_flex()
-                                .h_full()
-                                .items_center()
-                                .justify_center()
-                                .gap(px(8.))
-                                .child(render_rolling_digit(
-                                    sec_tens_pos,
-                                    sec_tens_vel,
-                                    6,
-                                    sec_fsize,
-                                    sec_fsize * 0.64,
-                                    palette.fg_primary,
-                                    true,
-                                    false,
-                                    0.0,
-                                ))
-                                .child(render_rolling_digit(
-                                    sec_ones_pos,
-                                    sec_ones_vel,
-                                    10,
-                                    sec_fsize,
-                                    sec_fsize * 0.64,
-                                    palette.fg_primary,
-                                    false,
-                                    false,
-                                    0.0,
-                                )),
-                        ),
-                )
-                // Hairline Bot
-                .child(div().w_full().h(px(1.)).bg(palette.border)),
-        )
-        // 3. Centered Transport Controls Footer (Reset | Start/Pause | Skip)
-        .child(
-            h_flex()
-                .w_full()
-                .h(px(if vh < 680.0 {
-                    88.
-                } else if compact_h {
-                    104.
-                } else {
-                    132.
-                }))
-                .flex_shrink_0()
-                .items_center()
-                .justify_center()
-                .gap(px(12.))
-                .child(
-                    pill_button(
-                        "timer-btn-reset",
-                        "Reset",
-                        ButtonVariant::Secondary,
-                        ButtonSize::Lg,
-                        palette,
-                        move |_, _, cx| {
-                            model_reset.update(cx, |m, cx| m.restart_timer(cx));
-                        },
-                    )
-                    .w(px(92.)),
-                )
-                .child(
-                    pill_button(
-                        "timer-btn-play",
-                        primary_label,
-                        ButtonVariant::Primary,
-                        ButtonSize::Lg,
-                        palette,
-                        move |_, _, cx| {
-                            model_play.update(cx, |m, cx| m.toggle_timer(cx));
-                        },
-                    )
-                    .w(px(128.)),
-                )
-                .child(
-                    pill_button(
-                        "timer-btn-skip",
-                        "Skip",
-                        ButtonVariant::Secondary,
-                        ButtonSize::Lg,
-                        palette,
-                        move |_, _, cx| {
-                            model_skip.update(cx, |m, cx| m.skip_timer(cx));
-                        },
-                    )
-                    .w(px(92.)),
-                ),
-        )
-        // 4. Floating Animated Combobox Popover (anchored directly on root relative v_flex)
-        .when(show_popup, |this| {
-            let candidates = model.update(cx, |m, _| {
-                m.get_or_build_combobox_candidates(palette.is_dark)
-            });
-            let raw_val = combobox_search.read(cx).value();
-            let trimmed_val = raw_val.trim();
-            let query_empty = trimmed_val.is_empty();
-            let query = if query_empty {
-                String::new()
-            } else {
-                trimmed_val.to_lowercase()
-            };
-            let filtered: Vec<&crate::ui::model::CachedComboboxCandidate> = candidates
-                .iter()
-                .filter(|c| {
-                    query_empty
-                        || c.title_lower.contains(&query)
-                        || c.proj_name_lower.contains(&query)
-                })
-                .collect();
-
-            let is_none = active_task_id.is_none();
-            let open_elapsed = combobox_opened_at
-                .map(|t| t.elapsed().as_secs_f32())
-                .unwrap_or(1.0);
-            let check_elapsed = active_task_swapped_at
-                .map(|t| t.elapsed().as_secs_f32())
-                .unwrap_or(1.0);
-            let raw_check = (check_elapsed / 0.26).clamp(0.0, 1.0);
-            if raw_check < 1.0 {
-                window.request_animation_frame();
-            }
-            let check_t = 1.0 - (1.0 - raw_check).powi(3);
-
-            let show_free_focus = query_empty || "free focus no task".contains(&query);
-            let total_rows = (if show_free_focus { 1 } else { 0 }) + filtered.len();
-            let clamped_hov = if total_rows == 0 {
-                0
-            } else {
-                combobox_hovered_idx.min(total_rows - 1)
-            };
-            let hl_target = clamped_hov as f32;
-            let hl_idx = spring(
-                "combobox-hl-idx",
-                hl_target,
-                Spring::new(Duration::from_millis(180)).with_damping(0.88),
-                window,
-                cx,
-            );
-            if (hl_idx - hl_target).abs() > 0.005 {
-                window.request_animation_frame();
-            }
-
-            let drop_clamped = drop_t.clamp(0.0, 1.0);
-            let mut any_row_animating = false;
-            let mut stagger_for = |row_idx: usize| -> (f32, f32) {
-                let close_dx = (1.0 - drop_clamped) * 6.0;
-                if !query_empty {
-                    return (close_dx, drop_clamped);
-                }
-                let denom = (total_rows.max(10)) as f32;
-                let delay_s = (row_idx as f32) * 0.033 * (10.0 / denom).sqrt();
-                let raw = ((open_elapsed - delay_s) / 0.26).clamp(0.0, 1.0);
-                if raw < 1.0 {
-                    any_row_animating = true;
-                }
-                let eased = 1.0 - (1.0 - raw).powi(3);
-                (
-                    10.0 * (1.0 - eased) + close_dx,
-                    (eased * drop_clamped).clamp(0.0, 1.0),
-                )
-            };
-
-            let mut rows_inner = v_flex().relative().w_full().gap(px(0.));
-
-            let mut row_cursor = 0usize;
-            if show_free_focus {
-                let (ml_px, row_op) = stagger_for(row_cursor);
-                let idx_here = row_cursor;
-                row_cursor += 1;
-                let m_hov0 = model.clone();
-                rows_inner = rows_inner.child(
-                    h_flex()
-                        .id("timer-drop-none")
-                        .relative()
-                        .w_full()
-                        .h(px(44.))
-                        .py(px(4.))
-                        .when(ml_px.abs() > 0.05, |d| d.ml(px(ml_px)))
-                        .when(row_op < 0.999, |d| d.opacity(row_op))
-                        .flex_shrink_0()
-                        .px(px(12.))
-                        .rounded(px(8.))
-                        .items_center()
-                        .justify_between()
-                        .cursor_pointer()
-                        .active(|s| s.opacity(0.78))
-                        .on_hover(move |hov, _, cx| {
-                            if *hov {
-                                m_hov0.update(cx, |m, cx| {
-                                    if m.combobox_hovered_idx != idx_here {
-                                        m.combobox_hovered_idx = idx_here;
-                                        cx.notify();
-                                    }
-                                });
-                            }
-                        })
-                        .on_click(move |_, _, cx| {
-                            model_no_task.update(cx, |m, cx| m.select_active_task(None, cx));
-                        })
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(gpui::FontWeight::NORMAL)
-                                .text_color(if is_none {
-                                    palette.fg_primary
-                                } else {
-                                    palette.fg_secondary
-                                })
-                                .child("No task · Free focus"),
-                        )
-                        .when(is_none, |r| {
-                            r.child(
-                                div()
-                                    .relative()
-                                    .top(px(3.0 * (1.0 - check_t)))
-                                    .when(check_t < 0.999, |d| d.opacity(check_t))
-                                    .child(lucide_icon(
-                                        LucideIcon::Check,
-                                        13.5,
-                                        palette.fg_primary,
-                                    )),
-                            )
-                        }),
-                );
-            }
-
-            for cand in filtered {
-                let tid = &cand.id;
-                let drop_id = cand.drop_id.clone();
-                let display_title = cand.display_title.clone();
-                let dur_label = cand.dur_label.clone();
-                let dot_col = cand.dot_color;
-                let pinned = cand.pinned;
-                let is_sel = active_task_id.as_deref() == Some(tid.as_str());
-                let model_pick = model.clone();
-                let m_hov = model.clone();
-                let tid_clone = tid.clone();
-                let idx_here = row_cursor;
-                let (ml_px, row_op) = stagger_for(row_cursor);
-                row_cursor += 1;
-                rows_inner = rows_inner.child(
-                    h_flex()
-                        .id(drop_id)
-                        .relative()
-                        .w_full()
-                        .h(px(44.))
-                        .py(px(4.))
-                        .when(ml_px.abs() > 0.05, |d| d.ml(px(ml_px)))
-                        .when(row_op < 0.999, |d| d.opacity(row_op))
-                        .flex_shrink_0()
-                        .px(px(12.))
-                        .rounded(px(8.))
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.))
-                        .cursor_pointer()
-                        .active(|s| s.opacity(0.78))
-                        .on_hover(move |hov, _, cx| {
-                            if *hov {
-                                m_hov.update(cx, |m, cx| {
-                                    if m.combobox_hovered_idx != idx_here {
-                                        m.combobox_hovered_idx = idx_here;
-                                        cx.notify();
-                                    }
-                                });
-                            }
-                        })
-                        .on_click(move |_, _, cx| {
-                            model_pick.update(cx, |m, cx| {
-                                let found =
-                                    m.cached_tasks.iter().find(|t| t.id == tid_clone).cloned();
-                                m.select_active_task(found, cx);
-                            });
-                        })
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .gap(px(8.))
-                                .items_center()
-                                .child(
-                                    div()
-                                        .w(px(8.))
-                                        .h(px(8.))
-                                        .flex_shrink_0()
-                                        .rounded_full()
-                                        .bg(dot_col),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .truncate()
-                                        .text_size(px(13.))
-                                        .font_weight(gpui::FontWeight::NORMAL)
-                                        .text_color(palette.fg_primary)
-                                        .child(display_title),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .gap(px(6.))
-                                .when(pinned, |r| {
-                                    r.child(lucide_icon(LucideIcon::Pin, 11.0, palette.fg_muted))
-                                })
-                                .when_some(dur_label, |r, lbl| {
-                                    r.child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .font_weight(gpui::FontWeight::NORMAL)
-                                            .text_color(palette.fg_muted)
-                                            .child(lbl),
-                                    )
-                                })
-                                .when(is_sel, |r| {
-                                    r.child(
-                                        div()
-                                            .relative()
-                                            .top(px(3.0 * (1.0 - check_t)))
-                                            .when(check_t < 0.999, |d| d.opacity(check_t))
-                                            .child(lucide_icon(
-                                                LucideIcon::Check,
-                                                13.5,
-                                                palette.fg_primary,
-                                            )),
-                                    )
-                                }),
-                        ),
-                );
-            }
-
-            if any_row_animating {
-                window.request_animation_frame();
-            }
-
-            if total_rows == 0 {
-                rows_inner = rows_inner.child(
-                    div()
-                        .w_full()
-                        .py(px(18.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(12.5))
-                        .text_color(palette.fg_muted)
-                        .child("No matching tasks — clear search"),
-                );
-            }
-
-            let rows_container = div()
-                .relative()
-                .w_full()
-                .pb(px(if total_rows > 5 { 14. } else { 0. }))
-                .when(total_rows > 0, |c| {
-                    c.child(
-                        div()
-                            .absolute()
-                            .left(px(0.))
-                            .right(px(0.))
-                            .top(px(4.0 + hl_idx * 44.0))
-                            .h(px(36.))
-                            .rounded(px(8.))
-                            .bg(with_alpha(palette.bg_muted, 0.92 * drop_clamped)),
-                    )
-                })
-                .child(rows_inner);
-
-            let has_cb_overflow = total_rows > 5;
-            let rows_scroll = div()
-                .id("timer-task-picker-list")
-                .w_full()
-                .max_h(px(244.))
-                .overflow_y_scroll()
-                .child(rows_container);
-            let rows = with_scroll_fade_masks(
-                rows_scroll,
-                has_cb_overflow,
-                has_cb_overflow,
-                palette.bg_card,
-                14.0,
-                28.0,
-            );
-
-            let clear_target = if !query_empty { 1.0_f32 } else { 0.0_f32 };
-            let clear_t = spring(
-                "timer-cb-clear-open",
-                clear_target,
-                Spring::new(Duration::from_millis(160)).with_damping(0.88),
-                window,
-                cx,
-            )
-            .clamp(0.0, 1.0);
-            if (clear_t - clear_target).abs() > 0.005 {
-                window.request_animation_frame();
-            }
-
-            let search_clear_ent = combobox_search.clone();
-            let m_backdrop = model.clone();
-            this.when(menu_open, |el| {
-                el.child(
-                    div()
-                        .id("timer-cb-backdrop")
-                        .occlude()
-                        .absolute()
-                        .inset_0()
-                        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-                            cx.stop_propagation();
-                            m_backdrop.update(cx, |m, cx| m.set_timer_task_menu_open(false, cx));
-                        }),
-                )
-            })
-            .child(
-                liquid_glass_card(palette, 12.0)
-                    .occlude()
-                    .absolute()
-                    .left(px(pad_x))
-                    .top(px(
-                        (if compact_h { 62. } else { 68. }) - (1.0 - drop_clamped) * 10.0
-                    ))
-                    .w(px(332.))
-                    .p(px(8.))
-                    .gap(px(6.))
-                    .when(drop_clamped < 0.999, |d| d.opacity(drop_clamped))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .h(px(34.))
-                            .px(px(10.))
-                            .gap(px(8.))
-                            .rounded(px(8.))
-                            .bg(palette.bg_background)
-                            .border_1()
-                            .border_color(palette.border)
-                            .items_center()
-                            .child(lucide_icon(LucideIcon::Search, 14.0, palette.fg_muted))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .text_size(px(13.))
-                                    .text_color(palette.fg_primary)
-                                    .child(Input::new(combobox_search)),
-                            )
-                            .when(!query_empty || clear_t > 0.01, |bar| {
-                                bar.child(
-                                    div()
-                                        .id("timer-cb-clear")
-                                        .w(px(20.0 * clear_t))
-                                        .h(px(20.))
-                                        .overflow_hidden()
-                                        .rounded(px(4.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .when(clear_t < 0.999, |d| d.opacity(clear_t))
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(palette.bg_muted))
-                                        .active(|s| s.opacity(0.76))
-                                        .on_click(move |_, win, cx| {
-                                            search_clear_ent.update(cx, |s, cx| {
-                                                s.set_value("", win, cx);
-                                            });
-                                        })
-                                        .child(lucide_icon(LucideIcon::X, 12.0, palette.fg_muted)),
-                                )
-                            }),
-                    )
-                    .child(rows),
-            )
-        })
+        .child(studio_container)
+        .when_some(popup_overlay, |root, pop| root.child(pop))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1149,8 +1566,6 @@ fn render_rolling_digit(
     } else if frac > 0.998 && !has_blur {
         &[1]
     } else {
-        // Since frac = p - p.floor() is always in [0.0, 1.0), offset = -1 has rel in (-2.0, -1.0]
-        // and is 100% clipped above the box; only [0, 1] can ever intersect the viewport.
         &[0, 1]
     };
 

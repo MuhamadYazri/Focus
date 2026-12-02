@@ -26,6 +26,10 @@ fn register_inter_fonts(cx: &App) {
         Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-Medium.ttf")),
         Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-SemiBold.ttf")),
         Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/clash_display_regular.ttf")),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/clash_display_medium.ttf")),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/clash_display_semibold.ttf")),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/clash_display_bold.ttf")),
     ];
     let _ = cx.text_system().add_fonts(fonts);
 }

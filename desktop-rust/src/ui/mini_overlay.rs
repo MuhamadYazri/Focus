@@ -30,8 +30,12 @@ pub fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Renders the Mini Island interior (pinned 42px->34px drag header, animated task label collapse,
-/// inline expand button, progress hairline, and staggered transport bar) inside the unified morphing shell.
+/// Renders the Tauri-parity Mini Island interior:
+/// - Static fixed-width Clash Display countdown digits (0px tick jitter)
+/// - Status dot + countdown + vertical hairline divider + active task/mode label
+/// - Inline Play/Pause circle + Maximize2 expand button
+/// - 5s idle ghost dimming (opacity -> 0.42, instant wake on hover)
+/// - Smooth hover-expanded progress bar + Reset / Start / Skip transport drawer
 pub fn render_mini_island_content(props: MiniIslandProps<'_>) -> impl IntoElement {
     let MiniIslandProps {
         model,
@@ -51,33 +55,52 @@ pub fn render_mini_island_content(props: MiniIslandProps<'_>) -> impl IntoElemen
 
     let e = expand_t.clamp(0.0, 1.0);
     let eff_idle = (idle_t * (1.0 - e)).clamp(0.0, 1.0);
+    // Ghost dimming to 0.42 opacity after 5s idle, waking cleanly to 1.0 on hover/interaction
+    let ghost_opacity = content_alpha * (1.0 - 0.58 * eff_idle);
     let label_t = 1.0 - smoothstep(0.0, 0.72, eff_idle);
-    let label_full_w = (display_label.chars().count() as f32 * 7.8).clamp(36.0, 170.0);
+    let label_full_w = (display_label.chars().count() as f32 * 7.2).clamp(32.0, 136.0);
 
     let h_e = smoothstep(0.18, 1.0, e);
-    let arrow_t = smoothstep(0.18, 0.55, e);
     let div_t = smoothstep(0.42, 0.76, h_e);
     let t_start = smoothstep(0.48, 0.85, h_e);
     let t_side = smoothstep(0.55, 0.94, h_e);
 
     let model_drag = model.clone();
     let model_exp = model.clone();
+    let model_quick_play = model.clone();
     let model_reset = model.clone();
     let model_play = model.clone();
     let model_skip = model;
 
+    // Split MM:SS into fixed-width digit slots so ticks never jitter horizontally
+    let mut parts = time_text.split(':');
+    let mins_str = parts.next().unwrap_or("00");
+    let secs_str = parts.next().unwrap_or("00");
+    let m0 = mins_str.chars().next().unwrap_or('0').to_string();
+    let m1 = mins_str.chars().nth(1).unwrap_or('0').to_string();
+    let s0 = secs_str.chars().next().unwrap_or('0').to_string();
+    let s1 = secs_str.chars().nth(1).unwrap_or('0').to_string();
+
+    let dot_color = if is_running {
+        accent
+    } else {
+        palette.fg_muted
+    };
+
     v_flex()
         .size_full()
         .justify_start()
-        .when(content_alpha < 0.999, |d| d.opacity(content_alpha))
+        .when(ghost_opacity < 0.999, |d| d.opacity(ghost_opacity))
         .child(
-            // Pinned top header row (42px -> 34px in idle micro-pill, 0px jitter)
+            // Pinned top pill row (44px -> 36px in idle micro-pill)
             h_flex()
                 .id("mini-header-drag")
-                .h(px(42.0 - 8.0 * eff_idle))
+                .h(px(44.0 - 8.0 * eff_idle))
                 .flex_shrink_0()
                 .w_full()
-                .px(px(16.0 - 4.0 * eff_idle))
+                .pl(px(14.0 - 2.0 * eff_idle))
+                .pr(px(8.0))
+                .gap(px(8.))
                 .items_center()
                 .justify_between()
                 .when(is_mini_mode, |row| {
@@ -101,80 +124,155 @@ pub fn render_mini_island_content(props: MiniIslandProps<'_>) -> impl IntoElemen
                         },
                     )
                 })
+                // Left: Status dot + static-width Clash Display countdown + divider + context label
                 .child(
                     h_flex()
-                        .gap(px(9.0 * label_t))
+                        .flex_1()
+                        .min_w(px(0.))
+                        .gap(px(8.))
                         .items_center()
-                        .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(if is_running {
-                            accent
-                        } else {
-                            with_alpha(accent, 0.76)
-                        }))
+                        .child(
+                            div()
+                                .w(px(8.))
+                                .h(px(8.))
+                                .flex_shrink_0()
+                                .rounded_full()
+                                .bg(dot_color),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .font_family("Clash Display")
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_size(px(17.0))
+                                .text_color(palette.fg_primary)
+                                .child(
+                                    div()
+                                        .w(px(11.5))
+                                        .flex()
+                                        .justify_center()
+                                        .child(m0),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(11.5))
+                                        .flex()
+                                        .justify_center()
+                                        .child(m1),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(6.0))
+                                        .flex()
+                                        .justify_center()
+                                        .text_size(px(14.5))
+                                        .text_color(with_alpha(palette.fg_primary, 0.45))
+                                        .child(":"),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(11.5))
+                                        .flex()
+                                        .justify_center()
+                                        .child(s0),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(11.5))
+                                        .flex()
+                                        .justify_center()
+                                        .child(s1),
+                                ),
+                        )
                         .when(label_t > 0.01, |row| {
                             row.child(
+                                div()
+                                    .w(px(1.))
+                                    .h(px(14.))
+                                    .flex_shrink_0()
+                                    .bg(palette.border)
+                                    .when(label_t < 0.999, |d| d.opacity(label_t)),
+                            )
+                            .child(
                                 div()
                                     .w(px(label_full_w * label_t))
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .when(label_t < 0.999, |d| d.opacity(label_t))
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.0))
                                     .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(palette.fg_primary)
+                                    .text_color(palette.fg_secondary)
                                     .child(display_label),
                             )
                         }),
                 )
+                // Right: Inline Play/Pause circle + Maximize2 Expand button
                 .child(
                     h_flex()
+                        .flex_shrink_0()
                         .items_center()
+                        .gap(px(4.))
                         .child(
                             div()
-                                .min_w(px(44.))
+                                .id("mini-quick-play-btn")
+                                .w(px(24.))
+                                .h(px(24.))
+                                .rounded_full()
+                                .bg(palette.primary)
                                 .flex()
-                                .justify_end()
-                                .text_size(px(13.5))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(palette.fg_primary)
-                                .child(time_text),
+                                .items_center()
+                                .justify_center()
+                                .when(is_mini_mode, |btn| {
+                                    btn.cursor_pointer()
+                                        .hover(|s| s.bg(palette.primary_hover))
+                                        .active(|s| s.opacity(0.8))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            model_quick_play
+                                                .update(cx, |m, cx| m.toggle_timer(cx));
+                                        })
+                                })
+                                .child(lucide_icon(
+                                    if is_running {
+                                        LucideIcon::Pause
+                                    } else {
+                                        LucideIcon::Play
+                                    },
+                                    11.0,
+                                    palette.primary_fg,
+                                )),
                         )
-                        .when(arrow_t > 0.01, |row| {
-                            row.child(
-                                div()
-                                    .id("mini-expand-btn")
-                                    .w(px(24.0 * arrow_t))
-                                    .h(px(24.))
-                                    .ml(px(6.0 * arrow_t))
-                                    .overflow_hidden()
-                                    .rounded_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .when(arrow_t < 0.999, |d| d.opacity(arrow_t))
-                                    .text_size(px(12.))
-                                    .text_color(palette.fg_secondary)
-                                    .when(is_mini_mode, |btn| {
-                                        btn.cursor_pointer()
-                                            .hover(|s| {
-                                                s.bg(palette.fill_secondary)
-                                                    .text_color(palette.fg_primary)
-                                            })
-                                            .active(|s| s.opacity(0.75))
-                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                cx.stop_propagation();
-                                            })
-                                            .on_click(move |_, _, cx| {
-                                                model_exp.update(cx, |m, cx| {
-                                                    m.toggle_mini_mode(false, cx)
-                                                });
-                                            })
-                                    })
-                                    .child(lucide_icon(
-                                        LucideIcon::ArrowUpRight,
-                                        13.0,
-                                        palette.fg_secondary,
-                                    )),
-                            )
-                        }),
+                        .child(
+                            div()
+                                .id("mini-expand-btn")
+                                .w(px(26.))
+                                .h(px(26.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when(is_mini_mode, |btn| {
+                                    btn.cursor_pointer()
+                                        .hover(|s| s.bg(palette.fill_secondary))
+                                        .active(|s| s.opacity(0.75))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            model_exp.update(cx, |m, cx| {
+                                                m.toggle_mini_mode(false, cx)
+                                            });
+                                        })
+                                })
+                                .child(lucide_icon(
+                                    LucideIcon::Maximize2,
+                                    13.0,
+                                    palette.fg_secondary,
+                                )),
+                        ),
                 ),
         )
         .when(div_t > 0.01, |this| {
@@ -202,7 +300,7 @@ pub fn render_mini_island_content(props: MiniIslandProps<'_>) -> impl IntoElemen
                             ),
                     )
                     .child(
-                        // Staggered bottom transport bar unfolding downward with 2D fan-out
+                        // Staggered bottom transport bar unfolding downward
                         h_flex()
                             .w_full()
                             .justify_center()

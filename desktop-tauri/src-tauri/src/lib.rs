@@ -15,7 +15,7 @@ use focus_core::{
 use qrcode::{render::svg, QrCode};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -27,6 +27,8 @@ pub struct AppBackend {
     pub cloud_sync: Arc<CloudSyncState>,
     pub last_mini_pos: Mutex<Option<PhysicalPosition<i32>>>,
     pub last_main_pos: Mutex<Option<PhysicalPosition<i32>>>,
+    pub last_main_size: Mutex<Option<PhysicalSize<u32>>>,
+    pub last_main_maximized: Mutex<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -716,6 +718,34 @@ async fn set_dark_theme(
     Ok(())
 }
 
+async fn animate_window_rect(
+    win: &tauri::WebviewWindow,
+    from_pos: PhysicalPosition<i32>,
+    from_size: PhysicalSize<u32>,
+    to_pos: PhysicalPosition<i32>,
+    to_size: PhysicalSize<u32>,
+    steps: u32,
+) {
+    let mut ticker = tokio::time::interval(std::time::Duration::from_millis(16));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    for step in 1..=steps {
+        ticker.tick().await;
+        let t = (step as f64) / (steps as f64);
+        // Smooth cubic ease-out: fast start from source shape, silky settle into target shape
+        let e = 1.0 - (1.0 - t).powi(3);
+        let x = (from_pos.x as f64 + (to_pos.x - from_pos.x) as f64 * e).round() as i32;
+        let y = (from_pos.y as f64 + (to_pos.y - from_pos.y) as f64 * e).round() as i32;
+        let w = (from_size.width as f64 + (to_size.width as f64 - from_size.width as f64) * e)
+            .round()
+            .max(120.0) as u32;
+        let h = (from_size.height as f64 + (to_size.height as f64 - from_size.height as f64) * e)
+            .round()
+            .max(40.0) as u32;
+        let _ = win.set_size(PhysicalSize::new(w, h));
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+}
+
 #[tauri::command]
 async fn set_mini_island_visible(
     visible: bool,
@@ -725,44 +755,135 @@ async fn set_mini_island_visible(
     let mini = app
         .get_webview_window("mini-island")
         .ok_or_else(|| "mini-island window not found".to_string())?;
+    let main = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window not found".to_string())?;
+
+    let scale = main.scale_factor().unwrap_or(1.0);
+    let pad = (18.0 * scale).round() as i32;
+    let pill_size = PhysicalSize::new(
+        (260.0 * scale).round() as u32,
+        (44.0 * scale).round() as u32,
+    );
+
     if visible {
-        if let Some(main) = app.get_webview_window("main") {
-            if let Ok(pos) = main.outer_position() {
-                if let Ok(mut guard) = backend.last_main_pos.lock() {
-                    *guard = Some(pos);
-                }
-            }
-            let _ = main.hide();
+        let was_max = main.is_maximized().unwrap_or(false);
+        if let Ok(mut g) = backend.last_main_maximized.lock() {
+            *g = was_max;
         }
+        let from_pos = main
+            .outer_position()
+            .unwrap_or(PhysicalPosition::new(100, 100));
+        let from_size = main
+            .outer_size()
+            .unwrap_or(PhysicalSize::new((1060.0 * scale) as u32, (740.0 * scale) as u32));
+        if !was_max {
+            if let Ok(mut g) = backend.last_main_pos.lock() {
+                *g = Some(from_pos);
+            }
+            if let Ok(mut g) = backend.last_main_size.lock() {
+                *g = Some(from_size);
+            }
+        } else {
+            let _ = main.unmaximize();
+        }
+
+        // Compute target mini pill box on screen
         let saved_mini = backend.last_mini_pos.lock().ok().and_then(|g| *g);
+        let target_mini_win_pos = if let Some(pos) = saved_mini {
+            pos
+        } else if let Ok(Some(mon)) = main.current_monitor() {
+            let mpos = mon.position();
+            let msize = mon.size();
+            let mw = (296.0 * scale).round() as i32;
+            PhysicalPosition::new(
+                mpos.x + (msize.width as i32 - mw) / 2,
+                mpos.y + (36.0 * scale).round() as i32,
+            )
+        } else {
+            PhysicalPosition::new(from_pos.x + 120, from_pos.y + 24)
+        };
+        let target_pill_pos = PhysicalPosition::new(
+            target_mini_win_pos.x + pad,
+            target_mini_win_pos.y + pad,
+        );
+
+        let _ = app.emit("window-morph", "to-mini");
+        let _ = main.set_min_size(None::<tauri::Size>);
+        let _ = main.set_decorations(false);
+
+        animate_window_rect(&main, from_pos, from_size, target_pill_pos, pill_size, 14).await;
+
         let _ = mini.set_always_on_top(true);
-        if let Some(pos) = saved_mini {
-            let _ = mini.set_position(pos);
-        }
+        let _ = mini.set_position(target_mini_win_pos);
         mini.show().map_err(|e| e.to_string())?;
-        if let Some(pos) = saved_mini {
-            let _ = mini.set_position(pos);
-        }
+        let _ = mini.set_position(target_mini_win_pos);
+        let _ = main.hide();
+
+        // Restore main window constraints while hidden
+        let _ = main.set_decorations(true);
+        let _ = main.set_min_size(Some(LogicalSize::new(820.0_f64, 600.0_f64)));
+        let _ = app.emit("window-morph", "idle");
     } else {
-        if let Ok(pos) = mini.outer_position() {
-            if let Ok(mut guard) = backend.last_mini_pos.lock() {
-                *guard = Some(pos);
-            }
+        let mini_pos = mini
+            .outer_position()
+            .unwrap_or(PhysicalPosition::new(400, 80));
+        if let Ok(mut g) = backend.last_mini_pos.lock() {
+            *g = Some(mini_pos);
         }
+
+        let start_pill_pos = PhysicalPosition::new(mini_pos.x + pad, mini_pos.y + pad);
+        let was_max = backend.last_main_maximized.lock().map(|g| *g).unwrap_or(false);
+        let target_size = backend
+            .last_main_size
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .unwrap_or(PhysicalSize::new(
+                (1060.0 * scale).round() as u32,
+                (740.0 * scale).round() as u32,
+            ));
+        let target_pos = backend
+            .last_main_pos
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .unwrap_or_else(|| {
+                if let Ok(Some(mon)) = mini.current_monitor() {
+                    let mpos = mon.position();
+                    let msize = mon.size();
+                    PhysicalPosition::new(
+                        mpos.x + (msize.width as i32 - target_size.width as i32) / 2,
+                        mpos.y + (msize.height as i32 - target_size.height as i32) / 2,
+                    )
+                } else {
+                    PhysicalPosition::new(200, 120)
+                }
+            });
+
+        let _ = app.emit("window-morph", "from-mini");
+        let _ = main.set_min_size(None::<tauri::Size>);
+        let _ = main.set_decorations(false);
+        let _ = main.set_size(pill_size);
+        let _ = main.set_position(start_pill_pos);
+        let _ = main.unminimize();
+        let _ = main.show();
+        let _ = main.set_position(start_pill_pos);
         mini.hide().map_err(|e| e.to_string())?;
-        if let Some(main) = app.get_webview_window("main") {
-            let saved_main = backend.last_main_pos.lock().ok().and_then(|g| *g);
-            if let Some(pos) = saved_main {
-                let _ = main.set_position(pos);
-            }
-            let _ = main.unminimize();
-            let _ = main.show();
-            if let Some(pos) = saved_main {
-                let _ = main.set_position(pos);
-            }
-            let _ = main.set_focus();
+
+        animate_window_rect(&main, start_pill_pos, pill_size, target_pos, target_size, 15).await;
+
+        let _ = main.set_decorations(true);
+        let _ = main.set_min_size(Some(LogicalSize::new(820.0_f64, 600.0_f64)));
+        let _ = main.set_size(target_size);
+        let _ = main.set_position(target_pos);
+        if was_max {
+            let _ = main.maximize();
         }
+        let _ = main.set_focus();
+        let _ = app.emit("window-morph", "idle");
     }
+
     let _ = app.emit("mini-visibility-changed", visible);
     Ok(visible)
 }
@@ -797,6 +918,8 @@ pub fn run() {
         cloud_sync: cloud_sync.clone(),
         last_mini_pos: Mutex::new(None),
         last_main_pos: Mutex::new(None),
+        last_main_size: Mutex::new(None),
+        last_main_maximized: Mutex::new(false),
     };
 
     tauri::Builder::default()

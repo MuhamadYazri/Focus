@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   BarChart3,
@@ -26,6 +26,7 @@ import {
   onSessionFinished,
   onThemeChanged,
   onTimerState,
+  onWindowMorph,
   setDarkTheme,
   setMiniIslandVisible,
   setSoundVolume,
@@ -41,7 +42,7 @@ import {
   updateSettings,
   updateTask,
 } from "./lib/tauri";
-import { cn, rbSpringEasing } from "./lib/utils";
+import { cn } from "./lib/utils";
 import type {
   BootstrapPayload,
   DesktopSettings,
@@ -82,7 +83,9 @@ export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [isDark, setIsDark] = useState(true);
   const [miniVisible, setMiniVisible] = useState(false);
-  const shellRef = useRef<HTMLDivElement>(null);
+  const [morphPhase, setMorphPhase] = useState<
+    "idle" | "to-mini" | "from-mini"
+  >("idle");
   const [timer, setTimer] = useState<TimerSnapshot>({
     mode: "work",
     timeLeft: 25 * 60,
@@ -92,27 +95,6 @@ export function App() {
     activeTaskId: null,
     activeTaskTitle: null,
   });
-
-  const playExpandFromMini = useCallback(() => {
-    const el = shellRef.current;
-    if (!el || typeof el.animate !== "function") return;
-    el.getAnimations().forEach((a) => a.cancel());
-    const spring = rbSpringEasing();
-    el.animate(
-      [
-        {
-          transform: "translate3d(0, -28px, 0) scale(0.9)",
-          borderRadius: "28px",
-        },
-        { transform: "none", borderRadius: "0px" },
-      ],
-      { duration: 560, easing: spring },
-    );
-    el.animate([{ opacity: 0 }, { opacity: 0, offset: 0.25 }, { opacity: 1 }], {
-      duration: 420,
-      easing: "ease-out",
-    });
-  }, []);
 
   const applyBootstrap = useCallback((data: BootstrapPayload) => {
     setBootstrap(data);
@@ -133,6 +115,7 @@ export function App() {
     let unlistenFinished: (() => void) | undefined;
     let unlistenTheme: (() => void) | undefined;
     let unlistenMini: (() => void) | undefined;
+    let unlistenMorph: (() => void) | undefined;
 
     refreshBootstrap();
 
@@ -154,13 +137,13 @@ export function App() {
     });
     onMiniVisibilityChanged((vis) => {
       setMiniVisible(vis);
-      if (!vis) {
-        requestAnimationFrame(() => {
-          playExpandFromMini();
-        });
-      }
     }).then((fn) => {
       unlistenMini = fn;
+    });
+    onWindowMorph((phase) => {
+      setMorphPhase(phase);
+    }).then((fn) => {
+      unlistenMorph = fn;
     });
 
     return () => {
@@ -169,6 +152,7 @@ export function App() {
       unlistenFinished?.();
       unlistenTheme?.();
       unlistenMini?.();
+      unlistenMorph?.();
     };
   }, [refreshBootstrap]);
 
@@ -239,42 +223,10 @@ export function App() {
   const handleToggleMini = useCallback(async () => {
     const next = !miniVisible;
     try {
-      if (next) {
-        const el = shellRef.current;
-        if (el && typeof el.animate === "function") {
-          el.getAnimations().forEach((a) => a.cancel());
-          el.animate([{ opacity: 1 }, { opacity: 0 }], {
-            duration: 140,
-            easing: "cubic-bezier(0.2, 0, 0.4, 1)",
-            fill: "forwards",
-          });
-          const exitAnim = el.animate(
-            [
-              { transform: "none", borderRadius: "0px" },
-              {
-                transform: "translate3d(0, -24px, 0) scale(0.92)",
-                borderRadius: "28px",
-              },
-            ],
-            {
-              duration: 190,
-              easing: "cubic-bezier(0.4, 0, 1, 1)",
-              fill: "forwards",
-            },
-          );
-          await exitAnim.finished.catch(() => {});
-        }
-        const result = await setMiniIslandVisible(true);
-        setMiniVisible(result);
-        if (el) el.getAnimations().forEach((a) => a.cancel());
-      } else {
-        const result = await setMiniIslandVisible(false);
-        setMiniVisible(result);
-      }
+      const result = await setMiniIslandVisible(next);
+      setMiniVisible(result);
     } catch (err) {
-      if (shellRef.current) {
-        shellRef.current.getAnimations().forEach((a) => a.cancel());
-      }
+      setMorphPhase("idle");
       toast.error(String(err));
     }
   }, [miniVisible]);
@@ -327,11 +279,32 @@ export function App() {
   const projects = bootstrap?.projects ?? [];
   const sessions = bootstrap?.sessions ?? [];
 
+  if (morphPhase !== "idle") {
+    const mm = String(Math.floor(timer.timeLeft / 60)).padStart(2, "0");
+    const ss = String(timer.timeLeft % 60).padStart(2, "0");
+    return (
+      <div className="flex h-full w-full items-center justify-center overflow-hidden bg-[var(--surface)] text-[var(--fg)]">
+        <div className="flex items-center gap-2.5 select-none">
+          <span
+            className="h-2.5 w-2.5 rounded-full"
+            style={{
+              backgroundColor: timer.isRunning
+                ? timer.mode === "work"
+                  ? "#f97316"
+                  : "#10b981"
+                : "var(--fg-muted)",
+            }}
+          />
+          <span className="font-clash text-[22px] leading-none font-semibold tracking-tight tabular-nums">
+            {mm}:{ss}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div
-      ref={shellRef}
-      className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]"
-    >
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]">
       <Toaster
         position="bottom-right"
         theme={isDark ? "dark" : "light"}

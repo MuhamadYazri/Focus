@@ -164,3 +164,12 @@ export async function onMiniVisibilityChanged(
   if (!isTauriRuntime()) return () => {};
   return listen<boolean>("mini-visibility-changed", (e) => cb(e.payload));
 }
+
+export async function onWindowMorph(
+  cb: (phase: "to-mini" | "from-mini" | "idle") => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<"to-mini" | "from-mini" | "idle">("window-morph", (e) =>
+    cb(e.payload),
+  );
+}

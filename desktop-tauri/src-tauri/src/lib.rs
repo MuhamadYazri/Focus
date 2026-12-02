@@ -774,9 +774,10 @@ async fn set_mini_island_visible(
         let from_pos = main
             .outer_position()
             .unwrap_or(PhysicalPosition::new(100, 100));
-        let from_size = main
-            .outer_size()
-            .unwrap_or(PhysicalSize::new((1060.0 * scale) as u32, (740.0 * scale) as u32));
+        let from_size = main.outer_size().unwrap_or(PhysicalSize::new(
+            (1060.0 * scale) as u32,
+            (740.0 * scale) as u32,
+        ));
         if !was_max {
             if let Ok(mut g) = backend.last_main_pos.lock() {
                 *g = Some(from_pos);
@@ -784,8 +785,6 @@ async fn set_mini_island_visible(
             if let Ok(mut g) = backend.last_main_size.lock() {
                 *g = Some(from_size);
             }
-        } else {
-            let _ = main.unmaximize();
         }
 
         // Compute target mini pill box on screen
@@ -809,10 +808,16 @@ async fn set_mini_island_visible(
         );
 
         let _ = app.emit("window-morph", "to-mini");
-        let _ = main.set_min_size(None::<tauri::Size>);
-        let _ = main.set_decorations(false);
+        tokio::time::sleep(std::time::Duration::from_millis(24)).await;
 
-        animate_window_rect(&main, from_pos, from_size, target_pill_pos, pill_size, 14).await;
+        if was_max {
+            let _ = main.unmaximize();
+            let _ = main.set_size(from_size);
+            let _ = main.set_position(from_pos);
+        }
+        let _ = main.set_min_size(None::<tauri::Size>);
+
+        animate_window_rect(&main, from_pos, from_size, target_pill_pos, pill_size, 15).await;
 
         let _ = mini.set_always_on_top(true);
         let _ = mini.set_position(target_mini_win_pos);
@@ -820,8 +825,6 @@ async fn set_mini_island_visible(
         let _ = mini.set_position(target_mini_win_pos);
         let _ = main.hide();
 
-        // Restore main window constraints while hidden
-        let _ = main.set_decorations(true);
         let _ = main.set_min_size(Some(LogicalSize::new(820.0_f64, 600.0_f64)));
         let _ = app.emit("window-morph", "idle");
     } else {
@@ -834,36 +837,48 @@ async fn set_mini_island_visible(
 
         let start_pill_pos = PhysicalPosition::new(mini_pos.x + pad, mini_pos.y + pad);
         let was_max = backend.last_main_maximized.lock().map(|g| *g).unwrap_or(false);
-        let target_size = backend
-            .last_main_size
-            .lock()
-            .ok()
-            .and_then(|g| *g)
-            .unwrap_or(PhysicalSize::new(
-                (1060.0 * scale).round() as u32,
-                (740.0 * scale).round() as u32,
-            ));
-        let target_pos = backend
-            .last_main_pos
-            .lock()
-            .ok()
-            .and_then(|g| *g)
-            .unwrap_or_else(|| {
-                if let Ok(Some(mon)) = mini.current_monitor() {
-                    let mpos = mon.position();
-                    let msize = mon.size();
-                    PhysicalPosition::new(
-                        mpos.x + (msize.width as i32 - target_size.width as i32) / 2,
-                        mpos.y + (msize.height as i32 - target_size.height as i32) / 2,
-                    )
-                } else {
-                    PhysicalPosition::new(200, 120)
-                }
-            });
+
+        let (target_pos, target_size) = if was_max {
+            if let Ok(Some(mon)) = mini.current_monitor() {
+                (*mon.position(), *mon.size())
+            } else {
+                (
+                    PhysicalPosition::new(0, 0),
+                    PhysicalSize::new((1920.0 * scale) as u32, (1080.0 * scale) as u32),
+                )
+            }
+        } else {
+            let sz = backend
+                .last_main_size
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .unwrap_or(PhysicalSize::new(
+                    (1060.0 * scale).round() as u32,
+                    (740.0 * scale).round() as u32,
+                ));
+            let pos = backend
+                .last_main_pos
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .unwrap_or_else(|| {
+                    if let Ok(Some(mon)) = mini.current_monitor() {
+                        let mpos = mon.position();
+                        let msize = mon.size();
+                        PhysicalPosition::new(
+                            mpos.x + (msize.width as i32 - sz.width as i32) / 2,
+                            mpos.y + (msize.height as i32 - sz.height as i32) / 2,
+                        )
+                    } else {
+                        PhysicalPosition::new(200, 120)
+                    }
+                });
+            (pos, sz)
+        };
 
         let _ = app.emit("window-morph", "from-mini");
         let _ = main.set_min_size(None::<tauri::Size>);
-        let _ = main.set_decorations(false);
         let _ = main.set_size(pill_size);
         let _ = main.set_position(start_pill_pos);
         let _ = main.unminimize();
@@ -871,14 +886,14 @@ async fn set_mini_island_visible(
         let _ = main.set_position(start_pill_pos);
         mini.hide().map_err(|e| e.to_string())?;
 
-        animate_window_rect(&main, start_pill_pos, pill_size, target_pos, target_size, 15).await;
+        animate_window_rect(&main, start_pill_pos, pill_size, target_pos, target_size, 16).await;
 
-        let _ = main.set_decorations(true);
         let _ = main.set_min_size(Some(LogicalSize::new(820.0_f64, 600.0_f64)));
-        let _ = main.set_size(target_size);
-        let _ = main.set_position(target_pos);
         if was_max {
             let _ = main.maximize();
+        } else {
+            let _ = main.set_size(target_size);
+            let _ = main.set_position(target_pos);
         }
         let _ = main.set_focus();
         let _ = app.emit("window-morph", "idle");

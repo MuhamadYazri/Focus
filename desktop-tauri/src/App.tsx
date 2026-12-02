@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   BarChart3,
@@ -41,7 +41,7 @@ import {
   updateSettings,
   updateTask,
 } from "./lib/tauri";
-import { cn } from "./lib/utils";
+import { cn, rbSpringEasing } from "./lib/utils";
 import type {
   BootstrapPayload,
   DesktopSettings,
@@ -82,9 +82,7 @@ export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [isDark, setIsDark] = useState(true);
   const [miniVisible, setMiniVisible] = useState(false);
-  const [windowMorph, setWindowMorph] = useState<
-    "idle" | "to-mini" | "from-mini"
-  >("idle");
+  const shellRef = useRef<HTMLDivElement>(null);
   const [timer, setTimer] = useState<TimerSnapshot>({
     mode: "work",
     timeLeft: 25 * 60,
@@ -94,6 +92,27 @@ export function App() {
     activeTaskId: null,
     activeTaskTitle: null,
   });
+
+  const playExpandFromMini = useCallback(() => {
+    const el = shellRef.current;
+    if (!el || typeof el.animate !== "function") return;
+    el.getAnimations().forEach((a) => a.cancel());
+    const spring = rbSpringEasing();
+    el.animate(
+      [
+        {
+          transform: "translate3d(0, -28px, 0) scale(0.9)",
+          borderRadius: "28px",
+        },
+        { transform: "none", borderRadius: "0px" },
+      ],
+      { duration: 560, easing: spring },
+    );
+    el.animate([{ opacity: 0 }, { opacity: 0, offset: 0.25 }, { opacity: 1 }], {
+      duration: 420,
+      easing: "ease-out",
+    });
+  }, []);
 
   const applyBootstrap = useCallback((data: BootstrapPayload) => {
     setBootstrap(data);
@@ -136,9 +155,8 @@ export function App() {
     onMiniVisibilityChanged((vis) => {
       setMiniVisible(vis);
       if (!vis) {
-        setWindowMorph("from-mini");
         requestAnimationFrame(() => {
-          setWindowMorph("idle");
+          playExpandFromMini();
         });
       }
     }).then((fn) => {
@@ -222,17 +240,41 @@ export function App() {
     const next = !miniVisible;
     try {
       if (next) {
-        setWindowMorph("to-mini");
-        await new Promise((r) => window.setTimeout(r, 145));
+        const el = shellRef.current;
+        if (el && typeof el.animate === "function") {
+          el.getAnimations().forEach((a) => a.cancel());
+          el.animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: 140,
+            easing: "cubic-bezier(0.2, 0, 0.4, 1)",
+            fill: "forwards",
+          });
+          const exitAnim = el.animate(
+            [
+              { transform: "none", borderRadius: "0px" },
+              {
+                transform: "translate3d(0, -24px, 0) scale(0.92)",
+                borderRadius: "28px",
+              },
+            ],
+            {
+              duration: 190,
+              easing: "cubic-bezier(0.4, 0, 1, 1)",
+              fill: "forwards",
+            },
+          );
+          await exitAnim.finished.catch(() => {});
+        }
         const result = await setMiniIslandVisible(true);
         setMiniVisible(result);
-        setWindowMorph("idle");
+        if (el) el.getAnimations().forEach((a) => a.cancel());
       } else {
         const result = await setMiniIslandVisible(false);
         setMiniVisible(result);
       }
     } catch (err) {
-      setWindowMorph("idle");
+      if (shellRef.current) {
+        shellRef.current.getAnimations().forEach((a) => a.cancel());
+      }
       toast.error(String(err));
     }
   }, [miniVisible]);
@@ -286,17 +328,9 @@ export function App() {
   const sessions = bootstrap?.sessions ?? [];
 
   return (
-    <motion.div
-      animate={{
-        opacity: windowMorph === "idle" ? 1 : 0,
-        scale: windowMorph === "idle" ? 1 : 0.94,
-      }}
-      transition={
-        windowMorph === "to-mini"
-          ? { duration: 0.14, ease: [0.22, 1, 0.36, 1] }
-          : { type: "spring", stiffness: 420, damping: 32 }
-      }
-      className="flex h-full flex-col bg-[var(--bg)] text-[var(--fg)]"
+    <div
+      ref={shellRef}
+      className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]"
     >
       <Toaster
         position="bottom-right"
@@ -532,6 +566,6 @@ export function App() {
           )}
         </AnimatePresence>
       </main>
-    </motion.div>
+    </div>
   );
 }

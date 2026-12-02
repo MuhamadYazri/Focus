@@ -10,6 +10,7 @@ import {
   setMiniIslandVisible,
   timerToggle,
 } from "./lib/tauri";
+import { rbSpringEasing } from "./lib/utils";
 import type { TaskItem, TimerSnapshot } from "./types";
 
 const MODE_LABELS: Record<string, string> = {
@@ -32,9 +33,10 @@ export function MiniIsland() {
   const [isDark, setIsDark] = useState(true);
   const [isHovered, setIsHovered] = useState(false);
   const [isIdle, setIsIdle] = useState(false);
-  const [morphPhase, setMorphPhase] = useState<"in" | "visible" | "out">("in");
 
+  const pillRef = useRef<HTMLDivElement>(null);
   const idleTimerRef = useRef<number | null>(null);
+  const expandingRef = useRef(false);
 
   const scheduleIdle = useCallback(() => {
     if (idleTimerRef.current !== null) {
@@ -54,13 +56,31 @@ export function MiniIsland() {
     setIsIdle(false);
   }, []);
 
+  const playMorphIn = useCallback(() => {
+    const el = pillRef.current;
+    if (!el || typeof el.animate !== "function") return;
+    el.getAnimations().forEach((a) => a.cancel());
+    const spring = rbSpringEasing();
+    el.animate(
+      [
+        { transform: "translate3d(0, -18px, 0) scale(0.84)" },
+        { transform: "none" },
+      ],
+      { duration: 560, easing: spring },
+    );
+    el.animate([{ opacity: 0 }, { opacity: 0, offset: 0.2 }, { opacity: 1 }], {
+      duration: 380,
+      easing: "ease-out",
+    });
+  }, []);
+
   useEffect(() => {
     if (isHovered) {
       clearIdle();
-    } else if (morphPhase === "visible") {
+    } else if (!expandingRef.current) {
       scheduleIdle();
     }
-  }, [isHovered, morphPhase, clearIdle, scheduleIdle]);
+  }, [isHovered, clearIdle, scheduleIdle]);
 
   useEffect(() => {
     document.body.classList.add("mini-window");
@@ -82,10 +102,10 @@ export function MiniIsland() {
     });
     onMiniVisibilityChanged((visible) => {
       if (visible) {
-        setMorphPhase("in");
+        expandingRef.current = false;
         setIsIdle(false);
         requestAnimationFrame(() => {
-          setMorphPhase("visible");
+          playMorphIn();
           scheduleIdle();
         });
       }
@@ -93,9 +113,8 @@ export function MiniIsland() {
       unlistenMini = fn;
     });
 
-    // Initial enter morph on mount
     const raf = requestAnimationFrame(() => {
-      setMorphPhase("visible");
+      playMorphIn();
       scheduleIdle();
     });
 
@@ -106,15 +125,37 @@ export function MiniIsland() {
       unlistenTheme?.();
       unlistenMini?.();
     };
-  }, [scheduleIdle, clearIdle]);
+  }, [playMorphIn, scheduleIdle, clearIdle]);
 
   const handleExpandToFull = async () => {
-    if (morphPhase === "out") return;
+    if (expandingRef.current) return;
+    expandingRef.current = true;
     clearIdle();
-    setMorphPhase("out");
-    await new Promise((r) => window.setTimeout(r, 150));
+    const el = pillRef.current;
+    if (el && typeof el.animate === "function") {
+      el.getAnimations().forEach((a) => a.cancel());
+      el.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: 140,
+        easing: "cubic-bezier(0.2, 0, 0.4, 1)",
+        fill: "forwards",
+      });
+      const exitAnim = el.animate(
+        [
+          { transform: "none" },
+          { transform: "translate3d(0, 14px, 0) scale(1.16)" },
+        ],
+        {
+          duration: 190,
+          easing: "cubic-bezier(0.4, 0, 1, 1)",
+          fill: "forwards",
+        },
+      );
+      await exitAnim.finished.catch(() => {});
+    }
     await setMiniIslandVisible(false);
     await focusMainWindow();
+    if (el) el.getAnimations().forEach((a) => a.cancel());
+    expandingRef.current = false;
   };
 
   const mins = String(Math.floor(timer.timeLeft / 60)).padStart(2, "0");
@@ -139,24 +180,14 @@ export function MiniIsland() {
   const ringCirc = 2 * Math.PI * ringR;
   const ringOffset = ringCirc * (1 - progress);
 
-  const targetOpacity =
-    morphPhase === "in"
-      ? 0
-      : morphPhase === "out"
-        ? 0
-        : isIdle && !isHovered
-          ? 0.42
-          : 1;
-  const targetScale =
-    morphPhase === "in" ? 0.86 : morphPhase === "out" ? 1.14 : 1;
-
   return (
     <div
       className={
         isDark ? "dark h-full w-full p-[18px]" : "h-full w-full p-[18px]"
       }
     >
-      <motion.div
+      <div
+        ref={pillRef}
         data-tauri-drag-region
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
@@ -165,26 +196,11 @@ export function MiniIsland() {
           clearIdle();
         }}
         onDoubleClick={handleExpandToFull}
-        animate={{
-          opacity: targetOpacity,
-          scale: targetScale,
-          y: morphPhase === "in" ? -6 : 0,
-        }}
-        transition={{
-          opacity: {
-            duration:
-              morphPhase === "out"
-                ? 0.14
-                : isIdle && !isHovered
-                  ? 0.55
-                  : 0.18,
-            ease: "easeOut",
-          },
-          scale:
-            morphPhase === "out"
-              ? { duration: 0.14, ease: [0.22, 1, 0.36, 1] }
-              : { type: "spring", stiffness: 460, damping: 32 },
-          y: { type: "spring", stiffness: 460, damping: 32 },
+        style={{
+          opacity: isIdle && !isHovered ? 0.42 : 1,
+          transition: isIdle && !isHovered
+            ? "opacity 550ms ease-out"
+            : "opacity 180ms ease-out",
         }}
         className="flex h-full w-full cursor-grab items-center justify-between gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 pr-2 pl-3.5 text-[var(--fg)] shadow-[0_4px_10px_rgba(0,0,0,0.10)] backdrop-blur-md active:cursor-grabbing dark:shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
       >
@@ -286,7 +302,7 @@ export function MiniIsland() {
             <Maximize2 className="h-3.5 w-3.5 stroke-[1.6]" />
           </motion.button>
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 }

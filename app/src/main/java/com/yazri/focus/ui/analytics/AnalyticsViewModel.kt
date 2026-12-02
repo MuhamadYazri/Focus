@@ -29,6 +29,15 @@ data class DistributionSegment(
 )
 
 @Immutable
+data class RecentSessionUi(
+    val categoryName: String,
+    val categoryColor: Color,
+    val durationMinutes: Int,
+    val dateLabel: String,
+    val timeRangeLabel: String
+)
+
+@Immutable
 data class AnalyticsMetrics(
     val displayHours: String,
     val displayPomos: Int,
@@ -42,7 +51,8 @@ data class AnalyticsMetrics(
     val chartPeakLabel: String,
     val chartSlots: List<ChartBarSlot>,
     val distributionTotalTime: String,
-    val segments: List<DistributionSegment>
+    val segments: List<DistributionSegment>,
+    val recentSessions: List<RecentSessionUi>
 )
 
 @Immutable
@@ -427,6 +437,43 @@ object AnalyticsCalculator {
                 }
             }
 
+        val projLookup = projects.associateBy { it.id }
+        val timeFmt = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+        val sysZone = java.time.ZoneId.systemDefault()
+        val recentSessions = filteredSessions
+            .sortedByDescending { it.completedAt }
+            .take(30)
+            .map { s ->
+                val proj = projLookup[s.projectId]
+                val catName = proj?.displayName ?: "General"
+                val catColor = proj?.let { parseHexColor(it.color, FALLBACK_COLORS[0]) } ?: FALLBACK_COLORS[0]
+                val durMins = s.duration.coerceAtLeast(1)
+                val rawDate = s.dateStr.ifBlank { s.completedAt.substringBefore("T") }
+                val dateLbl = runCatching {
+                    LocalDate.parse(rawDate.take(10)).format(shortDateFmt)
+                }.getOrElse { rawDate }
+                val endLocalTime = runCatching {
+                    java.time.OffsetDateTime.parse(s.completedAt).atZoneSameInstant(sysZone).toLocalTime()
+                }.recoverCatching {
+                    java.time.Instant.parse(s.completedAt).atZone(sysZone).toLocalTime()
+                }.recoverCatching {
+                    java.time.LocalDateTime.parse(s.completedAt).toLocalTime()
+                }.getOrNull()
+                val rangeLbl = if (endLocalTime != null) {
+                    val startLocalTime = endLocalTime.minusMinutes(durMins.toLong())
+                    "${startLocalTime.format(timeFmt)}–${endLocalTime.format(timeFmt)}"
+                } else {
+                    ""
+                }
+                RecentSessionUi(
+                    categoryName = catName,
+                    categoryColor = catColor,
+                    durationMinutes = durMins,
+                    dateLabel = dateLbl,
+                    timeRangeLabel = rangeLbl
+                )
+            }
+
         return AnalyticsMetrics(
             displayHours = displayHours,
             displayPomos = displayPomos,
@@ -440,7 +487,8 @@ object AnalyticsCalculator {
             chartPeakLabel = chartPeakLabel,
             chartSlots = chartSlots,
             distributionTotalTime = formatDisplayHours(distTotalMins),
-            segments = activeSegments
+            segments = activeSegments,
+            recentSessions = recentSessions
         )
     }
 }

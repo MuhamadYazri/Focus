@@ -83,19 +83,20 @@ fun TasksScreen(
             }
             if (task.completed && !isExitingComplete) return@filter false
 
-            val st = task.scheduleType.ifBlank { "today" }
+            val st = task.scheduleType.trim().lowercase().ifBlank { "today" }
             when (filterTab) {
                 "Today" -> {
                     when (st) {
-                        "daily", "today" -> true
-                        "date" -> task.scheduledDate != null && task.scheduledDate <= todayStr
+                        "daily", "today", "none" -> true
+                        "date" -> !task.scheduledDate.isNullOrBlank() && task.scheduledDate <= todayStr
                         "weekly" -> task.weeklyDays.isEmpty() || task.weeklyDays.contains(todayDayOfWeek)
                         else -> false
                     }
                 }
                 "Planned" -> {
                     when (st) {
-                        "date" -> task.scheduledDate != null && task.scheduledDate > todayStr
+                        "planned" -> true
+                        "date" -> !task.scheduledDate.isNullOrBlank() && task.scheduledDate > todayStr
                         "weekly" -> task.weeklyDays.isNotEmpty() && !task.weeklyDays.contains(todayDayOfWeek)
                         else -> false
                     }

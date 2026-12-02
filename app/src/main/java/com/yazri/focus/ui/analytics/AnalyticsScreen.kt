@@ -531,6 +531,90 @@ fun AnalyticsScreen(
                 }
             }
         }
+
+        // ── RECENT SESSIONS CARD ──
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .raised(RoundedCornerShape(22.dp), SurfaceWhite, elevation = 7.dp)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "RECENT SESSIONS",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp,
+                color = SoftSage
+            )
+
+            if (metrics.recentSessions.isEmpty()) {
+                Text(
+                    text = "No sessions recorded in this period.",
+                    fontSize = 12.sp,
+                    color = MossSecondary
+                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    metrics.recentSessions.forEach { sess ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(sess.categoryColor)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = sess.categoryName,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = InkDark,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val sub = if (sess.timeRangeLabel.isNotBlank()) {
+                                        "${sess.dateLabel} · ${sess.timeRangeLabel}"
+                                    } else {
+                                        sess.dateLabel
+                                    }
+                                    Text(
+                                        text = sub,
+                                        fontSize = 11.sp,
+                                        color = MossSecondary
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(SurfaceSubtle)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "${sess.durationMinutes}m",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = InkDark
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

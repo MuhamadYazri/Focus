@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import NumberFlow, { NumberFlowGroup } from "@number-flow/react";
 import { motion } from "motion/react";
 import { Maximize2, Pause, Play } from "lucide-react";
 import {
@@ -10,7 +9,13 @@ import {
   setMiniIslandVisible,
   timerToggle,
 } from "./lib/tauri";
-import type { TimerSnapshot } from "./types";
+import type { TaskItem, TimerSnapshot } from "./types";
+
+const MODE_LABELS: Record<string, string> = {
+  work: "Focus",
+  short_break: "Short break",
+  long_break: "Long break",
+};
 
 export function MiniIsland() {
   const [timer, setTimer] = useState<TimerSnapshot>({
@@ -20,6 +25,7 @@ export function MiniIsland() {
     isRunning: false,
     cycleCount: 1,
   });
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [isDark, setIsDark] = useState(true);
 
   useEffect(() => {
@@ -29,6 +35,7 @@ export function MiniIsland() {
 
     getBootstrap().then((data) => {
       setTimer(data.timer);
+      setTasks(data.tasks);
       setIsDark(data.settings.isDarkTheme);
     });
 
@@ -45,71 +52,111 @@ export function MiniIsland() {
     };
   }, []);
 
-  const mins = Math.floor(timer.timeLeft / 60);
-  const secs = timer.timeLeft % 60;
-  const dotColor = timer.isRunning
+  const mins = String(Math.floor(timer.timeLeft / 60)).padStart(2, "0");
+  const secs = String(timer.timeLeft % 60).padStart(2, "0");
+  const progress =
+    timer.totalSecs > 0
+      ? Math.max(0, Math.min(1, 1 - timer.timeLeft / timer.totalSecs))
+      : 0;
+
+  const activeTaskTitle = timer.activeTaskId
+    ? tasks.find((t) => t.id === timer.activeTaskId && !t.isDeleted)?.title
+    : undefined;
+  const subLabel = activeTaskTitle || MODE_LABELS[timer.mode] || "Focus";
+
+  const accentHex = timer.isRunning
     ? timer.mode === "work"
-      ? "bg-[#f97316]"
-      : "bg-[#10b981]"
-    : "bg-neutral-500";
+      ? "#f97316"
+      : "#10b981"
+    : "var(--fg-muted)";
+
+  // Progress ring geometry around 32x32 Play/Pause button
+  const ringR = 14.5;
+  const ringCirc = 2 * Math.PI * ringR;
+  const ringOffset = ringCirc * (1 - progress);
 
   return (
-    <div className={isDark ? "dark h-full w-full p-1" : "h-full w-full p-1"}>
+    <div
+      className={isDark ? "dark h-full w-full p-2.5" : "h-full w-full p-2.5"}
+    >
       <div
         data-tauri-drag-region
-        className="flex h-full w-full cursor-grab items-center justify-between gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 px-3.5 text-[var(--fg)] shadow-lg backdrop-blur-md active:cursor-grabbing"
+        className="flex h-full w-full cursor-grab items-center justify-between gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 pr-2 pl-3.5 text-[var(--fg)] shadow-[0_4px_12px_rgba(0,0,0,0.10)] backdrop-blur-md active:cursor-grabbing dark:shadow-[0_6px_14px_rgba(0,0,0,0.45)]"
       >
+        {/* Left: Status dot + crisp Clash Display countdown + subtle context label */}
         <div
           data-tauri-drag-region
-          className="flex items-center gap-2.5 select-none"
+          className="flex min-w-0 flex-1 items-center gap-2 select-none"
         >
-          <motion.span
-            animate={{
-              scale: timer.isRunning ? [1, 1.25, 1] : 1,
-              opacity: timer.isRunning ? [0.85, 1, 0.85] : 0.55,
-            }}
-            transition={{
-              duration: 2,
-              repeat: timer.isRunning ? Infinity : 0,
-              ease: "easeInOut",
-            }}
-            className={`h-2 w-2 rounded-full ${dotColor}`}
+          <span
+            className="h-2 w-2 shrink-0 rounded-full transition-colors duration-200"
+            style={{ backgroundColor: accentHex }}
           />
-          <NumberFlowGroup>
-            <div
-              data-tauri-drag-region
-              className="tabular-nums flex items-baseline text-[18px] font-semibold tracking-tight"
-            >
-              <NumberFlow
-                value={mins}
-                format={{ minimumIntegerDigits: 2 }}
-                trend={-1}
-              />
-              <span className="mx-0.5 opacity-60">:</span>
-              <NumberFlow
-                value={secs}
-                format={{ minimumIntegerDigits: 2 }}
-                trend={-1}
-              />
-            </div>
-          </NumberFlowGroup>
+          <div
+            data-tauri-drag-region
+            className="font-clash tabular-nums flex shrink-0 items-center text-[18px] leading-none font-semibold tracking-tight"
+          >
+            <span>{mins}</span>
+            <span className="mx-0.5 text-[15px] opacity-45">:</span>
+            <span>{secs}</span>
+          </div>
+          <span className="h-3.5 w-px shrink-0 bg-[var(--border)]" />
+          <span
+            data-tauri-drag-region
+            className="truncate text-[12px] font-medium text-[var(--fg-muted)]"
+          >
+            {subLabel}
+          </span>
         </div>
 
-        <div className="flex items-center gap-1">
+        {/* Right: Play/Pause with SVG progress ring + Expand */}
+        <div className="flex shrink-0 items-center gap-1">
+          <div className="relative flex h-8 w-8 items-center justify-center">
+            <svg
+              className="pointer-events-none absolute inset-0 -rotate-90"
+              width="32"
+              height="32"
+              viewBox="0 0 32 32"
+            >
+              <circle
+                cx="16"
+                cy="16"
+                r={ringR}
+                fill="none"
+                stroke="var(--border)"
+                strokeWidth="1.75"
+              />
+              <circle
+                cx="16"
+                cy="16"
+                r={ringR}
+                fill="none"
+                stroke={accentHex}
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeDasharray={ringCirc}
+                strokeDashoffset={ringOffset}
+                className="transition-[stroke-dashoffset] duration-300"
+              />
+            </svg>
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.92 }}
+              onClick={() => timerToggle().then(setTimer)}
+              aria-label={timer.isRunning ? "Pause" : "Start"}
+              className="relative z-10 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-fg)] transition-colors focus-visible:outline-none"
+            >
+              {timer.isRunning ? (
+                <Pause className="h-3 w-3 fill-current" />
+              ) : (
+                <Play className="ml-0.5 h-3 w-3 fill-current" />
+              )}
+            </motion.button>
+          </div>
+
           <motion.button
-            whileHover={{ scale: 1.06 }}
-            whileTap={{ scale: 0.92 }}
-            onClick={() => timerToggle().then(setTimer)}
-            aria-label={timer.isRunning ? "Pause" : "Start"}
-            className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-fg)] transition-colors"
-          >
-            {timer.isRunning ? (
-              <Pause className="h-3.5 w-3.5 fill-current" />
-            ) : (
-              <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
-            )}
-          </motion.button>
-          <motion.button
+            type="button"
             whileHover={{ scale: 1.06 }}
             whileTap={{ scale: 0.92 }}
             onClick={async () => {
@@ -117,9 +164,9 @@ export function MiniIsland() {
               await focusMainWindow();
             }}
             aria-label="Expand Focus"
-            className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)]"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)] focus-visible:outline-none"
           >
-            <Maximize2 className="h-3.5 w-3.5" />
+            <Maximize2 className="h-3.5 w-3.5 stroke-[1.6]" />
           </motion.button>
         </div>
       </div>

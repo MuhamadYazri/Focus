@@ -10,6 +10,8 @@ import {
   Timer,
 } from "lucide-react";
 import { Toaster, toast } from "sonner";
+import { ReportsTab } from "./components/ReportsTab";
+import { SettingsTab } from "./components/SettingsTab";
 import { TasksTab } from "./components/TasksTab";
 import { TimerTab } from "./components/TimerTab";
 import {
@@ -36,6 +38,7 @@ import {
   timerToggle,
   toggleSubtask,
   toggleTaskCompleted,
+  updateSettings,
   updateTask,
 } from "./lib/tauri";
 import { cn } from "./lib/utils";
@@ -439,27 +442,53 @@ export function App() {
             </motion.div>
           )}
 
-          {(activeTab === "reports" || activeTab === "settings") && (
+          {activeTab === "reports" && (
             <motion.div
-              key={activeTab}
+              key="reports"
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.16, ease: "easeOut" }}
-              className="flex h-full w-full items-center justify-center"
+              className="flex h-full w-full"
             >
-              <div className="flex w-full max-w-md flex-col items-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
-                <h2 className="text-sm font-semibold capitalize">
-                  {activeTab} — Next (Step 2B)
-                </h2>
-                <p className="text-xs text-[var(--fg-muted)]">
-                  Loaded <strong>{tasks.filter((t) => !t.isDeleted).length}</strong>{" "}
-                  tasks,{" "}
-                  <strong>{projects.filter((p) => !p.isDeleted).length}</strong>{" "}
-                  categories, and <strong>{sessions.length}</strong> sessions
-                  from <code>focus-core</code>.
-                </p>
-              </div>
+              <ReportsTab
+                sessions={sessions}
+                projects={projects}
+                settings={settings}
+              />
+            </motion.div>
+          )}
+
+          {activeTab === "settings" && (
+            <motion.div
+              key="settings"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+              className="flex h-full w-full"
+            >
+              <SettingsTab
+                settings={settings}
+                syncState={
+                  bootstrap?.syncState ?? {
+                    cloudSyncEnabled: false,
+                    cloudDirty: false,
+                    cloudLastServerRev: 0,
+                    cloudDatasetEpoch: 0,
+                    cloudPendingReplace: false,
+                  }
+                }
+                cloudStatus={bootstrap?.cloudStatus ?? "disabled"}
+                lanIp={bootstrap?.lanIp ?? "127.0.0.1"}
+                deviceName={bootstrap?.deviceName ?? "Focus Desktop"}
+                appVersion={bootstrap?.appVersion ?? "1.0.2"}
+                onUpdateSettings={async (next) => {
+                  if (!isTauriRuntime()) return;
+                  applyBootstrap(await updateSettings(next));
+                }}
+                onApplyBootstrap={applyBootstrap}
+              />
             </motion.div>
           )}
         </AnimatePresence>

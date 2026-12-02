@@ -6,6 +6,7 @@ import type {
   TaskInput,
   TimerModeKey,
   TimerSnapshot,
+  UpdateCheckPayload,
 } from "../types";
 
 export function isTauriRuntime(): boolean {
@@ -49,6 +50,11 @@ export async function getBootstrap(): Promise<BootstrapPayload> {
         cloudDatasetEpoch: 0,
         cloudPendingReplace: false,
       },
+      cloudStatus: "disabled",
+      lanPairingUri: "",
+      lanIp: "127.0.0.1",
+      deviceName: "Focus Desktop",
+      appVersion: "1.0.2",
       miniVisible: false,
     };
   }
@@ -69,6 +75,8 @@ export const setSoundscape = (soundscape: string) =>
   invoke<DesktopSettings>("set_soundscape", { soundscape });
 export const setSoundVolume = (volume: number) =>
   invoke<DesktopSettings>("set_sound_volume", { volume });
+export const updateSettings = (settings: DesktopSettings) =>
+  invoke<BootstrapPayload>("update_settings", { settings });
 
 export const createTask = (input: TaskInput) =>
   invoke<BootstrapPayload>("create_task", { input });
@@ -85,6 +93,23 @@ export const createProject = (name: string, color: string) =>
   invoke<BootstrapPayload>("create_project", { name, color });
 export const deleteProject = (id: string) =>
   invoke<BootstrapPayload>("delete_project", { id });
+
+export const saveCloudConfig = (url: string, token: string, enabled: boolean) =>
+  invoke<BootstrapPayload>("save_cloud_config", { url, token, enabled });
+export const testCloudConnection = (url: string, token: string) =>
+  invoke<number>("test_cloud_connection", { url, token });
+export const cloudSyncNow = () => invoke<BootstrapPayload>("cloud_sync_now");
+export const getCloudQrSvg = (url: string, token: string) =>
+  invoke<string>("get_cloud_qr_svg", { url, token });
+export const getLanQrSvg = () => invoke<string>("get_lan_qr_svg");
+
+export const exportBackupToPath = (path: string) =>
+  invoke<void>("export_backup_to_path", { path });
+export const importBackupFromPath = (path: string) =>
+  invoke<BootstrapPayload>("import_backup_from_path", { path });
+export const resetAllData = () => invoke<BootstrapPayload>("reset_all_data");
+export const checkForUpdates = () =>
+  invoke<UpdateCheckPayload>("check_for_updates");
 
 export async function setDarkTheme(isDark: boolean): Promise<void> {
   if (!isTauriRuntime()) return;

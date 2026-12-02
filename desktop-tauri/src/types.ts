@@ -86,6 +86,19 @@ export interface TimerSnapshot {
   activeTaskTitle?: string | null;
 }
 
+export interface UpdateInfoDto {
+  versionName: string;
+  releaseName: string;
+  changelog: string;
+  downloadUrl: string;
+  htmlUrl: string;
+}
+
+export interface UpdateCheckPayload {
+  currentVersion: string;
+  update?: UpdateInfoDto | null;
+}
+
 export interface BootstrapPayload {
   timer: TimerSnapshot;
   settings: DesktopSettings;
@@ -93,6 +106,11 @@ export interface BootstrapPayload {
   projects: ProjectItem[];
   sessions: SessionItem[];
   syncState: SyncStateItem;
+  cloudStatus: string;
+  lanPairingUri: string;
+  lanIp: string;
+  deviceName: string;
+  appVersion: string;
   miniVisible: boolean;
 }
 

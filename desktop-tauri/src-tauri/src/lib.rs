@@ -1,15 +1,18 @@
 use focus_core::{
     data::{
-        cloud_sync::{start_cloud_sync_worker, CloudSyncState},
+        backup::{export_backup_json, import_backup_json},
+        cloud_sync::{start_cloud_sync_worker, CloudSyncState, CloudSyncStatus},
         models::{now_ms, DesktopSettings, ProjectItem, SessionItem, SyncStateItem, TaskItem},
         storage::DesktopStorage,
         sync_server::{start_sync_server, SyncServerState},
+        update_checker::{check_latest_release, current_app_version},
     },
     service::{
         audio::DesktopAudioEngine,
         timer::{DesktopTimerEngine, TimerEvent, TimerMode, TimerState},
     },
 };
+use qrcode::{render::svg, QrCode};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -72,6 +75,11 @@ pub struct BootstrapPayload {
     pub projects: Vec<ProjectItem>,
     pub sessions: Vec<SessionItem>,
     pub sync_state: SyncStateItem,
+    pub cloud_status: String,
+    pub lan_pairing_uri: String,
+    pub lan_ip: String,
+    pub device_name: String,
+    pub app_version: String,
     pub mini_visible: bool,
 }
 
@@ -89,6 +97,45 @@ pub struct TaskInput {
     pub duration_minutes: Option<i32>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckPayload {
+    pub current_version: String,
+    pub update: Option<UpdateInfoDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfoDto {
+    pub version_name: String,
+    pub release_name: String,
+    pub changelog: String,
+    pub download_url: String,
+    pub html_url: String,
+}
+
+fn cloud_status_str(status: CloudSyncStatus) -> String {
+    match status {
+        CloudSyncStatus::Disabled => "disabled",
+        CloudSyncStatus::Synced => "synced",
+        CloudSyncStatus::Syncing => "syncing",
+        CloudSyncStatus::OfflineQueued => "offline_queued",
+        CloudSyncStatus::AuthError => "auth_error",
+    }
+    .to_string()
+}
+
+fn render_qr_svg(payload: &str) -> Result<String, String> {
+    let code = QrCode::new(payload.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(code
+        .render::<svg::Color>()
+        .min_dimensions(180, 180)
+        .quiet_zone(true)
+        .dark_color(svg::Color("#111111"))
+        .light_color(svg::Color("#ffffff"))
+        .build())
+}
+
 async fn build_bootstrap(app: &AppHandle, backend: &AppBackend) -> BootstrapPayload {
     let timer_state = backend.timer.get_state().await;
     let storage = backend.storage.read().await;
@@ -104,16 +151,24 @@ async fn build_bootstrap(app: &AppHandle, backend: &AppBackend) -> BootstrapPayl
         projects: storage.projects.clone(),
         sessions: storage.sessions.clone(),
         sync_state: storage.sync_state.clone(),
+        cloud_status: cloud_status_str(backend.cloud_sync.status_snapshot()),
+        lan_pairing_uri: backend.sync_server.get_pairing_qr_payload(),
+        lan_ip: SyncServerState::get_lan_ip(),
+        device_name: backend.sync_server.device_name.clone(),
+        app_version: current_app_version().to_string(),
         mini_visible,
     }
 }
 
-async fn mark_cloud_dirty_and_emit(app: &AppHandle, backend: &AppBackend) {
+async fn mark_cloud_dirty_and_emit(app: &AppHandle, backend: &AppBackend, pending_replace: bool) {
     let should_sync = {
         let mut storage = backend.storage.write().await;
         if storage.sync_state.cloud_sync_enabled {
             let mut next = storage.sync_state.clone();
             next.cloud_dirty = true;
+            if pending_replace {
+                next.cloud_pending_replace = true;
+            }
             storage.save_sync_state(next);
             true
         } else {
@@ -235,7 +290,7 @@ async fn set_soundscape(
     } else {
         backend.audio.play(&soundscape, vol);
     }
-    mark_cloud_dirty_and_emit(&app, &backend).await;
+    mark_cloud_dirty_and_emit(&app, &backend, false).await;
     Ok(next_settings)
 }
 
@@ -256,8 +311,36 @@ async fn set_sound_volume(
     };
     backend.audio.set_volume(clamped);
     backend.audio.refresh_playing_volume(clamped);
-    mark_cloud_dirty_and_emit(&app, &backend).await;
+    mark_cloud_dirty_and_emit(&app, &backend, false).await;
     Ok(next_settings)
+}
+
+#[tauri::command]
+async fn update_settings(
+    mut settings: DesktopSettings,
+    app: AppHandle,
+    backend: State<'_, AppBackend>,
+) -> Result<BootstrapPayload, String> {
+    settings.work_duration = settings.work_duration.clamp(1, 180);
+    settings.short_break_duration = settings.short_break_duration.clamp(1, 60);
+    settings.long_break_duration = settings.long_break_duration.clamp(1, 90);
+    settings.long_break_interval = settings.long_break_interval.clamp(2, 10);
+    settings.daily_goal_hours = settings.daily_goal_hours.clamp(0.5, 16.0);
+    settings.updated_at = now_ms();
+
+    let always_on_top = settings.always_on_top;
+    let is_dark = settings.is_dark_theme;
+    {
+        let mut storage = backend.storage.write().await;
+        storage.save_settings(settings);
+    }
+    backend.timer.refresh_duration_if_paused().await;
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.set_always_on_top(always_on_top);
+    }
+    let _ = app.emit("theme-changed", is_dark);
+    mark_cloud_dirty_and_emit(&app, &backend, false).await;
+    Ok(build_bootstrap(&app, &backend).await)
 }
 
 #[tauri::command]
@@ -298,7 +381,7 @@ async fn create_task(
         tasks.push(item);
         storage.save_tasks(tasks);
     }
-    mark_cloud_dirty_and_emit(&app, &backend).await;
+    mark_cloud_dirty_and_emit(&app, &backend, false).await;
     Ok(build_bootstrap(&app, &backend).await)
 }
 
@@ -339,7 +422,7 @@ async fn update_task(
         cloned
     };
     backend.timer.sync_active_task_metadata(updated_item).await;
-    mark_cloud_dirty_and_emit(&app, &backend).await;
+    mark_cloud_dirty_and_emit(&app, &backend, false).await;
     Ok(build_bootstrap(&app, &backend).await)
 }
 
@@ -363,7 +446,7 @@ async fn toggle_task_completed(
         cloned
     };
     backend.timer.sync_active_task_metadata(updated_item).await;
-    mark_cloud_dirty_and_emit(&app, &backend).await;
+    mark_cloud_dirty_and_emit(&app, &backend, false).await;
     Ok(build_bootstrap(&app, &backend).await)
 }
 
@@ -392,7 +475,7 @@ async fn toggle_subtask(
         cloned
     };
     backend.timer.sync_active_task_metadata(updated_item).await;
-    mark_cloud_dirty_and_emit(&app, &backend).await;
+    mark_cloud_dirty_and_emit(&app, &backend, false).await;
     Ok(build_bootstrap(&app, &backend).await)
 }
 
@@ -415,7 +498,7 @@ async fn delete_task(
     if st.active_task.as_ref().map(|t| t.id.as_str()) == Some(id.as_str()) {
         backend.timer.set_active_task(None).await;
     }
-    mark_cloud_dirty_and_emit(&app, &backend).await;
+    mark_cloud_dirty_and_emit(&app, &backend, false).await;
     Ok(build_bootstrap(&app, &backend).await)
 }
 
@@ -449,7 +532,7 @@ async fn create_project(
         projects.push(item);
         storage.save_projects(projects);
     }
-    mark_cloud_dirty_and_emit(&app, &backend).await;
+    mark_cloud_dirty_and_emit(&app, &backend, false).await;
     Ok(build_bootstrap(&app, &backend).await)
 }
 
@@ -481,8 +564,138 @@ async fn delete_project(
             storage.save_tasks(tasks);
         }
     }
-    mark_cloud_dirty_and_emit(&app, &backend).await;
+    mark_cloud_dirty_and_emit(&app, &backend, false).await;
     Ok(build_bootstrap(&app, &backend).await)
+}
+
+#[tauri::command]
+async fn save_cloud_config(
+    url: String,
+    token: String,
+    enabled: bool,
+    app: AppHandle,
+    backend: State<'_, AppBackend>,
+) -> Result<BootstrapPayload, String> {
+    {
+        let mut storage = backend.storage.write().await;
+        let mut next = storage.sync_state.clone();
+        let trimmed_url = url.trim().trim_end_matches('/').to_string();
+        let trimmed_token = token.trim().to_string();
+        next.cloud_server_url = if trimmed_url.is_empty() {
+            None
+        } else {
+            Some(trimmed_url)
+        };
+        next.cloud_api_token = if trimmed_token.is_empty() {
+            None
+        } else {
+            Some(trimmed_token)
+        };
+        next.cloud_sync_enabled = enabled;
+        storage.save_sync_state(next);
+    }
+    backend.cloud_sync.notify_config_changed();
+    let _ = app.emit("data-changed", ());
+    Ok(build_bootstrap(&app, &backend).await)
+}
+
+#[tauri::command]
+async fn test_cloud_connection(
+    url: String,
+    token: String,
+    backend: State<'_, AppBackend>,
+) -> Result<u64, String> {
+    backend.cloud_sync.test_connection(&url, &token).await
+}
+
+#[tauri::command]
+async fn cloud_sync_now(
+    app: AppHandle,
+    backend: State<'_, AppBackend>,
+) -> Result<BootstrapPayload, String> {
+    backend.cloud_sync.sync_now_async().await?;
+    let _ = app.emit("data-changed", ());
+    Ok(build_bootstrap(&app, &backend).await)
+}
+
+#[tauri::command]
+async fn get_cloud_qr_svg(url: String, token: String) -> Result<String, String> {
+    let payload = CloudSyncState::get_cloud_qr_payload(url.trim(), token.trim());
+    render_qr_svg(&payload)
+}
+
+#[tauri::command]
+async fn get_lan_qr_svg(backend: State<'_, AppBackend>) -> Result<String, String> {
+    let payload = backend.sync_server.get_pairing_qr_payload();
+    render_qr_svg(&payload)
+}
+
+#[tauri::command]
+async fn export_backup_to_path(
+    path: String,
+    backend: State<'_, AppBackend>,
+) -> Result<(), String> {
+    let json = {
+        let storage = backend.storage.read().await;
+        export_backup_json(&storage)?
+    };
+    std::fs::write(&path, json).map_err(|e| format!("Failed to write backup: {e}"))
+}
+
+#[tauri::command]
+async fn import_backup_from_path(
+    path: String,
+    app: AppHandle,
+    backend: State<'_, AppBackend>,
+) -> Result<BootstrapPayload, String> {
+    let raw = std::fs::read_to_string(&path).map_err(|e| format!("Failed to read backup: {e}"))?;
+    let imported = {
+        let storage = backend.storage.read().await;
+        import_backup_json(&raw, &storage.settings)?
+    };
+    {
+        let mut storage = backend.storage.write().await;
+        storage.save_tasks(imported.tasks);
+        storage.save_projects(imported.projects);
+        storage.save_sessions(imported.sessions);
+        storage.save_settings(imported.settings);
+    }
+    backend.timer.set_active_task(None).await;
+    backend.timer.refresh_duration_if_paused().await;
+    mark_cloud_dirty_and_emit(&app, &backend, true).await;
+    Ok(build_bootstrap(&app, &backend).await)
+}
+
+#[tauri::command]
+async fn reset_all_data(
+    app: AppHandle,
+    backend: State<'_, AppBackend>,
+) -> Result<BootstrapPayload, String> {
+    {
+        let mut storage = backend.storage.write().await;
+        storage.save_tasks(Vec::new());
+        storage.save_projects(Vec::new());
+        storage.save_sessions(Vec::new());
+    }
+    backend.timer.set_active_task(None).await;
+    backend.timer.restart().await;
+    mark_cloud_dirty_and_emit(&app, &backend, true).await;
+    Ok(build_bootstrap(&app, &backend).await)
+}
+
+#[tauri::command]
+async fn check_for_updates() -> Result<UpdateCheckPayload, String> {
+    let update = check_latest_release().await?.map(|u| UpdateInfoDto {
+        version_name: u.version_name,
+        release_name: u.release_name,
+        changelog: u.changelog,
+        download_url: u.download_url,
+        html_url: u.html_url,
+    });
+    Ok(UpdateCheckPayload {
+        current_version: current_app_version().to_string(),
+        update,
+    })
 }
 
 #[tauri::command]
@@ -622,6 +835,7 @@ pub fn run() {
             timer_start_task,
             set_soundscape,
             set_sound_volume,
+            update_settings,
             create_task,
             update_task,
             toggle_task_completed,
@@ -629,6 +843,15 @@ pub fn run() {
             delete_task,
             create_project,
             delete_project,
+            save_cloud_config,
+            test_cloud_connection,
+            cloud_sync_now,
+            get_cloud_qr_svg,
+            get_lan_qr_svg,
+            export_backup_to_path,
+            import_backup_from_path,
+            reset_all_data,
+            check_for_updates,
             set_dark_theme,
             set_mini_island_visible,
             focus_main_window,

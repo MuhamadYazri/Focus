@@ -1174,6 +1174,7 @@ version = "1.0.2"
 dependencies = [
  "chrono",
  "focus-core",
+ "qrcode",
  "serde",
  "serde_json",
  "tauri",

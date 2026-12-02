@@ -77,13 +77,15 @@ export function MiniIsland() {
 
   return (
     <div
-      className={isDark ? "dark h-full w-full p-2.5" : "h-full w-full p-2.5"}
+      className={
+        isDark ? "dark h-full w-full p-[18px]" : "h-full w-full p-[18px]"
+      }
     >
       <div
         data-tauri-drag-region
-        className="flex h-full w-full cursor-grab items-center justify-between gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 pr-2 pl-3.5 text-[var(--fg)] shadow-[0_4px_12px_rgba(0,0,0,0.10)] backdrop-blur-md active:cursor-grabbing dark:shadow-[0_6px_14px_rgba(0,0,0,0.45)]"
+        className="flex h-full w-full cursor-grab items-center justify-between gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 pr-2 pl-3.5 text-[var(--fg)] shadow-[0_4px_10px_rgba(0,0,0,0.10)] backdrop-blur-md active:cursor-grabbing dark:shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
       >
-        {/* Left: Status dot + crisp Clash Display countdown + subtle context label */}
+        {/* Left: Status dot + static-width Clash Display countdown + subtle context label */}
         <div
           data-tauri-drag-region
           className="flex min-w-0 flex-1 items-center gap-2 select-none"
@@ -94,11 +96,23 @@ export function MiniIsland() {
           />
           <div
             data-tauri-drag-region
-            className="font-clash tabular-nums flex shrink-0 items-center text-[18px] leading-none font-semibold tracking-tight"
+            className="font-clash flex shrink-0 items-center text-[18px] leading-none font-semibold"
           >
-            <span>{mins}</span>
-            <span className="mx-0.5 text-[15px] opacity-45">:</span>
-            <span>{secs}</span>
+            <span className="inline-block w-[0.68em] text-center">
+              {mins[0]}
+            </span>
+            <span className="inline-block w-[0.68em] text-center">
+              {mins[1]}
+            </span>
+            <span className="inline-block w-[0.34em] text-center text-[15px] opacity-45">
+              :
+            </span>
+            <span className="inline-block w-[0.68em] text-center">
+              {secs[0]}
+            </span>
+            <span className="inline-block w-[0.68em] text-center">
+              {secs[1]}
+            </span>
           </div>
           <span className="h-3.5 w-px shrink-0 bg-[var(--border)]" />
           <span

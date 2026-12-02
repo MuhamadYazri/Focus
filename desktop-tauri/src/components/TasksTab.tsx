@@ -56,12 +56,6 @@ const FILTER_TABS: { id: TaskFilterTab; label: string }[] = [
   { id: "all", label: "All" },
 ];
 
-const PRIORITY_DOT: Record<string, string> = {
-  high: "bg-[#ef4444]",
-  medium: "bg-[#f97316]",
-  low: "bg-neutral-400",
-};
-
 export function TasksTab({
   tasks,
   projects,
@@ -653,13 +647,6 @@ export function TasksTab({
                           onDoubleClick={() => openEditModal(task)}
                         >
                           <div className="flex items-center gap-2">
-                            <span
-                              className={cn(
-                                "h-2 w-2 shrink-0 rounded-full",
-                                PRIORITY_DOT[task.priority.toLowerCase()] ??
-                                  PRIORITY_DOT.medium,
-                              )}
-                            />
                             <span
                               className={cn(
                                 "truncate text-[14px] leading-snug font-medium transition-opacity",

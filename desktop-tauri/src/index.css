@@ -34,12 +34,12 @@
 
 /* Pure monochrome neutral ramp (R == G == B) with focused semantic accents */
 :root {
-  --bg: #ffffff;
-  --surface: #f7f7f7;
+  --bg: #f4f4f4;
+  --surface: #ffffff;
   --surface-elevated: #ebebeb;
-  --border: #e5e5e5;
+  --border: #e4e4e4;
   --fg: #111111;
-  --fg-muted: #737373;
+  --fg-muted: #6b6b6b;
   --primary: #111111;
   --primary-fg: #ffffff;
   --clock-min: #8f908c;

@@ -4,7 +4,7 @@ Apply these exact brand tokens across all Focus-Native Desktop (`desktop-tauri/`
 
 ## 1. Monochrome Neutral Ramp (`R == G == B` Only)
 - **Dark:** Canvas `#0F0F0F`, Surface `#161616`, Elevated `#212121`, Hairline `#262626`, Primary Ink `#F5F5F5`, Muted `#8A8A8A`, Clock Min `#8E8E8E`, Clock Sec `#F5F5F5`.
-- **Light:** Canvas `#FFFFFF`, Surface `#F7F7F7`, Elevated `#EBEBEB`, Hairline `#E5E5E5`, Primary Ink `#111111`, Muted `#737373`, Clock Min `#8F908C`, Clock Sec `#050505`.
+- **Light (closer = brighter):** Canvas `#F4F4F4`, Surface `#FFFFFF`, Elevated `#EBEBEB`, Hairline `#E4E4E4`, Primary Ink `#111111`, Muted `#6B6B6B`, Clock Min `#8F908C`, Clock Sec `#050505`.
 - **Accents (Restrained):** Brand/Active Focus `#F97316`, Positive `#10B981`, Destructive `#EF4444`.
 - **Editorial Category Pigments:** `#171513`, `#C86D1E`/`#E89242`, `#2D6A4F`/`#4CA976`, `#B84A32`/`#E06A50`, `#2B5B84`/`#5890C4`, `#6C466E`/`#A478A6`, `#7A5C38`/`#B58E67`, `#6E6A63`.
 

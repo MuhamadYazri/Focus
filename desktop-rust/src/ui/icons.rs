@@ -1,33 +1,33 @@
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use gpui::{canvas, px, Hsla, IntoElement, SharedString, Styled, TransformationMatrix};
 
 pub struct Icons;
 
+#[repr(usize)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LucideIcon {
-    Plus,
-    Minus,
-    Check,
-    Pin,
-    PinOff,
-    Search,
-    X,
-    ChevronDown,
-    ChevronUp,
-    ChevronLeft,
-    ChevronRight,
-    ChevronsUpDown,
-    ArrowUpRight,
-    Maximize2,
-    Trash2,
-    Play,
-    Pause,
-    RotateCcw,
-    SkipForward,
-    RefreshCw,
-    Folder,
+    Plus = 0,
+    Minus = 1,
+    Check = 2,
+    Pin = 3,
+    PinOff = 4,
+    Search = 5,
+    X = 6,
+    ChevronDown = 7,
+    ChevronUp = 8,
+    ChevronLeft = 9,
+    ChevronRight = 10,
+    ChevronsUpDown = 11,
+    ArrowUpRight = 12,
+    Maximize2 = 13,
+    Trash2 = 14,
+    Play = 15,
+    Pause = 16,
+    RotateCcw = 17,
+    SkipForward = 18,
+    RefreshCw = 19,
+    Folder = 20,
 }
 
 impl LucideIcon {
@@ -92,25 +92,30 @@ impl LucideIcon {
     }
 }
 
-type IconSvgCache = HashMap<(LucideIcon, u32), (SharedString, &'static [u8])>;
+const ICON_COUNT: usize = 21;
+const SW_MIN_TENTHS: u32 = 13;
+const SW_BUCKETS: usize = 10; // 13..=22
+type CachedSvgSlot = OnceLock<(SharedString, &'static [u8])>;
 
 fn cached_lucide_svg(icon: LucideIcon, sw_tenths: u32) -> (SharedString, &'static [u8]) {
-    static CACHE: OnceLock<Mutex<IconSvgCache>> = OnceLock::new();
-    let map = CACHE.get_or_init(|| Mutex::new(HashMap::with_capacity(64)));
-    let mut guard = map.lock().unwrap();
-    if let Some(entry) = guard.get(&(icon, sw_tenths)) {
-        return entry.clone();
-    }
-    let sw = (sw_tenths as f32) / 10.0;
-    let key = SharedString::from(format!("focus-lucide-{}-sw{}", icon.slug(), sw_tenths));
-    let svg_str = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="{:.1}" stroke-linecap="round" stroke-linejoin="round">{}</svg>"#,
-        sw,
-        icon.svg_body()
-    );
-    let bytes: &'static [u8] = Box::leak(svg_str.into_bytes().into_boxed_slice());
-    guard.insert((icon, sw_tenths), (key.clone(), bytes));
-    (key, bytes)
+    static CACHE: [[CachedSvgSlot; SW_BUCKETS]; ICON_COUNT] =
+        [const { [const { OnceLock::new() }; SW_BUCKETS] }; ICON_COUNT];
+    let clamped_sw = sw_tenths.clamp(SW_MIN_TENTHS, SW_MIN_TENTHS + (SW_BUCKETS as u32) - 1);
+    let sw_idx = (clamped_sw - SW_MIN_TENTHS) as usize;
+    CACHE[icon as usize][sw_idx]
+        .get_or_init(|| {
+            let sw = (clamped_sw as f32) / 10.0;
+            let key =
+                SharedString::from(format!("focus-lucide-{}-sw{}", icon.slug(), clamped_sw));
+            let svg_str = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="{:.1}" stroke-linecap="round" stroke-linejoin="round">{}</svg>"#,
+                sw,
+                icon.svg_body()
+            );
+            let bytes: &'static [u8] = Box::leak(svg_str.into_bytes().into_boxed_slice());
+            (key, bytes)
+        })
+        .clone()
 }
 
 pub fn lucide_icon(icon: LucideIcon, size_px: f32, color: Hsla) -> impl IntoElement {

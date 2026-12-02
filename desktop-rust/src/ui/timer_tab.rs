@@ -12,7 +12,7 @@ use crate::ui::components::{
 };
 use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::model::FocusModel;
-use crate::ui::state::{parse_subtasks, truncate_chars};
+use crate::ui::state::truncate_chars;
 use crate::ui::theme::{rgba_u8, with_alpha, FocusPalette};
 
 pub fn render_timer_tab(
@@ -22,6 +22,7 @@ pub fn render_timer_tab(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
+    let active_subtasks = model.update(cx, |m, _| m.get_or_parse_active_subtasks());
     let m = model.read(cx);
     let viewport = if m.last_workspace_size.width >= px(200.) {
         m.last_workspace_size
@@ -94,19 +95,18 @@ pub fn render_timer_tab(
 
     // (task_id, sub_id, raw_title, is_checked)
     let live_subtask_pill: Option<(String, String, String, bool)> =
-        m.timer_state.active_task.as_ref().and_then(|t| {
-            let subs = parse_subtasks(&t.subtasks_json);
+        active_subtasks.and_then(|(tid, subs)| {
             if subs.is_empty() {
                 return None;
             }
             if let Some((htid, hsid, htitle)) = &hold_sub {
-                if htid == &t.id && subs.iter().any(|s| s.id == *hsid && s.completed) {
-                    return Some((t.id.clone(), hsid.clone(), htitle.clone(), true));
+                if *htid == tid && subs.iter().any(|s| s.id == *hsid && s.completed) {
+                    return Some((tid, hsid.clone(), htitle.clone(), true));
                 }
             }
-            subs.into_iter()
+            subs.iter()
                 .find(|s| !s.completed)
-                .map(|s| (t.id.clone(), s.id, s.title, false))
+                .map(|s| (tid, s.id.clone(), s.title.clone(), false))
         });
 
     let menu_open = m.timer_task_menu_open;
@@ -425,16 +425,16 @@ pub fn render_timer_tab(
                                     let chk_fill = if palette.is_dark {
                                         palette.primary
                                     } else {
-                                        rgba_u8(46, 42, 38, 255) // #2E2A26
+                                        rgba_u8(36, 36, 36, 255) // #242424
                                     };
                                     let box_bg = mix_rgb(hsla(0., 0., 0., 0.), chk_fill, chk_t);
                                     let box_border = mix_rgb(unck_border, chk_fill, chk_t);
                                     let label_fg =
                                         mix_rgb(palette.fg_primary, palette.fg_muted, chk_t * 0.72);
                                     let lip_col = if palette.is_dark {
-                                        rgba_u8(16, 15, 13, 255) // #100F0D
+                                        rgba_u8(14, 14, 14, 255) // #0E0E0E
                                     } else {
-                                        rgba_u8(207, 200, 188, 255) // #CFC8BC
+                                        rgba_u8(207, 207, 207, 255) // #CFCFCF
                                     };
                                     let display_sub = truncate_chars(&raw_stitle, 36);
                                     let interactive = vis_target > 0.5;

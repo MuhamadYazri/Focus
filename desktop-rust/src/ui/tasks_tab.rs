@@ -16,10 +16,10 @@ use crate::ui::components::{
 use crate::ui::icons::{lucide_icon, LucideIcon};
 use crate::ui::model::FocusModel;
 use crate::ui::state::{
-    ensure_contrast_hex, is_task_pinned, ActiveModal, ConfirmAction, TaskViewFilter,
-    GENERAL_CATEGORY_HEX,
+    ensure_contrast_hsla, is_task_pinned, ActiveModal, CachedTaskRow, ConfirmAction,
+    TaskViewFilter, GENERAL_CATEGORY_HEX,
 };
-use crate::ui::theme::{parse_hex_color, rgba_u8, with_alpha, FocusPalette};
+use crate::ui::theme::{rgba_u8, with_alpha, FocusPalette};
 
 pub struct TasksInputs {
     pub new_task: Entity<InputState>,
@@ -80,7 +80,7 @@ pub fn render_tasks_tab(
         (
             view,
             projects,
-            m.cached_tasks.clone(),
+            std::sync::Arc::clone(&m.cached_tasks),
             m.task_view_filter,
             m.is_adding_project,
             m.selected_task_id.clone(),
@@ -113,13 +113,13 @@ pub fn render_tasks_tab(
         let is_sel = cur_filter == flt;
         let m_click = model.clone();
         let hov_state = window.use_keyed_state(
-            SharedString::from(format!("tasks-view-hov-st-{}", idx)),
+            gpui::ElementId::named_usize("tasks-view-hov-st", idx),
             cx,
             |_, _| false,
         );
         let is_hov = *hov_state.read(cx);
         let sel_t = spring(
-            SharedString::from(format!("tasks-view-sel-sp-{}", idx)),
+            gpui::ElementId::named_usize("tasks-view-sel-sp", idx),
             if is_sel { 1.0_f32 } else { 0.0_f32 },
             Spring::new(Duration::from_millis(180)).with_damping(0.88),
             window,
@@ -127,7 +127,7 @@ pub fn render_tasks_tab(
         )
         .clamp(0.0, 1.0);
         let hov_t = spring(
-            SharedString::from(format!("tasks-view-hov-sp-{}", idx)),
+            gpui::ElementId::named_usize("tasks-view-hov-sp", idx),
             if is_hov && !is_sel { 1.0_f32 } else { 0.0_f32 },
             Spring::new(Duration::from_millis(160)).with_damping(0.88),
             window,
@@ -144,7 +144,7 @@ pub fn render_tasks_tab(
         );
         sidebar = sidebar.child(
             h_flex()
-                .id(SharedString::from(format!("tasks-view-{}", idx)))
+                .id(gpui::ElementId::named_usize("tasks-view", idx))
                 .w_full()
                 .h(px(32.))
                 .px(px(12.))
@@ -301,9 +301,9 @@ pub fn render_tasks_tab(
     }
 
     let card_bg_rgb = if palette.is_dark {
-        (28_u8, 26_u8, 24_u8)
+        (26_u8, 26_u8, 26_u8)
     } else {
-        (245_u8, 242_u8, 236_u8)
+        (250_u8, 250_u8, 250_u8)
     };
     let mut proj_scroll = v_flex()
         .id("tasks-projects-scroll")
@@ -321,6 +321,9 @@ pub fn render_tasks_tab(
             .map(|(_, c)| *c)
             .unwrap_or(0);
         let m_pclick = model.clone();
+        let m_pdel = model.clone();
+        let pid_del = pid.clone();
+        let pname_del = pname.clone();
         let p_hov_state = window.use_keyed_state(
             SharedString::from(format!("tasks-proj-hov-st-{}", pid)),
             cx,
@@ -347,8 +350,7 @@ pub fn render_tasks_tab(
             cx,
         )
         .clamp(0.0, 1.0);
-        let guarded = ensure_contrast_hex(phex, card_bg_rgb, 3.0, palette.is_dark);
-        let base_dot = parse_hex_color(&guarded);
+        let base_dot = ensure_contrast_hsla(phex, card_bg_rgb, 3.0, palette.is_dark);
         let dot_col = mix_rgb(base_dot, palette.primary_fg, p_sel_t);
         let base_p_bg = with_alpha(palette.bg_muted, p_hov_t);
         let p_row_bg = mix_rgb(base_p_bg, palette.primary, p_sel_t);
@@ -356,6 +358,11 @@ pub fn render_tasks_tab(
         let p_cnt_col = mix_rgb(
             palette.fg_muted,
             with_alpha(palette.primary_fg, 0.72),
+            p_sel_t,
+        );
+        let del_icon_col = mix_rgb(
+            palette.fg_muted,
+            with_alpha(palette.primary_fg, 0.85),
             p_sel_t,
         );
         proj_scroll = proj_scroll.child(
@@ -412,16 +419,67 @@ pub fn render_tasks_tab(
                         ),
                 )
                 .child(
-                    div()
-                        .w(px(22.))
-                        .h(px(20.))
-                        .flex_shrink_0()
-                        .flex()
+                    h_flex()
                         .items_center()
-                        .justify_center()
-                        .text_size(px(12.))
-                        .text_color(p_cnt_col)
-                        .child(cnt.to_string()),
+                        .gap(px(4.))
+                        .flex_shrink_0()
+                        .when(is_p_hov, |row| {
+                            row.child(
+                                div()
+                                    .id(SharedString::from(format!("tasks-proj-del-{}", pid_del)))
+                                    .w(px(20.))
+                                    .h(px(20.))
+                                    .rounded(px(5.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| {
+                                        s.bg(with_alpha(
+                                            if is_sel {
+                                                palette.primary_fg
+                                            } else {
+                                                palette.destructive
+                                            },
+                                            0.16,
+                                        ))
+                                    })
+                                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        let del_id = pid_del.clone();
+                                        let del_name = pname_del.clone();
+                                        m_pdel.update(cx, |m, cx| {
+                                            m.active_modal = Some(ActiveModal::Confirmation {
+                                                title: "Delete category".to_string(),
+                                                message: format!(
+                                                    "Delete category \"{}\"? Tasks in this category will move to General.",
+                                                    del_name
+                                                ),
+                                                confirm_label: "Delete".to_string(),
+                                                destructive: true,
+                                                action: ConfirmAction::DeleteProject(del_id),
+                                            });
+                                            cx.notify();
+                                        });
+                                    })
+                                    .child(lucide_icon(LucideIcon::Trash2, 12.0, del_icon_col)),
+                            )
+                        })
+                        .child(
+                            div()
+                                .w(px(22.))
+                                .h(px(20.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(12.))
+                                .text_color(p_cnt_col)
+                                .child(cnt.to_string()),
+                        ),
                 ),
         );
     }
@@ -447,22 +505,11 @@ pub fn render_tasks_tab(
     let row_bg_inactive = if palette.is_dark {
         palette.bg_muted
     } else {
-        rgba_u8(250, 248, 244, 255) // #FAF8F4
+        rgba_u8(255, 255, 255, 255) // #FFFFFF
     };
 
-    let mut pinned_indices = Vec::new();
-    let mut unpinned_indices = Vec::new();
-    for &idx in &view.filtered_indices {
-        if let Some(t) = tasks_snapshot.get(idx) {
-            if !t.completed && is_task_pinned(&t.priority) {
-                pinned_indices.push(idx);
-            } else {
-                unpinned_indices.push(idx);
-            }
-        }
-    }
-    let has_pinned = !pinned_indices.is_empty();
-    let has_unpinned = !unpinned_indices.is_empty();
+    let has_pinned = !view.pinned_rows.is_empty();
+    let has_unpinned = !view.unpinned_rows.is_empty();
     let pin_hdr_t = transition(
         "pinned-group-header",
         if has_pinned { 1.0_f32 } else { 0.0_f32 },
@@ -472,8 +519,8 @@ pub fn render_tasks_tab(
     );
 
     let mut queue_rows = v_flex().w_full().gap(px(6.));
+    let pin_hdr_clamped = pin_hdr_t.clamp(0.0, 1.0);
     if pin_hdr_t > 0.01 {
-        let pin_hdr_clamped = pin_hdr_t.clamp(0.0, 1.0);
         queue_rows = queue_rows.child(
             h_flex()
                 .w_full()
@@ -494,9 +541,24 @@ pub fn render_tasks_tab(
         );
     }
 
-    let ordered_groups: [(bool, &[usize]); 2] =
-        [(true, &pinned_indices), (false, &unpinned_indices)];
-    for (group_pinned, indices) in ordered_groups {
+    let row_h = if compact_h { 56.0_f32 } else { 62.0_f32 };
+    let row_stride = row_h + 6.0;
+    let total_queue_count = view.pinned_rows.len() + view.unpinned_rows.len();
+    let use_windowing = total_queue_count > 40;
+    let scroll_top_px: f32 = (-inputs.queue_scroll.offset().y).max(px(0.)).into();
+    let vh_px: f32 = viewport.height.into();
+    let overscan_px = row_stride * 8.0;
+    let vis_min_y = (scroll_top_px - overscan_px).max(0.0);
+    let vis_max_y = scroll_top_px + vh_px + overscan_px;
+    let mut cursor_y: f32 = if pin_hdr_t > 0.01 {
+        22.0 * pin_hdr_clamped + 6.0
+    } else {
+        0.0
+    };
+
+    let ordered_groups: [(bool, &[CachedTaskRow]); 2] =
+        [(true, &view.pinned_rows), (false, &view.unpinned_rows)];
+    for (group_pinned, rows) in ordered_groups {
         if !group_pinned && has_pinned && has_unpinned {
             queue_rows = queue_rows.child(
                 h_flex()
@@ -513,44 +575,45 @@ pub fn render_tasks_tab(
                             .child("Tasks"),
                     ),
             );
+            cursor_y += 32.0;
         }
 
-        for &idx in indices {
-            let Some(t) = tasks_snapshot.get(idx) else {
+        let mut skipped_count = 0usize;
+        for row in rows {
+            let row_top = cursor_y;
+            let row_bot = row_top + row_h;
+            cursor_y += row_stride;
+
+            let is_sel = selected_id.as_deref() == Some(row.id.as_str());
+            let is_hovered = hovered_task_id.as_deref() == Some(row.id.as_str());
+            let is_gliding =
+                last_pinned_toggled_at
+                    .as_ref()
+                    .is_some_and(|(last_id, toggled_at)| {
+                        last_id == &row.id && toggled_at.elapsed() < Duration::from_millis(360)
+                    });
+            if use_windowing
+                && !is_sel
+                && !is_hovered
+                && !is_gliding
+                && (row_bot < vis_min_y || row_top > vis_max_y)
+            {
+                skipped_count += 1;
                 continue;
-            };
-            let is_sel = selected_id.as_deref() == Some(t.id.as_str());
-            let is_hovered = hovered_task_id.as_deref() == Some(t.id.as_str());
-            let tid = t.id.clone();
-            let tid_chk = t.id.clone();
-            let tid_hov = t.id.clone();
-            let tid_pin = t.id.clone();
-            let title = t.title.clone();
-            let completed = t.completed;
-            let dur_label = format!("{}m", t.duration_minutes.unwrap_or(25));
-            let proj_info = t
-                .project_id
-                .as_deref()
-                .and_then(|pid| view.project_lookup.get(pid))
-                .cloned();
-            let meta_text = if completed {
-                match &proj_info {
-                    Some((pname, _)) => format!("{} · Completed", pname),
-                    None => "Completed".to_string(),
-                }
-            } else {
-                match &proj_info {
-                    Some((pname, _)) => {
-                        format!(
-                            "{} · {}/{} pomodoros",
-                            pname, t.completed_pomos, t.estimated_pomos
-                        )
-                    }
-                    None => format!("{}/{} pomodoros", t.completed_pomos, t.estimated_pomos),
-                }
-            };
+            }
+            if skipped_count > 0 {
+                let spacer_h = skipped_count as f32 * row_stride - 6.0;
+                queue_rows = queue_rows.child(div().w_full().h(px(spacer_h)).flex_shrink_0());
+                skipped_count = 0;
+            }
+
+            let tid = row.id.clone();
+            let tid_chk = row.id.clone();
+            let tid_hov = row.id.clone();
+            let tid_pin = row.id.clone();
+            let completed = row.completed;
             let row_sel_t = spring(
-                SharedString::from(format!("task-row-sel-sp-{}", tid)),
+                row.sel_sp_id.clone(),
                 if is_sel { 1.0_f32 } else { 0.0_f32 },
                 Spring::new(Duration::from_millis(180)).with_damping(0.88),
                 window,
@@ -558,7 +621,7 @@ pub fn render_tasks_tab(
             )
             .clamp(0.0, 1.0);
             let row_hov_t = spring(
-                SharedString::from(format!("task-row-hov-sp-{}", tid)),
+                row.hov_sp_id.clone(),
                 if is_hovered && !is_sel {
                     1.0_f32
                 } else {
@@ -570,7 +633,7 @@ pub fn render_tasks_tab(
             )
             .clamp(0.0, 1.0);
             let row_done_t = spring(
-                SharedString::from(format!("task-row-done-sp-{}", tid)),
+                row.done_sp_id.clone(),
                 if completed { 1.0_f32 } else { 0.0_f32 },
                 Spring::new(Duration::from_millis(200)).with_damping(0.88),
                 window,
@@ -578,13 +641,12 @@ pub fn render_tasks_tab(
             )
             .clamp(0.0, 1.0);
 
-            let base_dot_col = proj_info
-                .as_ref()
-                .map(|(_, hex)| {
-                    let g = ensure_contrast_hex(hex, card_bg_rgb, 3.0, palette.is_dark);
-                    parse_hex_color(&g)
-                })
-                .unwrap_or(palette.fg_muted);
+            let base_dot_col = if palette.is_dark {
+                row.dot_dark
+            } else {
+                row.dot_light
+            }
+            .unwrap_or(palette.fg_muted);
             let dot_color = mix_rgb(base_dot_col, palette.primary_fg, row_sel_t);
             let unhovered_bg = mix_rgb(row_bg_inactive, palette.bg_background, row_hov_t);
             let row_bg = mix_rgb(unhovered_bg, palette.primary, row_sel_t);
@@ -599,7 +661,7 @@ pub fn render_tasks_tab(
             let dur_fg = mix_rgb(palette.fg_secondary, palette.primary_fg, row_sel_t);
 
             let glide_t = match &last_pinned_toggled_at {
-                Some((last_id, toggled_at)) if last_id == &tid => {
+                Some((last_id, toggled_at)) if last_id == &row.id => {
                     let raw = (toggled_at.elapsed().as_secs_f32() / 0.32).clamp(0.0, 1.0);
                     if raw < 1.0 {
                         window.request_animation_frame();
@@ -611,7 +673,7 @@ pub fn render_tasks_tab(
             let glide_dy = (if group_pinned { 18.0_f32 } else { -18.0_f32 }) * (1.0 - glide_t);
             let show_trigger = group_pinned || is_hovered || is_sel;
             let trigger_t = transition(
-                SharedString::from(format!("pin-trig-{}", tid)),
+                row.pin_trig_id.clone(),
                 if show_trigger { 1.0_f32 } else { 0.0_f32 },
                 Transition::new(Duration::from_millis(160)).easing(Easing::EaseOut),
                 window,
@@ -622,7 +684,6 @@ pub fn render_tasks_tab(
             let m_chk = model.clone();
             let m_hov = model.clone();
             let m_pin = model.clone();
-            let row_h = if compact_h { 56.0_f32 } else { 62.0_f32 };
             let pin_icon = if group_pinned && is_hovered {
                 LucideIcon::PinOff
             } else {
@@ -642,7 +703,7 @@ pub fn render_tasks_tab(
 
             queue_rows = queue_rows.child(
                 div()
-                    .id(SharedString::from(format!("task-row-{}", tid)))
+                    .id(row.row_id.clone())
                     .relative()
                     .when(glide_dy.abs() > 0.05, |d| d.top(px(glide_dy)))
                     .when(glide_t < 0.999, |d| d.opacity(0.45 + 0.55 * glide_t))
@@ -686,7 +747,7 @@ pub fn render_tasks_tab(
                             .items_center()
                             .gap(px(12.))
                             .child(apple_checkbox(
-                                SharedString::from(format!("task-chk-{}", tid_chk)),
+                                row.chk_id.clone(),
                                 completed,
                                 palette,
                                 move |next, _, _, cx| {
@@ -706,7 +767,7 @@ pub fn render_tasks_tab(
                                             .text_size(px(if compact_w { 14. } else { 15. }))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(title_fg)
-                                            .child(title),
+                                            .child(row.title.clone()),
                                     )
                                     .child(
                                         h_flex()
@@ -725,7 +786,7 @@ pub fn render_tasks_tab(
                                                     .truncate()
                                                     .text_size(px(12.))
                                                     .text_color(meta_fg)
-                                                    .child(meta_text),
+                                                    .child(row.meta_text.clone()),
                                             ),
                                     ),
                             ),
@@ -740,12 +801,12 @@ pub fn render_tasks_tab(
                                     .text_size(px(13.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(dur_fg)
-                                    .child(dur_label),
+                                    .child(row.dur_label.clone()),
                             )
                             .when(!completed, |r| {
                                 r.child(
                                     div()
-                                        .id(SharedString::from(format!("task-pin-{}", tid_pin)))
+                                        .id(row.pin_id.clone())
                                         .w(px(30.))
                                         .h(px(30.))
                                         .flex_shrink_0()
@@ -773,6 +834,10 @@ pub fn render_tasks_tab(
                     ),
             );
         }
+        if skipped_count > 0 {
+            let spacer_h = skipped_count as f32 * row_stride - 6.0;
+            queue_rows = queue_rows.child(div().w_full().h(px(spacer_h)).flex_shrink_0());
+        }
     }
 
     let is_queue_empty = view.filtered_indices.is_empty();
@@ -794,13 +859,13 @@ pub fn render_tasks_tab(
         .border_color(palette.border)
         .gap(px(12.))
         .child(
-            // Add task input bar (8px radius, 6px button)
+            // Add task input bar: concentric 10px outer / 6px inner with uniform 4px top/bottom/right inset
             h_flex()
                 .w_full()
-                .h(px(40.))
-                .pl(px(12.))
-                .pr(px(4.))
-                .rounded(px(8.))
+                .h(px(42.))
+                .pl(px(13.))
+                .pr(px(3.))
+                .rounded(px(10.))
                 .bg(palette.bg_background)
                 .border_1()
                 .border_color(palette.border)
@@ -829,8 +894,10 @@ pub fn render_tasks_tab(
                             }
                         },
                     )
-                    .h(px(32.))
-                    .w(px(52.)),
+                    .h(px(34.))
+                    .w(px(58.))
+                    .rounded(px(6.))
+                    .embedded(),
                 ),
         )
         .child(if is_queue_empty {
@@ -949,10 +1016,7 @@ pub fn render_tasks_tab(
         };
         let insp_dot = proj_info
             .as_ref()
-            .map(|(_, hex)| {
-                let g = ensure_contrast_hex(hex, card_bg_rgb, 3.0, palette.is_dark);
-                parse_hex_color(&g)
-            })
+            .map(|(_, hex)| ensure_contrast_hsla(hex, card_bg_rgb, 3.0, palette.is_dark))
             .unwrap_or(palette.fg_muted);
 
         // Duration presets (6px radius)
@@ -1109,10 +1173,8 @@ pub fn render_tasks_tab(
             cx,
         )
         .clamp(0.0, 1.0);
-        let gen_base_dot = {
-            let g = ensure_contrast_hex(GENERAL_CATEGORY_HEX, card_bg_rgb, 3.0, palette.is_dark);
-            parse_hex_color(&g)
-        };
+        let gen_base_dot =
+            ensure_contrast_hsla(GENERAL_CATEGORY_HEX, card_bg_rgb, 3.0, palette.is_dark);
         let gen_dot = mix_rgb(gen_base_dot, palette.primary_fg, gen_sel_t);
         let gen_bg = mix_rgb(palette.bg_background, palette.primary, gen_sel_t);
         let gen_border = mix_rgb(palette.border, palette.primary, gen_sel_t);
@@ -1156,10 +1218,7 @@ pub fn render_tasks_tab(
                 cx,
             )
             .clamp(0.0, 1.0);
-            let p_base_dot = {
-                let g = ensure_contrast_hex(phex, card_bg_rgb, 3.0, palette.is_dark);
-                parse_hex_color(&g)
-            };
+            let p_base_dot = ensure_contrast_hsla(phex, card_bg_rgb, 3.0, palette.is_dark);
             let p_dot = mix_rgb(p_base_dot, palette.primary_fg, chip_sel_t);
             let p_bg = mix_rgb(palette.bg_background, palette.primary, chip_sel_t);
             let p_border = mix_rgb(palette.border, palette.primary, chip_sel_t);

@@ -48,49 +48,98 @@ fn default_daily_goal() -> f32 {
     4.0
 }
 
+fn parse_i64_str(s: &str) -> Option<i64> {
+    let trimmed = s.trim();
+    if let Ok(i) = trimmed.parse::<i64>() {
+        Some(i)
+    } else if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
+        Some(dt.timestamp_millis())
+    } else if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S") {
+        Some(dt.and_utc().timestamp_millis())
+    } else {
+        None
+    }
+}
+
 pub fn deserialize_flexible_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let val = serde_json::Value::deserialize(deserializer)?;
-    match val {
-        serde_json::Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Ok(i)
-            } else if let Some(f) = n.as_f64() {
-                Ok(f as i64)
-            } else {
-                Ok(now_ms())
-            }
+    struct FlexI64Visitor;
+    impl<'de> serde::de::Visitor<'de> for FlexI64Visitor {
+        type Value = i64;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an integer or timestamp string")
         }
-        serde_json::Value::String(s) => {
-            let trimmed = s.trim();
-            if let Ok(i) = trimmed.parse::<i64>() {
-                Ok(i)
-            } else if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
-                Ok(dt.timestamp_millis())
-            } else if let Ok(dt) =
-                chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S")
-            {
-                Ok(dt.and_utc().timestamp_millis())
-            } else {
-                Ok(now_ms())
-            }
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<i64, E> {
+            Ok(v)
         }
-        _ => Ok(now_ms()),
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<i64, E> {
+            Ok(v as i64)
+        }
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<i64, E> {
+            Ok(v as i64)
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<i64, E> {
+            Ok(parse_i64_str(v).unwrap_or_else(now_ms))
+        }
+        fn visit_none<E: serde::de::Error>(self) -> Result<i64, E> {
+            Ok(now_ms())
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<i64, E> {
+            Ok(now_ms())
+        }
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<i64, E> {
+            Ok(now_ms())
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<i64, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(now_ms())
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<i64, A::Error> {
+            while map
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(now_ms())
+        }
     }
+    deserializer.deserialize_any(FlexI64Visitor)
 }
 
 pub fn deserialize_flexible_opt_i64<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let val = serde_json::Value::deserialize(deserializer)?;
-    match val {
-        serde_json::Value::Null => Ok(None),
-        serde_json::Value::Number(n) => Ok(n.as_i64().or_else(|| n.as_f64().map(|f| f as i64))),
-        serde_json::Value::String(s) => {
-            let trimmed = s.trim();
+    struct FlexOptI64Visitor;
+    impl<'de> serde::de::Visitor<'de> for FlexOptI64Visitor {
+        type Value = Option<i64>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an optional integer or timestamp string")
+        }
+        fn visit_none<E: serde::de::Error>(self) -> Result<Option<i64>, E> {
+            Ok(None)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Option<i64>, E> {
+            Ok(None)
+        }
+        fn visit_some<D2: serde::Deserializer<'de>>(
+            self,
+            deserializer: D2,
+        ) -> Result<Option<i64>, D2::Error> {
+            deserializer.deserialize_any(self)
+        }
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Option<i64>, E> {
+            Ok(Some(v))
+        }
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Option<i64>, E> {
+            Ok(Some(v as i64))
+        }
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Option<i64>, E> {
+            Ok(Some(v as i64))
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Option<i64>, E> {
+            let trimmed = v.trim();
             if trimmed.is_empty() || trimmed == "null" {
                 Ok(None)
             } else if let Ok(i) = trimmed.parse::<i64>() {
@@ -101,21 +150,74 @@ where
                 Ok(Some(now_ms()))
             }
         }
-        _ => Ok(None),
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Option<i64>, E> {
+            Ok(None)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Option<i64>, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Option<i64>, A::Error> {
+            while map
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(None)
+        }
     }
+    deserializer.deserialize_any(FlexOptI64Visitor)
 }
 
 pub fn deserialize_flexible_i32<'de, D>(deserializer: D) -> Result<i32, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let val = serde_json::Value::deserialize(deserializer)?;
-    match val {
-        serde_json::Value::Number(n) => Ok(n.as_i64().map(|v| v as i32).unwrap_or(0)),
-        serde_json::Value::String(s) => Ok(s.trim().parse::<i32>().unwrap_or(0)),
-        serde_json::Value::Bool(b) => Ok(if b { 1 } else { 0 }),
-        _ => Ok(0),
+    struct FlexI32Visitor;
+    impl<'de> serde::de::Visitor<'de> for FlexI32Visitor {
+        type Value = i32;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an i32, string, or bool")
+        }
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<i32, E> {
+            Ok(v as i32)
+        }
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<i32, E> {
+            Ok(v as i32)
+        }
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<i32, E> {
+            Ok(v as i32)
+        }
+        fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<i32, E> {
+            Ok(i32::from(v))
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<i32, E> {
+            Ok(v.trim().parse::<i32>().unwrap_or(0))
+        }
+        fn visit_none<E: serde::de::Error>(self) -> Result<i32, E> {
+            Ok(0)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<i32, E> {
+            Ok(0)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<i32, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(0)
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<i32, A::Error> {
+            while map
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(0)
+        }
     }
+    deserializer.deserialize_any(FlexI32Visitor)
 }
 
 pub fn deserialize_flexible_estimated_pomos<'de, D>(deserializer: D) -> Result<i32, D::Error>
@@ -123,43 +225,116 @@ where
     D: serde::Deserializer<'de>,
 {
     let val = deserialize_flexible_i32(deserializer)?;
-    if val <= 0 {
-        Ok(1)
-    } else {
-        Ok(val)
-    }
+    Ok(if val <= 0 { 1 } else { val })
 }
 
 pub fn deserialize_flexible_opt_i32<'de, D>(deserializer: D) -> Result<Option<i32>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let val = serde_json::Value::deserialize(deserializer)?;
-    match val {
-        serde_json::Value::Null => Ok(None),
-        serde_json::Value::Number(n) => Ok(n.as_i64().map(|v| v as i32)),
-        serde_json::Value::String(s) => {
-            let trimmed = s.trim();
+    struct FlexOptI32Visitor;
+    impl<'de> serde::de::Visitor<'de> for FlexOptI32Visitor {
+        type Value = Option<i32>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an optional i32")
+        }
+        fn visit_none<E: serde::de::Error>(self) -> Result<Option<i32>, E> {
+            Ok(None)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Option<i32>, E> {
+            Ok(None)
+        }
+        fn visit_some<D2: serde::Deserializer<'de>>(
+            self,
+            deserializer: D2,
+        ) -> Result<Option<i32>, D2::Error> {
+            deserializer.deserialize_any(self)
+        }
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Option<i32>, E> {
+            Ok(Some(v as i32))
+        }
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Option<i32>, E> {
+            Ok(Some(v as i32))
+        }
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Option<i32>, E> {
+            Ok(Some(v as i32))
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Option<i32>, E> {
+            let trimmed = v.trim();
             if trimmed.is_empty() || trimmed == "null" {
                 Ok(None)
             } else {
                 Ok(trimmed.parse::<i32>().ok())
             }
         }
-        _ => Ok(None),
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Option<i32>, E> {
+            Ok(None)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Option<i32>, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Option<i32>, A::Error> {
+            while map
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(None)
+        }
     }
+    deserializer.deserialize_any(FlexOptI32Visitor)
 }
 
 fn parse_flexible_f32<'de, D>(deserializer: D, fallback: f32) -> Result<f32, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let val = serde_json::Value::deserialize(deserializer)?;
-    match val {
-        serde_json::Value::Number(n) => Ok(n.as_f64().map(|v| v as f32).unwrap_or(fallback)),
-        serde_json::Value::String(s) => Ok(s.trim().parse::<f32>().unwrap_or(fallback)),
-        _ => Ok(fallback),
+    struct FlexF32Visitor(f32);
+    impl<'de> serde::de::Visitor<'de> for FlexF32Visitor {
+        type Value = f32;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a float or numeric string")
+        }
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<f32, E> {
+            Ok(v as f32)
+        }
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<f32, E> {
+            Ok(v as f32)
+        }
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<f32, E> {
+            Ok(v as f32)
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<f32, E> {
+            Ok(v.trim().parse::<f32>().unwrap_or(self.0))
+        }
+        fn visit_none<E: serde::de::Error>(self) -> Result<f32, E> {
+            Ok(self.0)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<f32, E> {
+            Ok(self.0)
+        }
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<f32, E> {
+            Ok(self.0)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<f32, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(self.0)
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<f32, A::Error> {
+            while map
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(self.0)
+        }
     }
+    deserializer.deserialize_any(FlexF32Visitor(fallback))
 }
 
 pub fn deserialize_flexible_volume<'de, D>(deserializer: D) -> Result<f32, D::Error>
@@ -180,37 +355,110 @@ pub fn deserialize_flexible_opt_string<'de, D>(deserializer: D) -> Result<Option
 where
     D: serde::Deserializer<'de>,
 {
-    let val = serde_json::Value::deserialize(deserializer)?;
-    match val {
-        serde_json::Value::Null => Ok(None),
-        serde_json::Value::String(s) => {
-            let trimmed = s.trim();
+    struct FlexOptStrVisitor;
+    impl<'de> serde::de::Visitor<'de> for FlexOptStrVisitor {
+        type Value = Option<String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an optional string or scalar")
+        }
+        fn visit_none<E: serde::de::Error>(self) -> Result<Option<String>, E> {
+            Ok(None)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Option<String>, E> {
+            Ok(None)
+        }
+        fn visit_some<D2: serde::Deserializer<'de>>(
+            self,
+            deserializer: D2,
+        ) -> Result<Option<String>, D2::Error> {
+            deserializer.deserialize_any(self)
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Option<String>, E> {
+            let trimmed = v.trim();
             if trimmed.is_empty() || trimmed == "null" {
                 Ok(None)
             } else {
                 Ok(Some(trimmed.to_string()))
             }
         }
-        serde_json::Value::Number(n) => Ok(Some(n.to_string())),
-        serde_json::Value::Bool(b) => Ok(Some(b.to_string())),
-        _ => Ok(None),
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Option<String>, E> {
+            Ok(Some(v.to_string()))
+        }
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Option<String>, E> {
+            Ok(Some(v.to_string()))
+        }
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Option<String>, E> {
+            Ok(Some(v.to_string()))
+        }
+        fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Option<String>, E> {
+            Ok(Some(v.to_string()))
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Option<String>, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Option<String>, A::Error> {
+            while map
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(None)
+        }
     }
+    deserializer.deserialize_any(FlexOptStrVisitor)
 }
 
 pub fn deserialize_flexible_bool<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let val = serde_json::Value::deserialize(deserializer)?;
-    match val {
-        serde_json::Value::Bool(b) => Ok(b),
-        serde_json::Value::Number(n) => Ok(n.as_i64().map(|v| v != 0).unwrap_or(false)),
-        serde_json::Value::String(s) => {
-            let lower = s.trim().to_lowercase();
-            Ok(lower == "true" || lower == "1")
+    struct FlexBoolVisitor;
+    impl<'de> serde::de::Visitor<'de> for FlexBoolVisitor {
+        type Value = bool;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a boolean, number, or string")
         }
-        _ => Ok(false),
+        fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<bool, E> {
+            Ok(v)
+        }
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<bool, E> {
+            Ok(v != 0)
+        }
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<bool, E> {
+            Ok(v != 0)
+        }
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<bool, E> {
+            Ok(v != 0.0)
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<bool, E> {
+            let trimmed = v.trim();
+            Ok(trimmed.eq_ignore_ascii_case("true") || trimmed == "1")
+        }
+        fn visit_none<E: serde::de::Error>(self) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<bool, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(false)
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
+            while map
+                .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(false)
+        }
     }
+    deserializer.deserialize_any(FlexBoolVisitor)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -432,6 +680,34 @@ pub struct SyncStateItem {
         skip_serializing_if = "Option::is_none"
     )]
     pub last_sync_time: Option<i64>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_flexible_opt_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cloud_server_url: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_flexible_opt_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cloud_api_token: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_flexible_bool")]
+    pub cloud_sync_enabled: bool,
+    #[serde(default, deserialize_with = "deserialize_flexible_bool")]
+    pub cloud_dirty: bool,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_flexible_opt_i64",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cloud_last_sync_time: Option<i64>,
+    #[serde(default)]
+    pub cloud_last_server_rev: u64,
+    #[serde(default)]
+    pub cloud_dataset_epoch: u64,
+    #[serde(default, deserialize_with = "deserialize_flexible_bool")]
+    pub cloud_pending_replace: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

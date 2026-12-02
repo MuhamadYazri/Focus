@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -21,8 +23,8 @@ fn heatmap_cell_id(w_idx: usize, d_idx: usize) -> SharedString {
 
 use chrono::Datelike;
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, App, Entity,
-    InteractiveElement, IntoElement, MouseMoveEvent, ParentElement, SharedString,
+    div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, App, ElementId,
+    Entity, InteractiveElement, IntoElement, MouseMoveEvent, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
 use gpui_base::{h_flex, spring, v_flex, Spring};
@@ -33,10 +35,10 @@ use crate::ui::components::{
 };
 use crate::ui::model::FocusModel;
 use crate::ui::state::{
-    compute_chart_card_height, ensure_contrast_hex, format_hours_compact,
+    compute_chart_card_height, ensure_contrast_hsla, format_hours_compact,
     largest_remainder_percentages, stack_segment_heights_clamped, ReportPeriod, OTHER_CATEGORY_HEX,
 };
-use crate::ui::theme::{parse_hex_color, rgba_u8, with_alpha, FocusPalette};
+use crate::ui::theme::{rgba_u8, with_alpha, FocusPalette};
 
 const BAR_LABEL_H: f32 = 16.0;
 const BAR_LABEL_GAP: f32 = 6.0;
@@ -152,23 +154,29 @@ pub fn render_reports_tab(
     let m_period = model.clone();
 
     let other_hex = if palette.is_dark {
-        "#7C8EA1"
+        "#8C8C8C"
     } else {
         OTHER_CATEGORY_HEX
     };
     let card_bg_rgb = if palette.is_dark {
-        (28_u8, 26_u8, 24_u8)
+        (26_u8, 26_u8, 26_u8)
     } else {
-        (245_u8, 242_u8, 236_u8)
+        (250_u8, 250_u8, 250_u8)
     };
+    let cat_color_memo: RefCell<HashMap<String, gpui::Hsla>> =
+        RefCell::new(HashMap::with_capacity(16));
     let resolve_cat_color = |hex: &str| {
+        if let Some(&cached) = cat_color_memo.borrow().get(hex) {
+            return cached;
+        }
         let base_hex = if hex.eq_ignore_ascii_case(OTHER_CATEGORY_HEX) {
             other_hex
         } else {
             hex
         };
-        let guarded = ensure_contrast_hex(base_hex, card_bg_rgb, 3.0, palette.is_dark);
-        parse_hex_color(&guarded)
+        let col = ensure_contrast_hsla(base_hex, card_bg_rgb, 3.0, palette.is_dark);
+        cat_color_memo.borrow_mut().insert(hex.to_string(), col);
+        col
     };
 
     let goal_str = format_hours_compact((daily_goal_hours * 60.0).round() as i32);
@@ -216,12 +224,6 @@ pub fn render_reports_tab(
             "Sessions",
             report.sessions_count_text.clone(),
             sessions_sub,
-            false,
-        ),
-        (
-            "Current streak",
-            report.streak_text.clone(),
-            report.best_streak_text.clone(),
             false,
         ),
     ];
@@ -309,26 +311,32 @@ pub fn render_reports_tab(
         let seg_heights = stack_segment_heights_clamped(&slot.segments, avail_h, 2.0);
         let is_hovered = hover_bar.as_deref() == Some(slot.tooltip_text.as_str());
         let any_hovered = hover_bar.is_some();
+        let bar_hov_target = if is_hovered { 1.0_f32 } else { 0.0_f32 };
         let bar_hov_t = spring(
-            SharedString::from(format!("rep-bar-hov-sp-{}", s_idx)),
-            if is_hovered { 1.0_f32 } else { 0.0_f32 },
+            ElementId::named_usize("rep-bar-hov-sp", s_idx),
+            bar_hov_target,
             Spring::new(Duration::from_millis(160)).with_damping(0.88),
             window,
             cx,
         )
         .clamp(0.0, 1.0);
+        let bar_dim_target = if any_hovered && !is_hovered {
+            1.0_f32
+        } else {
+            0.0_f32
+        };
         let bar_dim_t = spring(
-            SharedString::from(format!("rep-bar-dim-sp-{}", s_idx)),
-            if any_hovered && !is_hovered {
-                1.0_f32
-            } else {
-                0.0_f32
-            },
+            ElementId::named_usize("rep-bar-dim-sp", s_idx),
+            bar_dim_target,
             Spring::new(Duration::from_millis(160)).with_damping(0.88),
             window,
             cx,
         )
         .clamp(0.0, 1.0);
+        if (bar_hov_t - bar_hov_target).abs() > 0.005 || (bar_dim_t - bar_dim_target).abs() > 0.005
+        {
+            window.request_animation_frame();
+        }
 
         let mut stack_col = v_flex()
             .w(px(bar_w))
@@ -373,7 +381,7 @@ pub fn render_reports_tab(
         let drill_target = slot.drill_down_target;
         bars_row = bars_row.child(
             v_flex()
-                .id(SharedString::from(format!("rep-bar-{}", s_idx)))
+                .id(ElementId::named_usize("rep-bar", s_idx))
                 .items_center()
                 .gap(px(BAR_LABEL_GAP))
                 .when(bar_dim_t > 0.005, |d| d.opacity(1.0 - 0.18 * bar_dim_t))
@@ -387,10 +395,10 @@ pub fn render_reports_tab(
                         })
                 })
                 .on_hover(move |hovered, _, cx| {
-                    let tip_val = if *hovered { Some(tip.clone()) } else { None };
+                    let tip_str = tip.clone();
                     let col_val = if *hovered { slot_top_hex.clone() } else { None };
                     m_hover.update(cx, |m, cx| {
-                        m.set_report_bar_hover_with_color(tip_val, col_val, cx)
+                        m.set_report_bar_hover_for(*hovered, &tip_str, col_val, cx)
                     });
                 })
                 .child(
@@ -496,18 +504,22 @@ pub fn render_reports_tab(
         );
     }
     let extra_cat_count = report.cat_stats.len().saturating_sub(3);
+    let other_pop_target = if other_open && report.cat_stats.len() > 4 {
+        1.0_f32
+    } else {
+        0.0_f32
+    };
     let other_pop_t = spring(
         "reports-other-popover-open",
-        if other_open && report.cat_stats.len() > 4 {
-            1.0_f32
-        } else {
-            0.0_f32
-        },
+        other_pop_target,
         Spring::new(Duration::from_millis(200)).with_damping(0.88),
         window,
         cx,
     )
     .clamp(0.0, 1.0);
+    if (other_pop_t - other_pop_target).abs() > 0.005 {
+        window.request_animation_frame();
+    }
     if report.cat_stats.len() > 4 {
         let m_other = model.clone();
         let other_pill_bg = mix_rgb(palette.bg_background, palette.primary, other_pop_t);
@@ -615,18 +627,18 @@ pub fn render_reports_tab(
     // =========================================================================
     let heat_shades = if palette.is_dark {
         [
-            rgba_u8(38, 35, 32, 255),
-            rgba_u8(60, 56, 50, 255),
-            rgba_u8(94, 88, 79, 255),
-            rgba_u8(152, 146, 134, 255),
+            rgba_u8(36, 36, 36, 255),
+            rgba_u8(58, 58, 58, 255),
+            rgba_u8(92, 92, 92, 255),
+            rgba_u8(150, 150, 150, 255),
             palette.fg_primary,
         ]
     } else {
         [
             palette.bg_background,
-            rgba_u8(213, 207, 196, 255),
-            rgba_u8(166, 159, 148, 255),
-            rgba_u8(94, 88, 79, 255),
+            rgba_u8(212, 212, 212, 255),
+            rgba_u8(163, 163, 163, 255),
+            rgba_u8(92, 92, 92, 255),
             palette.fg_primary,
         ]
     };
@@ -807,12 +819,10 @@ pub fn render_reports_tab(
                             })
                     })
                     .on_hover(move |hovered, _, cx| {
-                        let tip_val = if *hovered {
-                            Some(cell_tip.clone())
-                        } else {
-                            None
-                        };
-                        m_cell_hover.update(cx, |m, cx| m.set_report_cell_hover(tip_val, cx));
+                        let tip_str = cell_tip.clone();
+                        m_cell_hover.update(cx, |m, cx| {
+                            m.set_report_cell_hover_for(*hovered, &tip_str, cx)
+                        });
                     }),
             );
         }
@@ -1012,6 +1022,29 @@ pub fn render_reports_tab(
         .flex_shrink_0()
         .gap(px(4.))
         .items_center()
+        .when(show_reset_today || reset_t > 0.01, |row| {
+            row.child(
+                div()
+                    .relative()
+                    .left(px((1.0 - reset_t) * 6.0))
+                    .mr(px(2.0 * reset_t))
+                    .when(reset_t < 0.999, |d| d.opacity(reset_t))
+                    .child(
+                        pill_button(
+                            "rep-reset-today",
+                            reset_label,
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                            palette,
+                            move |_, _, cx| {
+                                m_reset.update(cx, |m, cx| m.reset_report_offset(cx));
+                            },
+                        )
+                        .h(px(36.))
+                        .with_radius(10.0),
+                    ),
+            )
+        })
         .when(period != ReportPeriod::All, |r| {
             r.child(if can_go_prev {
                 pill_button(
@@ -1026,15 +1059,15 @@ pub fn render_reports_tab(
                         });
                     },
                 )
-                .w(px(30.))
-                .h(px(30.))
-                .rounded(px(8.))
+                .w(px(36.))
+                .h(px(36.))
+                .with_radius(10.0)
                 .into_any_element()
             } else {
                 disabled_pill_button("rep-prev-disabled", "‹", ButtonSize::Sm, palette)
-                    .w(px(30.))
-                    .h(px(30.))
-                    .rounded(px(8.))
+                    .w(px(36.))
+                    .h(px(36.))
+                    .rounded(px(10.))
                     .into_any_element()
             })
             .child(if can_go_next {
@@ -1050,69 +1083,34 @@ pub fn render_reports_tab(
                         });
                     },
                 )
-                .w(px(30.))
-                .h(px(30.))
-                .rounded(px(8.))
+                .w(px(36.))
+                .h(px(36.))
+                .with_radius(10.0)
                 .into_any_element()
             } else {
                 disabled_pill_button("rep-next-disabled", "›", ButtonSize::Sm, palette)
-                    .w(px(30.))
-                    .h(px(30.))
-                    .rounded(px(8.))
+                    .w(px(36.))
+                    .h(px(36.))
+                    .rounded(px(10.))
                     .into_any_element()
             })
-        })
-        .when(show_reset_today || reset_t > 0.01, |row| {
-            row.child(
-                div()
-                    .relative()
-                    .top(px((1.0 - reset_t) * -5.0))
-                    .ml(px(2.0 * reset_t))
-                    .when(reset_t < 0.999, |d| d.opacity(reset_t))
-                    .child(
-                        pill_button(
-                            "rep-reset-today",
-                            reset_label,
-                            ButtonVariant::Secondary,
-                            ButtonSize::Sm,
-                            palette,
-                            move |_, _, cx| {
-                                m_reset.update(cx, |m, cx| m.reset_report_offset(cx));
-                            },
-                        )
-                        .h(px(30.))
-                        .rounded(px(8.)),
-                    ),
-            )
         });
 
-    let header_left = h_flex()
-        .items_center()
-        .gap(px(10.))
+    let header_left = div()
+        .flex_1()
         .min_w(px(0.))
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_size(px(if compact_w { 16. } else { 18. }))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(palette.fg_primary)
-                .child(report.date_range_label.clone()),
-        )
-        .when(period != ReportPeriod::All, |r| r.child(nav_arrows))
-        .child(
-            div()
-                .truncate()
-                .text_size(px(12.))
-                .text_color(palette.fg_muted)
-                .child(report.period_summary_subtitle.clone()),
-        );
+        .truncate()
+        .text_size(px(if compact_w { 16. } else { 18. }))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(palette.fg_primary)
+        .child(report.date_range_label.clone());
 
     let period_pills = segmented_pills(
         "reports-period-pills",
         &["Daily", "Weekly", "Monthly", "All"],
         period_idx,
         pill_w,
-        34.0,
+        36.0,
         palette,
         window,
         cx,
@@ -1127,42 +1125,23 @@ pub fn render_reports_tab(
         },
     );
 
-    let header_right = h_flex().flex_shrink_0().items_center().child(period_pills);
+    let header_right = h_flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(10.))
+        .when(period != ReportPeriod::All, |r| r.child(nav_arrows))
+        .child(period_pills);
 
-    // 4. KPI Strip Polish: Hero Card 1 Typographic Contrast + Animated Goal Progress Bar
+    // 4. KPI Strip Polish: Hero Card 1 Typographic Contrast with Shared Figure Baseline
     let hero_bg = if palette.is_dark {
-        rgba_u8(35, 32, 29, 255)
+        rgba_u8(33, 33, 33, 255)
     } else {
-        rgba_u8(239, 233, 223, 255)
+        rgba_u8(243, 243, 243, 255)
     };
     let hero_border = if palette.is_dark {
-        rgba_u8(62, 56, 49, 255)
+        rgba_u8(56, 56, 56, 255)
     } else {
-        rgba_u8(210, 202, 189, 255)
-    };
-    let show_hero_goal_bar = period != ReportPeriod::All && report.goal_mins > 0;
-    let hero_prog_t = spring(
-        "rep-hero-goal-prog-sp",
-        if show_hero_goal_bar {
-            report.goal_progress_ratio
-        } else {
-            0.0_f32
-        },
-        Spring::new(Duration::from_millis(240)).with_damping(0.86),
-        window,
-        cx,
-    )
-    .clamp(0.0, 1.0);
-    let hero_bar_fill = if report.goal_progress_ratio >= 0.999 {
-        if palette.is_dark {
-            rgba_u8(76, 169, 118, 255)
-        } else {
-            rgba_u8(45, 106, 79, 255)
-        }
-    } else if palette.is_dark {
-        rgba_u8(214, 122, 46, 255)
-    } else {
-        rgba_u8(200, 109, 30, 255)
+        rgba_u8(208, 208, 208, 255)
     };
 
     let render_kpi_card = |(cap, val, sub, is_hero): (&str, String, String, bool)| {
@@ -1214,56 +1193,15 @@ pub fn render_reports_tab(
                     ),
             )
             .child(
-                v_flex()
-                    .w_full()
-                    .gap(px(if is_hero && show_hero_goal_bar {
-                        6.
+                div()
+                    .text_size(px(kpi_val_sz))
+                    .font_weight(if is_hero {
+                        gpui::FontWeight::SEMIBOLD
                     } else {
-                        0.
-                    }))
-                    .child(
-                        div()
-                            .text_size(px(if is_hero {
-                                kpi_val_sz + 2.0
-                            } else {
-                                kpi_val_sz
-                            }))
-                            .font_weight(if is_hero {
-                                gpui::FontWeight::SEMIBOLD
-                            } else {
-                                gpui::FontWeight::MEDIUM
-                            })
-                            .text_color(palette.fg_primary)
-                            .child(val),
-                    )
-                    .when(is_hero && show_hero_goal_bar, |col| {
-                        col.child(
-                            h_flex()
-                                .w_full()
-                                .h(px(3.))
-                                .rounded_full()
-                                .overflow_hidden()
-                                .bg(with_alpha(palette.fg_primary, 0.09))
-                                .when(hero_prog_t > 0.005, |bar| {
-                                    bar.child(
-                                        div()
-                                            .flex_grow(hero_prog_t)
-                                            .flex_basis(px(0.))
-                                            .h_full()
-                                            .rounded_full()
-                                            .bg(hero_bar_fill),
-                                    )
-                                })
-                                .when(hero_prog_t < 0.995, |bar| {
-                                    bar.child(
-                                        div()
-                                            .flex_grow((1.0 - hero_prog_t).max(0.001))
-                                            .flex_basis(px(0.))
-                                            .h_full(),
-                                    )
-                                }),
-                        )
-                    }),
+                        gpui::FontWeight::MEDIUM
+                    })
+                    .text_color(palette.fg_primary)
+                    .child(val),
             )
     };
 
@@ -1290,7 +1228,6 @@ pub fn render_reports_tab(
         .bg(palette.bg_card)
         .border_1()
         .border_color(palette.border)
-        .overflow_hidden()
         .gap(px(8.))
         .child(
             h_flex()
@@ -1663,11 +1600,11 @@ pub fn render_reports_tab(
         last_hover
     };
 
-    let pad_x_ws = if compact_w { 20.0_f32 } else { 28.0_f32 };
+    let pad_x_ws = if vw < 960.0 { 24.0_f32 } else { 32.0_f32 };
     let origin_x = ws_origin.map(|p| f32::from(p.x)).unwrap_or(0.0);
     let origin_y = ws_origin.map(|p| f32::from(p.y)).unwrap_or(0.0);
     let content_w = (vw - pad_x_ws * 2.0).max(260.0);
-    let content_h = (vh - 88.0).max(220.0);
+    let content_h = (vh - 78.0).max(220.0);
 
     let (est_pill_w, flip_left) = if let Some((ref prim_val, ref ctx_lbl, _)) = display_hover {
         let chars = prim_val.chars().count() + ctx_lbl.chars().count();
@@ -1684,7 +1621,7 @@ pub fn render_reports_tab(
         } else {
             (tx + 15.0).max(8.0)
         };
-        let dest_y = (ty + 15.0).clamp(8.0, (content_h - 46.0).max(8.0));
+        let dest_y = (ty + 15.0).clamp(8.0, (content_h - 54.0).max(8.0));
         let (cur_x, cur_y) = follow_pos;
         let nx = cur_x + (dest_x - cur_x) * 0.24;
         let ny = cur_y + (dest_y - cur_y) * 0.24;
@@ -1703,20 +1640,25 @@ pub fn render_reports_tab(
         follow_pos
     };
 
+    let pop_target = if has_hover_data && cursor_pos.is_some() {
+        1.0_f32
+    } else {
+        0.0_f32
+    };
     let pop_t = spring(
         "reports-cursor-follow-pop",
-        if has_hover_data && cursor_pos.is_some() {
-            1.0_f32
-        } else {
-            0.0_f32
-        },
+        pop_target,
         Spring::new(Duration::from_millis(220)).with_damping(0.76),
         window,
         cx,
     )
     .clamp(0.0, 1.0);
+    if (pop_t - pop_target).abs() > 0.005 {
+        window.request_animation_frame();
+    }
 
     let m_cursor = model.clone();
+    let m_leave = model.clone();
 
     div()
         .relative()
@@ -1730,9 +1672,14 @@ pub fn render_reports_tab(
                 .gap(px(gap))
                 .overflow_y_scroll()
                 .track_scroll(&scroll_handle)
+                .on_hover(move |hovered, _, cx| {
+                    if !*hovered {
+                        m_leave.update(cx, |m, cx| m.clear_report_hover_and_notify(cx));
+                    }
+                })
                 .on_mouse_move(move |ev: &MouseMoveEvent, _, cx| {
                     let lx = f32::from(ev.position.x) - origin_x - pad_x_ws;
-                    let ly = f32::from(ev.position.y) - origin_y - 68.0;
+                    let ly = f32::from(ev.position.y) - origin_y - 78.0;
                     m_cursor.update(cx, |m, cx| m.set_report_cursor_pos(lx, ly, cx));
                 })
                 // 1. Asymmetric Header Bar
@@ -1754,25 +1701,19 @@ pub fn render_reports_tab(
                         .child(header_right)
                         .into_any_element()
                 })
-                // 2. 4 KPI Stat Cards (2x2 when <900px) + All-time date range line
+                // 2. 3 KPI Stat Cards (1+2 when <900px) + All-time date range line
                 .child(if stack_vertical {
-                    let [k0, k1, k2, k3] = kpis;
+                    let [k0, k1, k2] = kpis;
                     v_flex()
                         .w_full()
                         .gap(px(gap))
+                        .child(render_kpi_card(k0))
                         .child(
                             h_flex()
                                 .w_full()
                                 .gap(px(gap))
-                                .child(render_kpi_card(k0))
-                                .child(render_kpi_card(k1)),
-                        )
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .gap(px(gap))
-                                .child(render_kpi_card(k2))
-                                .child(render_kpi_card(k3)),
+                                .child(render_kpi_card(k1))
+                                .child(render_kpi_card(k2)),
                         )
                         .into_any_element()
                 } else {

@@ -24,7 +24,7 @@ use crate::data::{
     merge::{SyncMergeEngine, SyncPlan},
     models::{
         now_ms, DesktopSettings, ProjectItem, SessionItem, SyncChoice, SyncDiffItemView,
-        SyncPacket, SyncStateItem, TaskItem,
+        SyncPacket, TaskItem,
     },
     storage::DesktopStorage,
 };
@@ -175,6 +175,23 @@ impl SyncServerState {
     }
 
     pub fn get_lan_ip() -> String {
+        static CACHE: OnceLock<Mutex<Option<(std::time::Instant, String)>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(None));
+        if let Ok(guard) = cache.lock() {
+            if let Some((ts, ref ip)) = *guard {
+                if ts.elapsed() < Duration::from_secs(15) {
+                    return ip.clone();
+                }
+            }
+        }
+        let resolved = Self::query_lan_ip_uncached();
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((std::time::Instant::now(), resolved.clone()));
+        }
+        resolved
+    }
+
+    fn query_lan_ip_uncached() -> String {
         if let Ok(ip) = local_ip_address::local_ip() {
             let s = ip.to_string();
             if s.starts_with("192.168.") || s.starts_with("10.") || s.starts_with("172.") {
@@ -328,23 +345,28 @@ impl SyncServerState {
         sync_ts: i64,
     ) -> SyncPacket {
         let baseline = SyncMergeEngine::build_baseline(&resolved, sync_ts);
-        let mut storage = self.storage.write().await;
-        storage.save_merged_state(
-            resolved.merged_tasks.clone(),
-            resolved.merged_projects.clone(),
-            resolved.merged_sessions.clone(),
-            resolved.merged_settings.clone(),
-        );
-        storage.save_sync_baseline(baseline);
-        let existing_ip = storage.sync_state.paired_client_ip.clone();
-        storage.save_sync_state(SyncStateItem {
-            paired_device_name: Some(remote_name),
-            paired_device_id: Some(remote_id),
-            paired_client_ip: client_ip.or(existing_ip),
-            last_sync_time: Some(sync_ts),
-        });
-        drop(storage);
+        let (writes, disk_lock) = {
+            let mut storage = self.storage.write().await;
+            let existing_ip = storage.sync_state.paired_client_ip.clone();
+            let mut sync_state = storage.sync_state.clone();
+            sync_state.paired_device_name = Some(remote_name);
+            sync_state.paired_device_id = Some(remote_id);
+            sync_state.paired_client_ip = client_ip.or(existing_ip);
+            sync_state.last_sync_time = Some(sync_ts);
+            if sync_state.cloud_sync_enabled {
+                sync_state.cloud_dirty = true;
+            }
+            storage.stage_resolved_sync(
+                resolved.merged_tasks.clone(),
+                resolved.merged_projects.clone(),
+                resolved.merged_sessions.clone(),
+                resolved.merged_settings.clone(),
+                baseline,
+                sync_state,
+            )
+        };
         self.wake_ui();
+        DesktopStorage::flush_writes_async(writes, disk_lock).await;
 
         SyncPacket {
             device_id: self.device_id.clone(),
@@ -401,54 +423,68 @@ pub async fn start_sync_server(
     Ok(())
 }
 
-fn parse_sync_packet(raw_body: &Value) -> (SyncPacket, bool) {
-    let incoming: SyncPacket = match serde_json::from_value(raw_body.clone()) {
-        Ok(packet) => packet,
-        Err(err) => {
-            eprintln!("[SyncServer] Warning: flexible parse fallback: {}", err);
-            let dev_id = raw_body
-                .get("deviceId")
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown")
-                .to_string();
-            let dev_name = raw_body
-                .get("deviceName")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Mobile")
-                .to_string();
-            let tasks: Vec<TaskItem> = raw_body
-                .get("tasks")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            let projects: Vec<ProjectItem> = raw_body
-                .get("projects")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            let sessions: Vec<SessionItem> = raw_body
-                .get("sessions")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            let settings: Option<DesktopSettings> = raw_body
-                .get("settings")
-                .and_then(|v| serde_json::from_value(v.clone()).ok());
-            SyncPacket {
-                device_id: dev_id,
-                device_name: dev_name,
-                timestamp: now_ms(),
-                tasks,
-                projects,
-                sessions,
-                settings,
-            }
-        }
-    };
+#[derive(Deserialize)]
+struct DailyGoalProbeRoot {
+    #[serde(default)]
+    settings: Option<DailyGoalProbeSettings>,
+}
 
-    let incoming_has_daily_goal = raw_body
+#[derive(Deserialize)]
+struct DailyGoalProbeSettings {
+    #[serde(default, rename = "dailyGoalHours")]
+    daily_goal_hours: Option<serde::de::IgnoredAny>,
+}
+
+fn parse_sync_packet_bytes(raw_bytes: &[u8]) -> Result<(SyncPacket, bool), StatusCode> {
+    let incoming_has_daily_goal = serde_json::from_slice::<DailyGoalProbeRoot>(raw_bytes)
+        .ok()
+        .and_then(|p| p.settings)
+        .and_then(|s| s.daily_goal_hours)
+        .is_some();
+
+    if let Ok(packet) = serde_json::from_slice::<SyncPacket>(raw_bytes) {
+        return Ok((packet, incoming_has_daily_goal));
+    }
+
+    let raw_body: Value = serde_json::from_slice(raw_bytes).map_err(|_| StatusCode::BAD_REQUEST)?;
+    eprintln!("[SyncServer] Warning: flexible parse fallback");
+    let dev_id = raw_body
+        .get("deviceId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown")
+        .to_string();
+    let dev_name = raw_body
+        .get("deviceName")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Mobile")
+        .to_string();
+    let tasks: Vec<TaskItem> = raw_body
+        .get("tasks")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let projects: Vec<ProjectItem> = raw_body
+        .get("projects")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let sessions: Vec<SessionItem> = raw_body
+        .get("sessions")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let settings: Option<DesktopSettings> = raw_body
         .get("settings")
-        .and_then(|s| s.get("dailyGoalHours"))
-        .is_some_and(|v| !v.is_null());
-
-    (incoming, incoming_has_daily_goal)
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    Ok((
+        SyncPacket {
+            device_id: dev_id,
+            device_name: dev_name,
+            timestamp: now_ms(),
+            tasks,
+            projects,
+            sessions,
+            settings,
+        },
+        incoming_has_daily_goal,
+    ))
 }
 
 async fn handle_status(State(state): State<Arc<SyncServerState>>) -> Json<Value> {
@@ -472,21 +508,27 @@ async fn handle_pair(
         .and_then(|v| v.as_str())
         .unwrap_or("Mobile Device");
 
-    let mut storage = state.storage.write().await;
-    let already_paired = storage.sync_state.paired_device_id.as_deref() == Some(remote_id);
+    let staged = {
+        let mut storage = state.storage.write().await;
+        let already_paired = storage.sync_state.paired_device_id.as_deref() == Some(remote_id);
+        if token == state.pairing_token || already_paired {
+            let now = now_ms();
+            let existing_ip = storage.sync_state.paired_client_ip.clone();
+            let client_ip = client_addr.map(|a| a.0.ip().to_string()).or(existing_ip);
+            let mut next_sync = storage.sync_state.clone();
+            next_sync.paired_device_name = Some(remote_name.to_string());
+            next_sync.paired_device_id = Some(remote_id.to_string());
+            next_sync.paired_client_ip = client_ip;
+            next_sync.last_sync_time = Some(now);
+            Some(storage.stage_sync_state(next_sync))
+        } else {
+            None
+        }
+    };
 
-    if token == state.pairing_token || already_paired {
-        let now = now_ms();
-        let existing_ip = storage.sync_state.paired_client_ip.clone();
-        let client_ip = client_addr.map(|a| a.0.ip().to_string()).or(existing_ip);
-        storage.save_sync_state(SyncStateItem {
-            paired_device_name: Some(remote_name.to_string()),
-            paired_device_id: Some(remote_id.to_string()),
-            paired_client_ip: client_ip,
-            last_sync_time: Some(now),
-        });
-        drop(storage);
+    if let Some((path, bytes, disk_lock)) = staged {
         state.wake_ui();
+        DesktopStorage::flush_writes_async(vec![(path, bytes)], disk_lock).await;
 
         (
             StatusCode::OK,
@@ -507,47 +549,47 @@ async fn handle_pair(
 async fn handle_exchange(
     client_addr: Option<ConnectInfo<SocketAddr>>,
     State(state): State<Arc<SyncServerState>>,
-    Json(raw_body): Json<Value>,
-) -> (StatusCode, Json<SyncPacket>) {
-    let (incoming, incoming_has_daily_goal) = parse_sync_packet(&raw_body);
+    raw_bytes: axum::body::Bytes,
+) -> Result<(StatusCode, Json<SyncPacket>), StatusCode> {
+    let (incoming, incoming_has_daily_goal) = parse_sync_packet_bytes(&raw_bytes)?;
+    let remote_name = incoming.device_name.clone();
+    let remote_id = incoming.device_id.clone();
 
-    let storage = state.storage.read().await;
-    let mut merged = SyncMergeEngine::merge(
-        &storage.tasks,
-        &storage.projects,
-        &storage.sessions,
-        &storage.settings,
-        incoming.clone(),
-    );
-    if !incoming_has_daily_goal {
-        merged.merged_settings.daily_goal_hours = storage.settings.daily_goal_hours;
-    }
-    drop(storage);
+    let merged = {
+        let storage = state.storage.read().await;
+        let mut m = SyncMergeEngine::merge(
+            &storage.tasks,
+            &storage.projects,
+            &storage.sessions,
+            &storage.settings,
+            incoming,
+        );
+        if !incoming_has_daily_goal {
+            m.merged_settings.daily_goal_hours = storage.settings.daily_goal_hours;
+        }
+        m
+    };
 
     let client_ip = client_addr.map(|a| a.0.ip().to_string());
     let outgoing = state
-        .persist_resolved_state(
-            merged,
-            incoming.device_name,
-            incoming.device_id,
-            client_ip,
-            now_ms(),
-        )
+        .persist_resolved_state(merged, remote_name, remote_id, client_ip, now_ms())
         .await;
 
-    (StatusCode::OK, Json(outgoing))
+    Ok((StatusCode::OK, Json(outgoing)))
 }
 
 async fn handle_diff(
     client_addr: Option<ConnectInfo<SocketAddr>>,
     State(state): State<Arc<SyncServerState>>,
-    Json(raw_body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    let (incoming, incoming_has_daily_goal) = parse_sync_packet(&raw_body);
+    raw_bytes: axum::body::Bytes,
+) -> Result<(StatusCode, Json<Value>), StatusCode> {
+    let (incoming, incoming_has_daily_goal) = parse_sync_packet_bytes(&raw_bytes)?;
     let requested_by_desktop = state
         .desktop_awaiting_snapshot
         .swap(false, Ordering::SeqCst);
     let client_ip = client_addr.map(|a| a.0.ip().to_string());
+    let android_name = incoming.device_name.clone();
+    let android_id = incoming.device_id.clone();
 
     let already_connected = {
         let storage = state.storage.read().await;
@@ -562,7 +604,7 @@ async fn handle_diff(
                 &storage.projects,
                 &storage.sessions,
                 &storage.settings,
-                incoming.clone(),
+                incoming,
             );
             if !incoming_has_daily_goal {
                 m.merged_settings.daily_goal_hours = storage.settings.daily_goal_hours;
@@ -571,13 +613,7 @@ async fn handle_diff(
         };
         let sync_ts = now_ms();
         let outgoing = state
-            .persist_resolved_state(
-                merged,
-                incoming.device_name,
-                incoming.device_id,
-                client_ip,
-                sync_ts,
-            )
+            .persist_resolved_state(merged, android_name, android_id, client_ip, sync_ts)
             .await;
 
         state.clear_pending_review();
@@ -586,14 +622,14 @@ async fn handle_diff(
             state.wake_ui();
         }
 
-        return (
+        return Ok((
             StatusCode::OK,
             Json(json!({
                 "status": "applied",
                 "autoSyncedCount": 0,
                 "packet": outgoing
             })),
-        );
+        ));
     }
 
     let plan = {
@@ -604,7 +640,7 @@ async fn handle_diff(
             &storage.projects,
             &storage.sessions,
             &storage.settings,
-            incoming.clone(),
+            incoming,
             incoming_has_daily_goal,
         )
     };
@@ -614,13 +650,7 @@ async fn handle_diff(
         let resolved =
             SyncMergeEngine::resolve_sync_plan(&plan, &HashMap::new(), sync_ts).expect("no diffs");
         let outgoing = state
-            .persist_resolved_state(
-                resolved,
-                incoming.device_name,
-                incoming.device_id,
-                client_ip,
-                sync_ts,
-            )
+            .persist_resolved_state(resolved, android_name, android_id, client_ip, sync_ts)
             .await;
 
         state.clear_pending_review();
@@ -629,27 +659,26 @@ async fn handle_diff(
             state.wake_ui();
         }
 
-        return (
+        return Ok((
             StatusCode::OK,
             Json(json!({
                 "status": "applied",
                 "autoSyncedCount": plan.auto_add_count,
                 "packet": outgoing
             })),
-        );
+        ));
     }
 
     let review_id = uuid::Uuid::new_v4().to_string();
     let diff_views: Vec<SyncDiffItemView> = plan.diffs.iter().map(|d| d.view.clone()).collect();
     let auto_add_count = plan.auto_add_count;
-    let android_name = incoming.device_name.clone();
 
     if let Ok(mut guard) = state.pending_review.lock() {
         *guard = Some(PendingSyncReview {
             review_id: review_id.clone(),
             desktop_name: state.device_name.clone(),
             android_name: android_name.clone(),
-            android_device_id: incoming.device_id.clone(),
+            android_device_id: android_id.clone(),
             android_client_ip: client_ip.clone(),
             plan,
             created_at: now_ms(),
@@ -657,17 +686,18 @@ async fn handle_diff(
     }
 
     // Record connected client's IP without mutating synced domain data
-    {
+    let (path, bytes, disk_lock) = {
         let mut storage = state.storage.write().await;
         let existing_ip = storage.sync_state.paired_client_ip.clone();
         let last_sync_time = storage.sync_state.last_sync_time;
-        storage.save_sync_state(SyncStateItem {
-            paired_device_name: Some(android_name.clone()),
-            paired_device_id: Some(incoming.device_id),
-            paired_client_ip: client_ip.or(existing_ip),
-            last_sync_time,
-        });
-    }
+        let mut next_sync = storage.sync_state.clone();
+        next_sync.paired_device_name = Some(android_name.clone());
+        next_sync.paired_device_id = Some(android_id);
+        next_sync.paired_client_ip = client_ip.or(existing_ip);
+        next_sync.last_sync_time = last_sync_time;
+        storage.stage_sync_state(next_sync)
+    };
+    DesktopStorage::flush_writes_async(vec![(path, bytes)], disk_lock).await;
 
     state.review_changed_seq.fetch_add(1, Ordering::Relaxed);
     if requested_by_desktop {
@@ -675,7 +705,7 @@ async fn handle_diff(
     }
     state.wake_ui();
 
-    (
+    Ok((
         StatusCode::OK,
         Json(json!({
             "status": "needs_review",
@@ -685,7 +715,7 @@ async fn handle_diff(
             "autoAddCount": auto_add_count,
             "diffs": diff_views
         })),
-    )
+    ))
 }
 
 async fn handle_commit(

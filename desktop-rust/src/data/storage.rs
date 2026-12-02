@@ -4,12 +4,14 @@ use crate::data::models::{
 use std::{
     fs::{self, File},
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc,
     },
 };
+
+pub type StagedWriteBatch = (Vec<(PathBuf, Vec<u8>)>, Arc<std::sync::Mutex<()>>);
 
 pub struct DesktopStorage {
     data_dir: PathBuf,
@@ -20,6 +22,7 @@ pub struct DesktopStorage {
     pub sync_state: SyncStateItem,
     pub sync_baseline: SyncBaseline,
     revision: Arc<AtomicU64>,
+    disk_lock: Arc<std::sync::Mutex<()>>,
 }
 
 impl Default for DesktopStorage {
@@ -30,24 +33,7 @@ impl Default for DesktopStorage {
 
 impl DesktopStorage {
     pub fn new() -> Self {
-        let data_dir = Self::resolve_data_dir();
-        if !data_dir.exists() {
-            let _ = fs::create_dir_all(&data_dir);
-        }
-
-        let mut storage = Self {
-            data_dir,
-            tasks: Vec::new(),
-            projects: Vec::new(),
-            sessions: Vec::new(),
-            settings: DesktopSettings::default(),
-            sync_state: SyncStateItem::default(),
-            sync_baseline: SyncBaseline::default(),
-            revision: Arc::new(AtomicU64::new(1)),
-        };
-
-        storage.load_all();
-        storage
+        Self::with_dir(Self::resolve_data_dir())
     }
 
     pub fn with_dir(dir: PathBuf) -> Self {
@@ -64,6 +50,7 @@ impl DesktopStorage {
             sync_state: SyncStateItem::default(),
             sync_baseline: SyncBaseline::default(),
             revision: Arc::new(AtomicU64::new(1)),
+            disk_lock: Arc::new(std::sync::Mutex::new(())),
         };
 
         storage.load_all();
@@ -74,11 +61,15 @@ impl DesktopStorage {
         self.revision.clone()
     }
 
+    pub fn disk_lock_handle(&self) -> Arc<std::sync::Mutex<()>> {
+        self.disk_lock.clone()
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
     }
 
-    fn bump_revision(&self) {
+    pub fn bump_revision(&self) {
         self.revision.fetch_add(1, Ordering::Release);
     }
 
@@ -114,22 +105,22 @@ impl DesktopStorage {
         PathBuf::from("./focus_data")
     }
 
-    fn tasks_path(&self) -> PathBuf {
+    pub fn tasks_path(&self) -> PathBuf {
         self.data_dir.join("tasks.json")
     }
-    fn projects_path(&self) -> PathBuf {
+    pub fn projects_path(&self) -> PathBuf {
         self.data_dir.join("projects.json")
     }
-    fn sessions_path(&self) -> PathBuf {
+    pub fn sessions_path(&self) -> PathBuf {
         self.data_dir.join("sessions.json")
     }
-    fn settings_path(&self) -> PathBuf {
+    pub fn settings_path(&self) -> PathBuf {
         self.data_dir.join("settings.json")
     }
-    fn sync_state_path(&self) -> PathBuf {
+    pub fn sync_state_path(&self) -> PathBuf {
         self.data_dir.join("sync_state.json")
     }
-    fn sync_baseline_path(&self) -> PathBuf {
+    pub fn sync_baseline_path(&self) -> PathBuf {
         self.data_dir.join("sync_baseline.json")
     }
 
@@ -143,25 +134,50 @@ impl DesktopStorage {
         self.bump_revision();
     }
 
-    fn load_tasks(&self) -> Vec<TaskItem> {
-        let path = self.tasks_path();
+    fn load_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
         if !path.exists() {
-            return Vec::new();
+            return T::default();
         }
-        fs::read_to_string(&path)
+        fs::read(path)
             .ok()
-            .and_then(|data| serde_json::from_str(&data).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default()
     }
 
+    fn load_tasks(&self) -> Vec<TaskItem> {
+        Self::load_json(&self.tasks_path())
+    }
+
     pub fn persist_tasks(&self) {
-        let json = serde_json::to_string_pretty(&self.tasks).unwrap_or_default();
-        let _ = self.atomic_write(&self.tasks_path(), &json);
+        let bytes = serde_json::to_vec(&self.tasks).unwrap_or_default();
+        let _ = self.atomic_write(&self.tasks_path(), &bytes);
+    }
+
+    pub fn mark_cloud_dirty_if_enabled(&mut self) {
+        if self.sync_state.cloud_sync_enabled && !self.sync_state.cloud_dirty {
+            self.sync_state.cloud_dirty = true;
+            let bytes = serde_json::to_vec(&self.sync_state).unwrap_or_default();
+            let _ = Self::write_atomic_raw(&self.sync_state_path(), &bytes);
+        }
     }
 
     pub fn save_tasks(&mut self, tasks: Vec<TaskItem>) {
         self.tasks = tasks;
+        self.mark_cloud_dirty_if_enabled();
         self.persist_tasks();
+    }
+
+    /// Updates in-memory tasks and returns `(path, serialized_bytes, disk_lock)` so callers can
+    /// drop the `RwLock` immediately and flush to disk inside `tokio::task::spawn_blocking`.
+    pub fn stage_tasks(
+        &mut self,
+        tasks: Vec<TaskItem>,
+    ) -> (PathBuf, Vec<u8>, Arc<std::sync::Mutex<()>>) {
+        self.tasks = tasks;
+        self.mark_cloud_dirty_if_enabled();
+        let bytes = serde_json::to_vec(&self.tasks).unwrap_or_default();
+        self.bump_revision();
+        (self.tasks_path(), bytes, self.disk_lock.clone())
     }
 
     fn load_projects(&mut self) -> Vec<ProjectItem> {
@@ -200,100 +216,131 @@ impl DesktopStorage {
             return defaults;
         }
 
-        fs::read_to_string(&path)
-            .ok()
-            .and_then(|data| serde_json::from_str(&data).ok())
-            .unwrap_or_default()
+        Self::load_json(&path)
     }
 
     pub fn persist_projects(&self) {
-        let json = serde_json::to_string_pretty(&self.projects).unwrap_or_default();
-        let _ = self.atomic_write(&self.projects_path(), &json);
+        let bytes = serde_json::to_vec(&self.projects).unwrap_or_default();
+        let _ = self.atomic_write(&self.projects_path(), &bytes);
     }
 
     pub fn save_projects(&mut self, projects: Vec<ProjectItem>) {
         self.projects = projects;
+        self.mark_cloud_dirty_if_enabled();
         self.persist_projects();
     }
 
+    pub fn stage_projects(
+        &mut self,
+        projects: Vec<ProjectItem>,
+    ) -> (PathBuf, Vec<u8>, Arc<std::sync::Mutex<()>>) {
+        self.projects = projects;
+        self.mark_cloud_dirty_if_enabled();
+        let bytes = serde_json::to_vec(&self.projects).unwrap_or_default();
+        self.bump_revision();
+        (self.projects_path(), bytes, self.disk_lock.clone())
+    }
+
     fn load_sessions(&self) -> Vec<SessionItem> {
-        let path = self.sessions_path();
-        if !path.exists() {
-            return Vec::new();
-        }
-        fs::read_to_string(&path)
-            .ok()
-            .and_then(|data| serde_json::from_str(&data).ok())
-            .unwrap_or_default()
+        Self::load_json(&self.sessions_path())
     }
 
     pub fn save_sessions(&mut self, sessions: Vec<SessionItem>) {
         self.sessions = sessions;
-        let json = serde_json::to_string_pretty(&self.sessions).unwrap_or_default();
-        let _ = self.atomic_write(&self.sessions_path(), &json);
+        self.mark_cloud_dirty_if_enabled();
+        let bytes = serde_json::to_vec(&self.sessions).unwrap_or_default();
+        let _ = self.atomic_write(&self.sessions_path(), &bytes);
     }
 
     fn load_settings(&self) -> DesktopSettings {
-        let path = self.settings_path();
-        if !path.exists() {
-            return DesktopSettings::default();
-        }
-        fs::read_to_string(&path)
-            .ok()
-            .and_then(|data| serde_json::from_str(&data).ok())
-            .unwrap_or_default()
+        Self::load_json(&self.settings_path())
     }
 
     pub fn save_settings(&mut self, settings: DesktopSettings) {
         self.settings = settings;
-        let json = serde_json::to_string_pretty(&self.settings).unwrap_or_default();
-        let _ = self.atomic_write(&self.settings_path(), &json);
+        self.mark_cloud_dirty_if_enabled();
+        let bytes = serde_json::to_vec(&self.settings).unwrap_or_default();
+        let _ = self.atomic_write(&self.settings_path(), &bytes);
     }
 
     pub fn update_settings<F: FnOnce(&mut DesktopSettings)>(&mut self, f: F) {
         f(&mut self.settings);
         self.settings.updated_at = crate::data::models::now_ms();
-        let json = serde_json::to_string_pretty(&self.settings).unwrap_or_default();
-        let _ = self.atomic_write(&self.settings_path(), &json);
+        self.mark_cloud_dirty_if_enabled();
+        let bytes = serde_json::to_vec(&self.settings).unwrap_or_default();
+        let _ = self.atomic_write(&self.settings_path(), &bytes);
+    }
+
+    pub fn stage_settings_update<F: FnOnce(&mut DesktopSettings)>(
+        &mut self,
+        f: F,
+    ) -> (PathBuf, Vec<u8>, Arc<std::sync::Mutex<()>>) {
+        f(&mut self.settings);
+        self.settings.updated_at = crate::data::models::now_ms();
+        self.mark_cloud_dirty_if_enabled();
+        let bytes = serde_json::to_vec(&self.settings).unwrap_or_default();
+        self.bump_revision();
+        (self.settings_path(), bytes, self.disk_lock.clone())
     }
 
     fn load_sync_state(&self) -> SyncStateItem {
-        let path = self.sync_state_path();
-        if !path.exists() {
-            return SyncStateItem::default();
-        }
-        fs::read_to_string(&path)
-            .ok()
-            .and_then(|data| serde_json::from_str(&data).ok())
-            .unwrap_or_default()
+        Self::load_json(&self.sync_state_path())
     }
 
     pub fn save_sync_state(&mut self, state: SyncStateItem) {
         self.sync_state = state;
-        let json = serde_json::to_string_pretty(&self.sync_state).unwrap_or_default();
-        let _ = self.atomic_write(&self.sync_state_path(), &json);
+        let bytes = serde_json::to_vec(&self.sync_state).unwrap_or_default();
+        let _ = self.atomic_write(&self.sync_state_path(), &bytes);
+    }
+
+    pub fn stage_sync_state(
+        &mut self,
+        state: SyncStateItem,
+    ) -> (PathBuf, Vec<u8>, Arc<std::sync::Mutex<()>>) {
+        self.sync_state = state;
+        let bytes = serde_json::to_vec(&self.sync_state).unwrap_or_default();
+        self.bump_revision();
+        (self.sync_state_path(), bytes, self.disk_lock.clone())
     }
 
     fn load_sync_baseline(&self) -> SyncBaseline {
-        let path = self.sync_baseline_path();
-        if !path.exists() {
-            return SyncBaseline::default();
-        }
-        fs::read_to_string(&path)
-            .ok()
-            .and_then(|data| serde_json::from_str(&data).ok())
-            .unwrap_or_default()
+        Self::load_json(&self.sync_baseline_path())
     }
 
     pub fn save_sync_baseline(&mut self, baseline: SyncBaseline) {
         self.sync_baseline = baseline;
-        let json = serde_json::to_string_pretty(&self.sync_baseline).unwrap_or_default();
-        let _ = self.atomic_write(&self.sync_baseline_path(), &json);
+        let bytes = serde_json::to_vec(&self.sync_baseline).unwrap_or_default();
+        let _ = self.atomic_write(&self.sync_baseline_path(), &bytes);
     }
 
     pub fn clear_sync_state(&mut self) {
-        self.save_sync_state(SyncStateItem::default());
+        let mut next = self.sync_state.clone();
+        next.paired_device_name = None;
+        next.paired_device_id = None;
+        next.paired_client_ip = None;
+        next.last_sync_time = None;
+        self.save_sync_state(next);
         self.save_sync_baseline(SyncBaseline::default());
+    }
+
+    pub fn stage_clear_sync_state(&mut self) -> StagedWriteBatch {
+        self.sync_state.paired_device_name = None;
+        self.sync_state.paired_device_id = None;
+        self.sync_state.paired_client_ip = None;
+        self.sync_state.last_sync_time = None;
+        self.sync_baseline = SyncBaseline::default();
+        let writes = vec![
+            (
+                self.sync_state_path(),
+                serde_json::to_vec(&self.sync_state).unwrap_or_default(),
+            ),
+            (
+                self.sync_baseline_path(),
+                serde_json::to_vec(&self.sync_baseline).unwrap_or_default(),
+            ),
+        ];
+        self.bump_revision();
+        (writes, self.disk_lock.clone())
     }
 
     pub fn save_merged_state(
@@ -309,14 +356,79 @@ impl DesktopStorage {
         self.save_settings(settings);
     }
 
-    fn atomic_write(&self, target: &PathBuf, content: &str) -> std::io::Result<()> {
+    /// Stages all 6 sync files in memory in one atomic revision bump so callers can release
+    /// `RwLock::write()` immediately and flush all files in a single `spawn_blocking` batch.
+    pub fn stage_resolved_sync(
+        &mut self,
+        tasks: Vec<TaskItem>,
+        projects: Vec<ProjectItem>,
+        sessions: Vec<SessionItem>,
+        settings: DesktopSettings,
+        baseline: SyncBaseline,
+        sync_state: SyncStateItem,
+    ) -> StagedWriteBatch {
+        self.tasks = tasks;
+        self.projects = projects;
+        self.sessions = sessions;
+        self.settings = settings;
+        self.sync_baseline = baseline;
+        self.sync_state = sync_state;
+        let writes = vec![
+            (
+                self.tasks_path(),
+                serde_json::to_vec(&self.tasks).unwrap_or_default(),
+            ),
+            (
+                self.projects_path(),
+                serde_json::to_vec(&self.projects).unwrap_or_default(),
+            ),
+            (
+                self.sessions_path(),
+                serde_json::to_vec(&self.sessions).unwrap_or_default(),
+            ),
+            (
+                self.settings_path(),
+                serde_json::to_vec(&self.settings).unwrap_or_default(),
+            ),
+            (
+                self.sync_baseline_path(),
+                serde_json::to_vec(&self.sync_baseline).unwrap_or_default(),
+            ),
+            (
+                self.sync_state_path(),
+                serde_json::to_vec(&self.sync_state).unwrap_or_default(),
+            ),
+        ];
+        self.bump_revision();
+        (writes, self.disk_lock.clone())
+    }
+
+    pub fn write_atomic_raw(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let tmp = target.with_extension("tmp");
         {
             let mut file = File::create(&tmp)?;
-            file.write_all(content.as_bytes())?;
+            file.write_all(bytes)?;
             file.sync_all()?;
         }
-        fs::rename(tmp, target)?;
+        fs::rename(tmp, target)
+    }
+
+    pub async fn flush_writes_async(
+        writes: Vec<(PathBuf, Vec<u8>)>,
+        disk_lock: Arc<std::sync::Mutex<()>>,
+    ) {
+        let _ = tokio::task::spawn_blocking(move || {
+            let _guard = disk_lock.lock().unwrap_or_else(|e| e.into_inner());
+            for (path, bytes) in writes {
+                let _ = Self::write_atomic_raw(&path, &bytes);
+            }
+        })
+        .await;
+    }
+
+    fn atomic_write(&self, target: &Path, content: &[u8]) -> std::io::Result<()> {
+        let _guard = self.disk_lock.lock().unwrap_or_else(|e| e.into_inner());
+        Self::write_atomic_raw(target, content)?;
         self.bump_revision();
         Ok(())
     }

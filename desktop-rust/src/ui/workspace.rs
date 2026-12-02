@@ -16,7 +16,7 @@ use crate::ui::components::{
 use crate::ui::mini_overlay::{render_mini_island_content, smoothstep, MiniIslandProps};
 use crate::ui::model::FocusModel;
 use crate::ui::reports_tab::render_reports_tab;
-use crate::ui::settings_tab::render_settings_tab;
+use crate::ui::settings_tab::{render_settings_tab, SettingsInputs};
 use crate::ui::state::{ActiveModal, ConfirmAction, DesktopTab, ToastKind, UndoAction};
 use crate::ui::tasks_tab::{render_tasks_tab, TasksInputs};
 use crate::ui::theme::{rgba_u8, with_alpha, FocusPalette};
@@ -126,6 +126,7 @@ fn metaball_shell_svgs() -> (&'static [u8], &'static [u8]) {
 pub struct WorkspaceView {
     model: Entity<FocusModel>,
     tasks_inputs: Option<TasksInputs>,
+    settings_inputs: Option<SettingsInputs>,
     combobox_search: Option<Entity<gpui_base::input::InputState>>,
     focus_handle: gpui::FocusHandle,
     focused_once: bool,
@@ -143,8 +144,10 @@ pub struct WorkspaceView {
     tab_nav_back: bool,
     last_seen_switch_gen: u64,
     bounds_observed: bool,
+    monitors: Vec<gpui::Bounds<gpui::Pixels>>,
     active_monitor: Option<gpui::Bounds<gpui::Pixels>>,
     virtual_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    last_mini_hover_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     last_morph_t: f32,
     last_always_on_top: Option<bool>,
     last_modal_cache: Option<ActiveModal>,
@@ -162,6 +165,7 @@ impl WorkspaceView {
         Self {
             model,
             tasks_inputs: None,
+            settings_inputs: None,
             combobox_search: None,
             focus_handle: cx.focus_handle(),
             focused_once: false,
@@ -179,8 +183,10 @@ impl WorkspaceView {
             tab_nav_back: false,
             last_seen_switch_gen: switch_gen,
             bounds_observed: false,
+            monitors: Vec::new(),
             active_monitor: None,
             virtual_bounds: None,
+            last_mini_hover_bounds: None,
             last_morph_t: 1.0,
             last_always_on_top: None,
             last_modal_cache: None,
@@ -196,6 +202,7 @@ impl WorkspaceView {
             return;
         };
         let v_bounds = crate::ui::app::virtual_desktop_bounds(&snap.monitors, snap.window_bounds);
+        self.monitors = snap.monitors.clone();
         self.virtual_bounds = Some(v_bounds);
         if self.active_monitor.is_none() {
             let initial_mon = snap
@@ -215,6 +222,8 @@ impl WorkspaceView {
         }
         if crate::ui::app::bounds_differ(snap.window_bounds, v_bounds) {
             crate::ui::app::set_x11_window_bounds(window, v_bounds);
+            let aot = self.model.read(cx).cached_settings.always_on_top;
+            crate::ui::app::set_x11_window_always_on_top(window, aot);
         }
     }
 }
@@ -247,6 +256,21 @@ impl Render for WorkspaceView {
         }
         if self.tasks_inputs.is_none() {
             self.tasks_inputs = Some(TasksInputs::new(window, cx));
+        }
+        if self.settings_inputs.is_none() {
+            let (init_url, init_tok) = {
+                let m = self.model.read(cx);
+                (
+                    m.cached_sync_state.cloud_server_url.clone(),
+                    m.cached_sync_state.cloud_api_token.clone(),
+                )
+            };
+            self.settings_inputs = Some(SettingsInputs::new(
+                init_url.as_deref(),
+                init_tok.as_deref(),
+                window,
+                cx,
+            ));
         }
         if self.combobox_search.is_none() {
             let ent = cx.new(|cx| {
@@ -373,13 +397,22 @@ impl Render for WorkspaceView {
         let full_top: f32 = active_mon.origin.y.into();
         let mut full_w: f32 = active_mon.size.width.into();
         let mut full_h: f32 = active_mon.size.height.into();
-        if (self.last_recorded_ws_size.0 - full_w).abs()
-            + (self.last_recorded_ws_size.1 - full_h).abs()
-            > 1.0
+        let origin_changed = self
+            .model
+            .read(cx)
+            .last_workspace_origin
+            .map(|o| (f32::from(o.x) - full_left).abs() + (f32::from(o.y) - full_top).abs() > 1.0)
+            .unwrap_or(true);
+        if origin_changed
+            || (self.last_recorded_ws_size.0 - full_w).abs()
+                + (self.last_recorded_ws_size.1 - full_h).abs()
+                > 1.0
         {
             self.last_recorded_ws_size = (full_w, full_h);
-            self.model
-                .update(cx, |m, _| m.last_workspace_size = active_mon.size);
+            self.model.update(cx, |m, _| {
+                m.last_workspace_size = active_mon.size;
+                m.last_workspace_origin = Some(active_mon.origin);
+            });
         }
         let compact_w = full_w < 960.0;
         let pad_x = if compact_w { 24.0_f32 } else { 32.0_f32 };
@@ -422,16 +455,18 @@ impl Render for WorkspaceView {
         if is_mini_mode {
             if let Some((sx, sy, scx, sty)) = mini_drag_anchor {
                 window.request_animation_frame();
-                if let Some(snap) = crate::ui::app::query_x11_monitor_snapshot(window) {
-                    if !snap.button1_pressed {
+                if let Some((pointer_global, button1_pressed)) =
+                    crate::ui::app::query_x11_pointer_state(window)
+                {
+                    if !button1_pressed {
                         mini_drag_anchor = None;
                         self.model.update(cx, |m, _| m.mini_drag_anchor = None);
-                    } else if let Some((rx, ry)) = snap.pointer_global {
+                    } else if let Some((rx, ry)) = pointer_global {
                         let new_cx = (rx + (scx - sx)).clamp(8.0, (virtual_w - 8.0).max(8.0));
                         let new_ty = (ry + (sty - sy)).clamp(8.0, (virtual_h - 8.0).max(8.0));
                         mini_pos = Some((new_cx, new_ty));
                         if let Some(mon) =
-                            crate::ui::app::monitor_containing_point(&snap.monitors, new_cx, new_ty)
+                            crate::ui::app::monitor_containing_point(&self.monitors, new_cx, new_ty)
                         {
                             self.active_monitor = Some(mon);
                             full_w = mon.size.width.into();
@@ -562,6 +597,7 @@ impl Render for WorkspaceView {
                 point(px(shell_left - 2.0), px(shell_top - 2.0)),
                 size(px(shell_w + 4.0), px(shell_h + 4.0)),
             );
+            self.last_mini_hover_bounds = Some(hover_bounds);
             if crate::ui::app::is_cursor_inside_rect(window, hover_bounds) == Some(false) {
                 self.mini_hovered = false;
                 window.request_animation_frame();
@@ -573,12 +609,32 @@ impl Render for WorkspaceView {
                         .await;
                     let keep_watching = this
                         .update(cx, |view, cx| {
-                            if view.mini_hovered && view.model.read(cx).is_mini_mode {
-                                cx.notify();
-                                true
-                            } else {
+                            let m = view.model.read(cx);
+                            if !view.mini_hovered || !m.is_mini_mode || m.mini_drag_anchor.is_some()
+                            {
                                 view.mini_hover_watchdog_active = false;
+                                return false;
+                            }
+                            let Some(hb) = view.last_mini_hover_bounds else {
+                                return true;
+                            };
+                            let Some(win_handle) = m.workspace_window else {
+                                return true;
+                            };
+                            let exited = win_handle
+                                .update(cx, |_, win, _| {
+                                    crate::ui::app::is_cursor_inside_rect(win, hb) == Some(false)
+                                })
+                                .unwrap_or(false);
+                            if exited {
+                                view.mini_hovered = false;
+                                view.mini_hover_watchdog_active = false;
+                                cx.notify();
                                 false
+                            } else {
+                                // Cursor is still inside Mini Island — do NOT call cx.notify()
+                                // so settled hover consumes 0% GPU/CPU redraws!
+                                true
                             }
                         })
                         .unwrap_or(false);
@@ -690,14 +746,14 @@ impl Render for WorkspaceView {
                 let pill_left = (49.0 + dock_pos * 102.0) - pill_w * 0.5;
                 let pill_top = 7.0 + squeeze_y * 0.5;
                 let shell_fill = if palette.is_dark {
-                    rgba_u8(28, 26, 24, 255)
+                    rgba_u8(26, 26, 26, 255)
                 } else {
-                    rgba_u8(23, 21, 19, 255)
+                    rgba_u8(20, 20, 20, 255)
                 };
                 let shell_stroke = if palette.is_dark {
-                    rgba_u8(54, 50, 45, 255)
+                    rgba_u8(50, 50, 50, 255)
                 } else {
-                    rgba_u8(42, 39, 36, 255)
+                    rgba_u8(40, 40, 40, 255)
                 };
                 let active_pill_bg = if palette.is_dark {
                     rgba_u8(214, 122, 46, 255)
@@ -717,7 +773,7 @@ impl Render for WorkspaceView {
                             move |bounds, _, window, cx| {
                                 let _ = window.paint_svg(
                                     bounds,
-                                    SharedString::from("metaball-shell-fill"),
+                                    SharedString::new_static("metaball-shell-fill"),
                                     Some(fill_svg),
                                     gpui::TransformationMatrix::unit(),
                                     shell_fill,
@@ -725,7 +781,7 @@ impl Render for WorkspaceView {
                                 );
                                 let _ = window.paint_svg(
                                     bounds,
-                                    SharedString::from("metaball-shell-stroke"),
+                                    SharedString::new_static("metaball-shell-stroke"),
                                     Some(stroke_svg),
                                     gpui::TransformationMatrix::unit(),
                                     shell_stroke,
@@ -769,22 +825,26 @@ impl Render for WorkspaceView {
                     .children(tabs_meta.into_iter().enumerate().map(|(idx, (lbl, tb))| {
                         let m_t = self.model.clone();
                         let hov_state = window.use_keyed_state(
-                            SharedString::from(format!("dock-tab-hov-st-{}", idx)),
+                            gpui::ElementId::named_usize("dock-tab-hov-st", idx),
                             cx,
                             |_, _| false,
                         );
                         let is_hov = *hov_state.read(cx);
+                        let hov_target = if is_hov { 1.0_f32 } else { 0.0_f32 };
                         let hov_t = spring(
-                            SharedString::from(format!("dock-tab-hov-{}", idx)),
-                            if is_hov { 1.0_f32 } else { 0.0_f32 },
+                            gpui::ElementId::named_usize("dock-tab-hov", idx),
+                            hov_target,
                             Spring::new(Duration::from_millis(180)).with_damping(0.88),
                             window,
                             cx,
                         )
                         .clamp(0.0, 1.0);
+                        if (hov_t - hov_target).abs() > 0.005 {
+                            window.request_animation_frame();
+                        }
                         let sel_prox = (1.0_f32 - (dock_pos - idx as f32).abs()).clamp(0.0, 1.0);
-                        let inactive_fg = rgba_u8(184, 178, 168, 255);
-                        let hovered_fg = rgba_u8(250, 248, 244, 255);
+                        let inactive_fg = rgba_u8(178, 178, 178, 255);
+                        let hovered_fg = rgba_u8(250, 250, 250, 255);
                         let active_fg = rgba_u8(255, 255, 255, 255);
                         let unselected_fg = mix_rgb(inactive_fg, hovered_fg, hov_t);
                         let fg = mix_rgb(unselected_fg, active_fg, sel_prox);
@@ -792,7 +852,7 @@ impl Render for WorkspaceView {
                             rgba_u8(255, 255, 255, (20.0 * hov_t * (1.0 - sel_prox)) as u8);
 
                         div()
-                            .id(SharedString::from(format!("dock-tab-{}", idx)))
+                            .id(gpui::ElementId::named_usize("dock-tab", idx))
                             .absolute()
                             .left(px(centers[idx] - 44.0))
                             .top(px(1.))
@@ -856,29 +916,34 @@ impl Render for WorkspaceView {
                             },
                         ))
                     })
-                    .child(
+                    .child({
+                        let mini_lip = if palette.is_dark {
+                            rgba_u8(14, 14, 14, 255)
+                        } else {
+                            rgba_u8(207, 207, 207, 255)
+                        };
                         h_flex()
                             .id("dock-mini-btn")
                             .relative()
                             .h(px(36.))
-                            .px(px(12.))
+                            .px(px(13.))
                             .gap(px(6.))
-                            .rounded(px(8.))
+                            .rounded(px(10.))
                             .bg(palette.bg_card)
                             .border_1()
                             .border_color(palette.border)
                             .shadow(vec![
                                 gpui::BoxShadow {
-                                    color: rgba_u8(0, 0, 0, if palette.is_dark { 180 } else { 38 }),
-                                    offset: gpui::point(px(0.), px(2.)),
-                                    blur_radius: px(0.),
+                                    color: mini_lip,
+                                    offset: gpui::point(px(0.), px(1.5)),
+                                    blur_radius: px(0.5),
                                     spread_radius: px(0.),
                                     inset: false,
                                 },
                                 gpui::BoxShadow {
-                                    color: rgba_u8(0, 0, 0, if palette.is_dark { 90 } else { 18 }),
-                                    offset: gpui::point(px(0.), px(3.)),
-                                    blur_radius: px(6.),
+                                    color: rgba_u8(0, 0, 0, if palette.is_dark { 72 } else { 14 }),
+                                    offset: gpui::point(px(0.), px(2.)),
+                                    blur_radius: px(4.),
                                     spread_radius: px(0.),
                                     inset: false,
                                 },
@@ -886,11 +951,11 @@ impl Render for WorkspaceView {
                             .items_center()
                             .cursor_pointer()
                             .hover(|s| s.bg(palette.bg_muted))
-                            .active(|s| {
+                            .active(move |s| {
                                 s.top(px(1.)).shadow(vec![gpui::BoxShadow {
-                                    color: rgba_u8(0, 0, 0, if palette.is_dark { 180 } else { 38 }),
-                                    offset: gpui::point(px(0.), px(1.)),
-                                    blur_radius: px(0.),
+                                    color: mini_lip,
+                                    offset: gpui::point(px(0.), px(0.5)),
+                                    blur_radius: px(0.5),
                                     spread_radius: px(0.),
                                     inset: false,
                                 }])
@@ -900,13 +965,13 @@ impl Render for WorkspaceView {
                             })
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(px(12.5))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(palette.fg_primary)
                                     .child("Mini"),
                             )
-                            .child(external_arrow_icon(palette.fg_secondary)),
-                    ),
+                            .child(external_arrow_icon(palette.fg_secondary))
+                    }),
             );
 
         let render_tab_pane = |tab: DesktopTab, window: &mut Window, cx: &mut Context<Self>| {
@@ -930,9 +995,14 @@ impl Render for WorkspaceView {
                 DesktopTab::Reports => {
                     render_reports_tab(self.model.clone(), palette, window, cx).into_any_element()
                 }
-                DesktopTab::Settings => {
-                    render_settings_tab(self.model.clone(), palette, window, cx).into_any_element()
-                }
+                DesktopTab::Settings => render_settings_tab(
+                    self.model.clone(),
+                    self.settings_inputs.as_ref().unwrap(),
+                    palette,
+                    window,
+                    cx,
+                )
+                .into_any_element(),
             };
             div()
                 .size_full()
@@ -955,7 +1025,7 @@ impl Render for WorkspaceView {
             .font_family("Inter")
             .bg(hsla(0., 0., 0., 0.))
             .when(is_mini_mode, |r| {
-                r.on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                r.on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
                     let lx = f32::from(ev.position.x);
                     let ly = f32::from(ev.position.y);
                     if ev.pressed_button == Some(MouseButton::Left) {
@@ -964,23 +1034,21 @@ impl Render for WorkspaceView {
                             this.mini_hovered = true;
                             let new_cx = (scx + (lx - sx)).clamp(8.0, (virtual_w - 8.0).max(8.0));
                             let new_ty = (sty + (ly - sy)).clamp(8.0, (virtual_h - 8.0).max(8.0));
-                            if let Some(snap) = crate::ui::app::query_x11_monitor_snapshot(window) {
-                                if let Some(mon) = crate::ui::app::monitor_containing_point(
-                                    &snap.monitors,
-                                    new_cx,
-                                    new_ty,
-                                ) {
-                                    this.active_monitor = Some(mon);
-                                    let mw: f32 = mon.size.width.into();
-                                    let mh: f32 = mon.size.height.into();
-                                    this.last_recorded_ws_size = (mw, mh);
-                                    this.model.update(cx, |m, cx| {
-                                        m.last_workspace_size = mon.size;
-                                        m.mini_pos = Some((new_cx, new_ty));
-                                        cx.notify();
-                                    });
-                                    return;
-                                }
+                            if let Some(mon) = crate::ui::app::monitor_containing_point(
+                                &this.monitors,
+                                new_cx,
+                                new_ty,
+                            ) {
+                                this.active_monitor = Some(mon);
+                                let mw: f32 = mon.size.width.into();
+                                let mh: f32 = mon.size.height.into();
+                                this.last_recorded_ws_size = (mw, mh);
+                                this.model.update(cx, |m, cx| {
+                                    m.last_workspace_size = mon.size;
+                                    m.mini_pos = Some((new_cx, new_ty));
+                                    cx.notify();
+                                });
+                                return;
                             }
                             this.model.update(cx, |m, cx| {
                                 m.mini_pos = Some((new_cx, new_ty));
@@ -1246,7 +1314,7 @@ impl Render for WorkspaceView {
                 let undo_opt = toast.undo.clone();
                 let accent_dot = match toast.kind {
                     ToastKind::Success => rgba_u8(76, 169, 118, 255),
-                    ToastKind::Info => rgba_u8(239, 236, 230, 255),
+                    ToastKind::Info => rgba_u8(242, 242, 242, 255),
                     ToastKind::Warning => rgba_u8(232, 146, 66, 255),
                 };
                 root = root.child(
@@ -1263,9 +1331,9 @@ impl Render for WorkspaceView {
                                 .h(px(40.))
                                 .px(px(14.))
                                 .rounded(px(10.))
-                                .bg(rgba_u8(20, 19, 17, 255))
+                                .bg(rgba_u8(20, 20, 20, 255))
                                 .border_1()
-                                .border_color(rgba_u8(44, 41, 37, 255))
+                                .border_color(rgba_u8(43, 43, 43, 255))
                                 .flex()
                                 .items_center()
                                 .gap(px(10.))
@@ -1273,7 +1341,7 @@ impl Render for WorkspaceView {
                                 .child(
                                     div()
                                         .text_size(px(13.))
-                                        .text_color(rgba_u8(239, 236, 230, 255))
+                                        .text_color(rgba_u8(242, 242, 242, 255))
                                         .child(toast.message),
                                 )
                                 .when_some(undo_opt, |row, act| {
@@ -1287,15 +1355,15 @@ impl Render for WorkspaceView {
                                             .h(px(28.))
                                             .px(px(12.))
                                             .rounded(px(6.))
-                                            .bg(rgba_u8(38, 36, 33, 255))
+                                            .bg(rgba_u8(36, 36, 36, 255))
                                             .flex()
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
                                             .text_size(px(12.))
                                             .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(rgba_u8(239, 236, 230, 255))
-                                            .hover(|s| s.bg(rgba_u8(52, 49, 45, 255)))
+                                            .text_color(rgba_u8(242, 242, 242, 255))
+                                            .hover(|s| s.bg(rgba_u8(50, 50, 50, 255)))
                                             .active(|s| s.opacity(0.80))
                                             .on_click(move |_, _, cx| {
                                                 m_undo.update(cx, |m, cx| {
@@ -1339,6 +1407,9 @@ impl Render for WorkspaceView {
             cx,
         )
         .clamp(0.0, 1.0);
+        if (modal_t - modal_target).abs() > 0.005 {
+            window.request_animation_frame();
+        }
         if active_modal.is_none() && modal_t <= 0.01 {
             self.last_modal_cache = None;
         }
@@ -1412,8 +1483,14 @@ impl Render for WorkspaceView {
                                             ConfirmAction::DeleteTask(tid) => {
                                                 m.execute_delete_task(tid, cx);
                                             }
+                                            ConfirmAction::DeleteProject(pid) => {
+                                                m.execute_delete_project(pid, cx);
+                                            }
                                             ConfirmAction::UnpairDevice => {
                                                 m.unpair_device(cx);
+                                            }
+                                            ConfirmAction::ResetAllData => {
+                                                m.execute_reset_all_data(cx);
                                             }
                                         }
                                     });
@@ -1447,14 +1524,18 @@ impl Render for WorkspaceView {
                             .copied()
                             .unwrap_or(crate::data::models::SyncChoice::Desktop);
                         let is_desk = picked == crate::data::models::SyncChoice::Desktop;
+                        let desk_target = if is_desk { 1.0_f32 } else { 0.0_f32 };
                         let desk_t = spring(
-                            SharedString::from(format!("sync-pick-sp-{}", idx)),
-                            if is_desk { 1.0_f32 } else { 0.0_f32 },
+                            gpui::ElementId::named_usize("sync-pick-sp", idx),
+                            desk_target,
                             Spring::new(Duration::from_millis(180)).with_damping(0.88),
                             window,
                             cx,
                         )
                         .clamp(0.0, 1.0);
+                        if (desk_t - desk_target).abs() > 0.005 {
+                            window.request_animation_frame();
+                        }
                         let mob_t = 1.0 - desk_t;
                         let desk_bg = mix_rgb(palette.bg_card, palette.primary, desk_t);
                         let desk_border = mix_rgb(palette.border, palette.primary, desk_t);
@@ -1470,7 +1551,7 @@ impl Render for WorkspaceView {
                             format!("Desktop: {} · Mobile: {}", d.desktop.label, d.android.label);
                         diff_list = diff_list.child(
                             h_flex()
-                                .id(SharedString::from(format!("sync-diff-row-{}", idx)))
+                                .id(gpui::ElementId::named_usize("sync-diff-row", idx))
                                 .w_full()
                                 .flex_shrink_0()
                                 .px(px(10.))
@@ -1509,10 +1590,10 @@ impl Render for WorkspaceView {
                                         .gap(px(4.))
                                         .child(
                                             div()
-                                                .id(SharedString::from(format!(
-                                                    "sync-pick-desk-{}",
-                                                    idx
-                                                )))
+                                                .id(gpui::ElementId::named_usize(
+                                                    "sync-pick-desk",
+                                                    idx,
+                                                ))
                                                 .h(px(26.))
                                                 .px(px(8.))
                                                 .rounded(px(6.))
@@ -1547,10 +1628,10 @@ impl Render for WorkspaceView {
                                         )
                                         .child(
                                             div()
-                                                .id(SharedString::from(format!(
-                                                    "sync-pick-mob-{}",
-                                                    idx
-                                                )))
+                                                .id(gpui::ElementId::named_usize(
+                                                    "sync-pick-mob",
+                                                    idx,
+                                                ))
                                                 .h(px(26.))
                                                 .px(px(8.))
                                                 .rounded(px(6.))

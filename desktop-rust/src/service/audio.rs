@@ -5,8 +5,9 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Condvar, Mutex, OnceLock,
     },
+    time::Duration,
 };
 
 pub struct DesktopAudioEngine {
@@ -14,6 +15,7 @@ pub struct DesktopAudioEngine {
     volume: Arc<Mutex<f32>>,
     active_process: Arc<Mutex<Option<(u64, Child)>>>,
     playback_epoch: Arc<AtomicU64>,
+    epoch_signal: Arc<(Mutex<()>, Condvar)>,
     assets_dir: PathBuf,
 }
 
@@ -25,7 +27,6 @@ impl Default for DesktopAudioEngine {
 
 impl DesktopAudioEngine {
     pub fn new() -> Self {
-        // Resolve assets directory
         let exe_dir = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|p| p.to_path_buf()))
@@ -36,7 +37,7 @@ impl DesktopAudioEngine {
             PathBuf::from("desktop-rust/assets/audio"),
             PathBuf::from("../desktop-rust/assets/audio"),
             exe_dir.join("assets/audio"),
-            PathBuf::from("/home/muhamad-yazri/Project/Focus-Native/desktop-rust/assets/audio"),
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/audio"),
         ];
 
         let assets_dir = candidates
@@ -50,6 +51,7 @@ impl DesktopAudioEngine {
             volume: Arc::new(Mutex::new(0.6)),
             active_process: Arc::new(Mutex::new(None)),
             playback_epoch: Arc::new(AtomicU64::new(0)),
+            epoch_signal: Arc::new((Mutex::new(()), Condvar::new())),
             assets_dir,
         }
     }
@@ -68,12 +70,20 @@ impl DesktopAudioEngine {
         }
     }
 
+    fn kill_and_reap_async(mut child: Child) {
+        std::thread::spawn(move || {
+            let _ = child.kill();
+            let _ = child.wait();
+        });
+    }
+
     pub fn stop(&self) {
         self.playback_epoch.fetch_add(1, Ordering::SeqCst);
         *self.current_sound.lock().unwrap() = "none".to_string();
-        if let Some((_, mut child)) = self.active_process.lock().unwrap().take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        let taken = self.active_process.lock().unwrap().take();
+        self.epoch_signal.1.notify_all();
+        if let Some((_, child)) = taken {
+            Self::kill_and_reap_async(child);
         }
     }
 
@@ -134,69 +144,73 @@ impl DesktopAudioEngine {
 
         let my_epoch = self.playback_epoch.fetch_add(1, Ordering::SeqCst) + 1;
         *self.current_sound.lock().unwrap() = sound_type.to_string();
+        self.epoch_signal.1.notify_all();
 
         let active_proc = self.active_process.clone();
         let epoch_ref = self.playback_epoch.clone();
+        let signal_ref = self.epoch_signal.clone();
         let volume_ref = self.volume.clone();
 
         // Spawn ambient loop worker isolated by monotonic playback epoch
-        std::thread::spawn(move || {
-            loop {
+        std::thread::spawn(move || loop {
+            if epoch_ref.load(Ordering::SeqCst) != my_epoch {
+                return;
+            }
+
+            let cur_vol = *volume_ref.lock().unwrap();
+            let Ok(mut child) = Self::spawn_loop_player(&sound_file, cur_vol) else {
+                return;
+            };
+
+            {
+                let mut guard = active_proc.lock().unwrap();
                 if epoch_ref.load(Ordering::SeqCst) != my_epoch {
+                    drop(guard);
+                    let _ = child.kill();
+                    let _ = child.wait();
                     return;
                 }
+                if let Some((_, stale)) = guard.take() {
+                    Self::kill_and_reap_async(stale);
+                }
+                *guard = Some((my_epoch, child));
+            }
 
-                let cur_vol = *volume_ref.lock().unwrap();
-                let Ok(mut child) = Self::spawn_loop_player(&sound_file, cur_vol) else {
-                    return;
-                };
-
-                // Publish child process only if this worker still owns the latest epoch
+            loop {
                 {
-                    let mut guard = active_proc.lock().unwrap();
-                    if epoch_ref.load(Ordering::SeqCst) != my_epoch {
-                        drop(guard);
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return;
+                    let wait_guard = signal_ref.0.lock().unwrap();
+                    let _ = signal_ref.1.wait_timeout_while(
+                        wait_guard,
+                        Duration::from_millis(250),
+                        |_| epoch_ref.load(Ordering::SeqCst) == my_epoch,
+                    );
+                }
+                if epoch_ref.load(Ordering::SeqCst) != my_epoch {
+                    let owned_child = {
+                        let mut guard = active_proc.lock().unwrap();
+                        if guard.as_ref().is_some_and(|(e, _)| *e == my_epoch) {
+                            guard.take().map(|(_, c)| c)
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(mut c) = owned_child {
+                        let _ = c.kill();
+                        let _ = c.wait();
                     }
-                    if let Some((_, mut stale)) = guard.take() {
-                        let _ = stale.kill();
-                        let _ = stale.wait();
-                    }
-                    *guard = Some((my_epoch, child));
+                    return;
                 }
 
-                // Poll try_wait so stop() or sound switch terminates only this epoch's child
-                loop {
-                    std::thread::sleep(std::time::Duration::from_millis(30));
-                    if epoch_ref.load(Ordering::SeqCst) != my_epoch {
-                        let owned_child = {
-                            let mut guard = active_proc.lock().unwrap();
-                            if guard.as_ref().is_some_and(|(e, _)| *e == my_epoch) {
-                                guard.take().map(|(_, c)| c)
-                            } else {
-                                None
-                            }
-                        };
-                        if let Some(mut c) = owned_child {
-                            let _ = c.kill();
-                            let _ = c.wait();
+                let mut guard = active_proc.lock().unwrap();
+                match guard.as_mut() {
+                    Some((e, c)) if *e == my_epoch => match c.try_wait() {
+                        Ok(Some(_)) | Err(_) => {
+                            *guard = None;
+                            break;
                         }
-                        return;
-                    }
-
-                    let mut guard = active_proc.lock().unwrap();
-                    match guard.as_mut() {
-                        Some((e, c)) if *e == my_epoch => match c.try_wait() {
-                            Ok(Some(_)) | Err(_) => {
-                                *guard = None;
-                                break;
-                            }
-                            Ok(None) => {}
-                        },
-                        _ => return,
-                    }
+                        Ok(None) => {}
+                    },
+                    _ => return,
                 }
             }
         });
@@ -210,10 +224,11 @@ impl DesktopAudioEngine {
                 return;
             }
 
-            // Pipe WAV bytes to aplay or pw-play via stdin
             if let Ok(mut child) = Command::new("pw-play")
                 .arg("-")
-                .stdin(std::process::Stdio::piped())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .spawn()
             {
                 if let Some(mut stdin) = child.stdin.take() {
@@ -222,7 +237,9 @@ impl DesktopAudioEngine {
                 }
                 let _ = child.wait();
             } else if let Ok(mut child) = Command::new("aplay")
-                .stdin(std::process::Stdio::piped())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .spawn()
             {
                 if let Some(mut stdin) = child.stdin.take() {
@@ -234,81 +251,71 @@ impl DesktopAudioEngine {
         });
     }
 
-    pub fn generate_harmonic_chime_wav(volume: f32) -> Vec<u8> {
-        let sample_rate = 22050u32;
-        let duration_secs = 4.5f64;
-        let total_samples = (sample_rate as f64 * duration_secs) as usize;
+    fn normalized_chime_samples() -> &'static [f32] {
+        static SAMPLES: OnceLock<Vec<f32>> = OnceLock::new();
+        SAMPLES.get_or_init(|| {
+            let sample_rate = 22050u32;
+            let duration_secs = 4.5f64;
+            let total_samples = (sample_rate as f64 * duration_secs) as usize;
 
-        struct Note {
-            freq: f64,
-            start: f64,
-            dur: f64,
-        }
+            struct Note {
+                freq: f64,
+                start: f64,
+                dur: f64,
+            }
 
-        let notes = [
-            Note {
-                freq: 523.25,
-                start: 0.0,
-                dur: 2.2,
-            }, // C5
-            Note {
-                freq: 783.99,
-                start: 0.4,
-                dur: 2.2,
-            }, // G5
-            Note {
-                freq: 880.00,
-                start: 0.8,
-                dur: 2.2,
-            }, // A5
-            Note {
-                freq: 1318.51,
-                start: 1.3,
-                dur: 2.2,
-            }, // E6
-            Note {
-                freq: 1174.66,
-                start: 1.9,
-                dur: 2.2,
-            }, // D6
-            Note {
-                freq: 1046.50,
-                start: 2.5,
-                dur: 2.2,
-            }, // C6
-            Note {
-                freq: 880.00,
-                start: 3.1,
-                dur: 2.2,
-            }, // A5
-            Note {
-                freq: 1046.50,
-                start: 3.7,
-                dur: 1.3,
-            }, // C6
-            Note {
-                freq: 1567.98,
-                start: 3.7,
-                dur: 1.3,
-            }, // G6
-        ];
+            let notes = [
+                Note {
+                    freq: 523.25,
+                    start: 0.0,
+                    dur: 2.2,
+                }, // C5
+                Note {
+                    freq: 783.99,
+                    start: 0.4,
+                    dur: 2.2,
+                }, // G5
+                Note {
+                    freq: 880.00,
+                    start: 0.8,
+                    dur: 2.2,
+                }, // A5
+                Note {
+                    freq: 1318.51,
+                    start: 1.3,
+                    dur: 2.2,
+                }, // E6
+                Note {
+                    freq: 1174.66,
+                    start: 1.9,
+                    dur: 2.2,
+                }, // D6
+                Note {
+                    freq: 1046.50,
+                    start: 2.5,
+                    dur: 2.2,
+                }, // C6
+                Note {
+                    freq: 880.00,
+                    start: 3.1,
+                    dur: 2.2,
+                }, // A5
+                Note {
+                    freq: 1046.50,
+                    start: 3.7,
+                    dur: 1.3,
+                }, // C6
+                Note {
+                    freq: 1567.98,
+                    start: 3.7,
+                    dur: 1.3,
+                }, // G6
+            ];
 
-        let gain_scale = (volume as f64).clamp(0.2, 1.0);
-        let mut buffer = Vec::with_capacity(total_samples * 2 + 44);
-        let mut cursor = Cursor::new(&mut buffer);
-
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-
-        if let Ok(mut writer) = hound::WavWriter::new(&mut cursor, spec) {
+            let mut out = Vec::with_capacity(total_samples);
             for i in 0..total_samples {
                 let t = i as f64 / sample_rate as f64;
                 let mut mix = 0.0;
-
                 for n in &notes {
                     if t >= n.start && t <= n.start + n.dur {
                         let local_t = t - n.start;
@@ -320,11 +327,31 @@ impl DesktopAudioEngine {
                             * attack
                             * (-local_t * 4.0).exp()
                             * 0.06;
-                        mix += (fundamental + overtone) * gain_scale;
+                        mix += fundamental + overtone;
                     }
                 }
+                out.push(mix as f32);
+            }
+            out
+        })
+    }
 
-                let clamped_sample = (mix.clamp(-1.0, 1.0) * i16::MAX as f64) as i16;
+    pub fn generate_harmonic_chime_wav(volume: f32) -> Vec<u8> {
+        let base_samples = Self::normalized_chime_samples();
+        let gain_scale = volume.clamp(0.2, 1.0);
+        let mut buffer = Vec::with_capacity(base_samples.len() * 2 + 44);
+        let mut cursor = Cursor::new(&mut buffer);
+
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 22050,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+
+        if let Ok(mut writer) = hound::WavWriter::new(&mut cursor, spec) {
+            for &raw in base_samples {
+                let clamped_sample = ((raw * gain_scale).clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
                 let _ = writer.write_sample(clamped_sample);
             }
             let _ = writer.finalize();

@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AnimatePresence, motion } from "motion/react";
 import {
   BarChart3,
   CheckSquare,
+  Minus,
   Moon,
   PictureInPicture2,
   Settings,
+  Square,
   Sun,
   Timer,
+  X,
 } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import { ReportsTab } from "./components/ReportsTab";
@@ -41,8 +45,9 @@ import {
   toggleTaskCompleted,
   updateSettings,
   updateTask,
+  type WindowMorphPayload,
 } from "./lib/tauri";
-import { cn } from "./lib/utils";
+import { cn, rbSpringEasing } from "./lib/utils";
 import type {
   BootstrapPayload,
   DesktopSettings,
@@ -83,9 +88,9 @@ export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [isDark, setIsDark] = useState(true);
   const [miniVisible, setMiniVisible] = useState(false);
-  const [morphPhase, setMorphPhase] = useState<
-    "idle" | "to-mini" | "from-mini"
-  >("idle");
+  const [isMaximized, setIsMaximized] = useState(false);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const isMaxRef = useRef(false);
   const [timer, setTimer] = useState<TimerSnapshot>({
     mode: "work",
     timeLeft: 25 * 60,
@@ -95,6 +100,44 @@ export function App() {
     activeTaskId: null,
     activeTaskTitle: null,
   });
+
+  const runClipMorph = useCallback((payload: WindowMorphPayload) => {
+    const el = shellRef.current;
+    if (!el || typeof el.animate !== "function") return;
+    el.getAnimations().forEach((a) => a.cancel());
+
+    const pillClip = `inset(${payload.top}px ${payload.right}px ${payload.bottom}px ${payload.left}px round 22px)`;
+    const fullRadius = isMaxRef.current ? 0 : 16;
+    const fullClip = `inset(0px 0px 0px 0px round ${fullRadius}px)`;
+
+    if (payload.phase === "idle") {
+      el.style.clipPath = "";
+      return;
+    }
+
+    if (payload.phase === "to-mini") {
+      el.animate([{ clipPath: fullClip }, { clipPath: pillClip }], {
+        duration: 220,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "forwards",
+      });
+    } else if (payload.phase === "from-mini") {
+      el.style.clipPath = pillClip;
+      requestAnimationFrame(() => {
+        el.style.clipPath = "";
+        const anim = el.animate(
+          [{ clipPath: pillClip }, { clipPath: fullClip }],
+          {
+            duration: 460,
+            easing: rbSpringEasing(),
+          },
+        );
+        anim.onfinish = () => {
+          el.style.clipPath = "";
+        };
+      });
+    }
+  }, []);
 
   const applyBootstrap = useCallback((data: BootstrapPayload) => {
     setBootstrap(data);
@@ -119,6 +162,19 @@ export function App() {
 
     refreshBootstrap();
 
+    const syncMax = () => {
+      if (!isTauriRuntime()) return;
+      getCurrentWindow()
+        .isMaximized()
+        .then((m) => {
+          isMaxRef.current = m;
+          setIsMaximized(m);
+        })
+        .catch(() => {});
+    };
+    syncMax();
+    window.addEventListener("resize", syncMax);
+
     onTimerState((snap) => setTimer(snap)).then((fn) => {
       unlistenTimer = fn;
     });
@@ -140,13 +196,14 @@ export function App() {
     }).then((fn) => {
       unlistenMini = fn;
     });
-    onWindowMorph((phase) => {
-      setMorphPhase(phase);
+    onWindowMorph((payload) => {
+      runClipMorph(payload);
     }).then((fn) => {
       unlistenMorph = fn;
     });
 
     return () => {
+      window.removeEventListener("resize", syncMax);
       unlistenTimer?.();
       unlistenData?.();
       unlistenFinished?.();
@@ -154,7 +211,7 @@ export function App() {
       unlistenMini?.();
       unlistenMorph?.();
     };
-  }, [refreshBootstrap]);
+  }, [refreshBootstrap, runClipMorph]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", isDark);
@@ -226,7 +283,10 @@ export function App() {
       const result = await setMiniIslandVisible(next);
       setMiniVisible(result);
     } catch (err) {
-      setMorphPhase("idle");
+      if (shellRef.current) {
+        shellRef.current.getAnimations().forEach((a) => a.cancel());
+        shellRef.current.style.clipPath = "";
+      }
       toast.error(String(err));
     }
   }, [miniVisible]);
@@ -279,43 +339,41 @@ export function App() {
   const projects = bootstrap?.projects ?? [];
   const sessions = bootstrap?.sessions ?? [];
 
-  if (morphPhase !== "idle") {
-    const mm = String(Math.floor(timer.timeLeft / 60)).padStart(2, "0");
-    const ss = String(timer.timeLeft % 60).padStart(2, "0");
-    return (
-      <div className="flex h-full w-full items-center justify-center overflow-hidden bg-[var(--surface)] text-[var(--fg)]">
-        <div className="flex items-center gap-2.5 select-none">
-          <span
-            className="h-2.5 w-2.5 rounded-full"
-            style={{
-              backgroundColor: timer.isRunning
-                ? timer.mode === "work"
-                  ? "#f97316"
-                  : "#10b981"
-                : "var(--fg-muted)",
-            }}
-          />
-          <span className="font-clash text-[22px] leading-none font-semibold tracking-tight tabular-nums">
-            {mm}:{ss}
-          </span>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]">
+    <div
+      ref={shellRef}
+      className={cn(
+        "flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]",
+        isMaximized
+          ? "rounded-none border-0"
+          : "rounded-2xl border border-[var(--border)]",
+      )}
+    >
       <Toaster
         position="bottom-right"
         theme={isDark ? "dark" : "light"}
         richColors={false}
       />
 
-      {/* Top Navigation Bar */}
-      <header className="flex h-15 shrink-0 items-center justify-between border-b border-[var(--border)] px-6">
-        <div className="flex items-center gap-2.5">
+      {/* Frameless Custom Titlebar + Top Navigation Bar */}
+      <header
+        data-tauri-drag-region
+        onDoubleClick={() => {
+          if (isTauriRuntime()) getCurrentWindow().toggleMaximize();
+        }}
+        className="flex h-15 shrink-0 items-center justify-between border-b border-[var(--border)] px-5 select-none"
+      >
+        <div
+          data-tauri-drag-region
+          className="flex items-center gap-2.5"
+        >
           <div className="h-2.5 w-2.5 rounded-full bg-[var(--accent-orange)]" />
-          <span className="text-[16px] font-semibold tracking-tight">Focus</span>
+          <span
+            data-tauri-drag-region
+            className="text-[16px] font-semibold tracking-tight"
+          >
+            Focus
+          </span>
         </div>
 
         <nav className="relative flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
@@ -325,6 +383,7 @@ export function App() {
             return (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
                   "relative z-10 flex h-8 items-center gap-2 rounded-lg px-3.5 text-[13.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20",
@@ -349,6 +408,7 @@ export function App() {
 
         <div className="flex items-center gap-2">
           <motion.button
+            type="button"
             whileTap={{ scale: 0.96 }}
             onClick={handleToggleMini}
             title="Mini Island (Ctrl+M)"
@@ -364,6 +424,7 @@ export function App() {
           </motion.button>
 
           <motion.button
+            type="button"
             whileTap={{ scale: 0.94 }}
             onClick={handleToggleTheme}
             aria-label="Toggle theme"
@@ -375,6 +436,41 @@ export function App() {
               <Moon className="h-4 w-4 stroke-[1.6]" />
             )}
           </motion.button>
+
+          <span className="mx-1 h-4 w-px bg-[var(--border)]" />
+
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              aria-label="Minimize"
+              onClick={() => {
+                if (isTauriRuntime()) getCurrentWindow().minimize();
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--fg)]"
+            >
+              <Minus className="h-3.5 w-3.5 stroke-[1.6]" />
+            </button>
+            <button
+              type="button"
+              aria-label={isMaximized ? "Restore" : "Maximize"}
+              onClick={() => {
+                if (isTauriRuntime()) getCurrentWindow().toggleMaximize();
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--fg)]"
+            >
+              <Square className="h-3 w-3 stroke-[1.6]" />
+            </button>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={() => {
+                if (isTauriRuntime()) getCurrentWindow().close();
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[#ef4444]/15 hover:text-[#ef4444]"
+            >
+              <X className="h-4 w-4 stroke-[1.6]" />
+            </button>
+          </div>
         </div>
       </header>
 

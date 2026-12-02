@@ -80,11 +80,8 @@ body,
 }
 
 body.main-window {
-  background-color: var(--bg);
+  background: transparent !important;
   color: var(--fg);
-  transition:
-    background-color 180ms ease,
-    color 180ms ease;
 }
 
 body.mini-window {

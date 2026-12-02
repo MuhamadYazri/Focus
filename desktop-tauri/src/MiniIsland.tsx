@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { Maximize2, Pause, Play } from "lucide-react";
 import {
@@ -97,6 +97,23 @@ export function MiniIsland() {
       unlistenMini?.();
     };
   }, [scheduleIdle, clearIdle]);
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("theme-switching");
+    root.classList.toggle("dark", isDark);
+    void root.offsetHeight;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        root.classList.remove("theme-switching");
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [isDark]);
 
   const handleExpandToFull = async () => {
     if (expandingRef.current) return;

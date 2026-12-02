@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AnimatePresence, motion } from "motion/react";
 import {
   BarChart3,
   CheckSquare,
+  Maximize2,
   Minus,
   Moon,
   Pause,
@@ -274,8 +275,21 @@ export function App() {
     };
   }, [refreshBootstrap, runClipMorph]);
 
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", isDark);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("theme-switching");
+    root.classList.toggle("dark", isDark);
+    void root.offsetHeight;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        root.classList.remove("theme-switching");
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
   }, [isDark]);
 
   // Browser preview fallback tick when running outside Tauri
@@ -416,6 +430,13 @@ export function App() {
       ? "#f97316"
       : "#10b981"
     : "var(--fg-muted)";
+  const morphProgress =
+    timer.totalSecs > 0
+      ? Math.max(0, Math.min(1, 1 - timer.timeLeft / timer.totalSecs))
+      : 0;
+  const morphRingR = 14.5;
+  const morphRingCirc = 2 * Math.PI * morphRingR;
+  const morphRingOffset = morphRingCirc * (1 - morphProgress);
 
   return (
     <div
@@ -473,11 +494,11 @@ export function App() {
         </>
       )}
 
-      {/* Dynamic Island Pill Morph Overlay (borderless inside the morphing outer capsule) */}
+      {/* Dynamic Island Pill Morph Overlay (border-transparent matches MiniIsland 1px border-box without drawing a double ring) */}
       <div
         ref={pillOverlayRef}
         style={{ opacity: 0 }}
-        className="pointer-events-none absolute z-40 flex h-[44px] w-[260px] items-center justify-between gap-2.5 pr-2 pl-3.5 text-[var(--fg)] select-none"
+        className="pointer-events-none absolute z-40 flex h-[44px] w-[260px] items-center justify-between gap-2.5 rounded-full border border-transparent pr-2 pl-3.5 text-[var(--fg)] select-none"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span
@@ -506,13 +527,47 @@ export function App() {
             {morphLabel}
           </span>
         </div>
-        <span className="mr-7 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-fg)]">
-          {timer.isRunning ? (
-            <Pause className="h-3 w-3 fill-current" />
-          ) : (
-            <Play className="ml-0.5 h-3 w-3 fill-current" />
-          )}
-        </span>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <div className="relative flex h-8 w-8 items-center justify-center">
+            <svg
+              className="pointer-events-none absolute inset-0 -rotate-90"
+              width="32"
+              height="32"
+              viewBox="0 0 32 32"
+            >
+              <circle
+                cx="16"
+                cy="16"
+                r={morphRingR}
+                fill="none"
+                stroke="var(--border)"
+                strokeWidth="1.75"
+              />
+              <circle
+                cx="16"
+                cy="16"
+                r={morphRingR}
+                fill="none"
+                stroke={morphAccent}
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeDasharray={morphRingCirc}
+                strokeDashoffset={morphRingOffset}
+              />
+            </svg>
+            <span className="relative z-10 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-fg)]">
+              {timer.isRunning ? (
+                <Pause className="h-3 w-3 fill-current" />
+              ) : (
+                <Play className="ml-0.5 h-3 w-3 fill-current" />
+              )}
+            </span>
+          </div>
+          <span className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--fg-muted)]">
+            <Maximize2 className="h-3.5 w-3.5 stroke-[1.6]" />
+          </span>
+        </div>
       </div>
 
       <Toaster

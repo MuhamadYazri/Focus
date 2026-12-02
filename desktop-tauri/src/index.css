@@ -89,6 +89,13 @@ body.mini-window {
   overflow: hidden;
 }
 
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

@@ -48,13 +48,12 @@ function addDays(d: Date, delta: number): Date {
 
 function startOfIsoWeek(d: Date): Date {
   const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const day = copy.getDay(); // 0=Sun..6=Sat
+  const day = copy.getDay();
   const diff = day === 0 ? -6 : 1 - day;
   copy.setDate(copy.getDate() + diff);
   return copy;
 }
 
-/** Always formats in hours & minutes (never days), even for All-time totals. */
 function formatHoursMinutes(totalMins: number): string {
   const mins = Math.max(0, Math.round(totalMins));
   const h = Math.floor(mins / 60);
@@ -91,11 +90,8 @@ function formatMonthLabel(year: number, monthIdx: number): string {
   });
 }
 
-/** ReUI c-chart-7 custom gradient rounded bar shape (no heavy animation). */
 function GradientBarShape(
-  props: SVGProps<SVGRectElement> & {
-    payload?: { total?: number };
-  },
+  props: SVGProps<SVGRectElement> & { payload?: { total?: number } },
 ) {
   const x = Number(props.x ?? 0);
   const y = Number(props.y ?? 0);
@@ -150,7 +146,6 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
   }, []);
   const todayIso = useMemo(() => toIsoDate(today), [today]);
 
-  // Compute filtered sessions, previous-period delta, bar buckets, and radial category rings
   const report = useMemo(() => {
     let rangeLabel = "All time";
     let filtered: SessionItem[] = [];
@@ -167,9 +162,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
       const iso = toIsoDate(target);
       const prevIso = toIsoDate(addDays(target, -1));
       rangeLabel =
-        offset === 0
-          ? `Today · ${formatShortDate(iso)}`
-          : formatFullDate(iso);
+        offset === 0 ? `Today · ${formatShortDate(iso)}` : formatFullDate(iso);
       filtered = sessions.filter((s) => s.dateStr === iso);
       prevTotalMins = sessions
         .filter((s) => s.dateStr === prevIso)
@@ -310,7 +303,6 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
       };
     });
 
-    // Categories for ReUI c-chart-25 RadialBarChart
     const catTotals = new Map<string, number>();
     for (const s of filtered) {
       const cat = s.projectId || UNCAT_KEY;
@@ -334,7 +326,6 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
         };
       });
 
-    // RadialBarChart draws inner -> outer, so reverse top 6 so largest is outermost
     const radialData = [...categories.slice(0, 6)].reverse();
 
     return {
@@ -350,7 +341,6 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
     };
   }, [period, offset, sessions, today, projectMap]);
 
-  // Today's daily goal KPI
   const todayMins = useMemo(
     () =>
       sessions
@@ -364,7 +354,6 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
     Math.round((todayMins / dailyGoalMins) * 100),
   );
 
-  // Shadcn Heatmap Calendar: responsive 52 weeks (wide) / 26 weeks (compact) fitting viewport width
   const heatmap = useMemo(() => {
     const statsByDate = new Map<string, { mins: number; count: number }>();
     for (const s of sessions) {
@@ -431,7 +420,8 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
   );
 
   const heatmapCellClass = (mins: number, future: boolean) => {
-    if (future) return "bg-transparent border border-dashed border-[var(--border)]/50";
+    if (future)
+      return "bg-transparent border border-dashed border-[var(--border)]/50";
     if (mins <= 0) return "bg-[var(--surface-elevated)]";
     const ratio = mins / dailyGoalMins;
     if (ratio < 0.25) return "bg-[var(--fg)]/20";
@@ -445,7 +435,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
       <div className="flex h-full w-full flex-col gap-4 overflow-y-auto pr-1">
         {/* Top Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex items-center gap-0.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
+          <div className="relative flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
             {PERIODS.map((p) => {
               const active = period === p.id;
               return (
@@ -456,7 +446,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                     setOffset(0);
                   }}
                   className={cn(
-                    "relative z-10 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+                    "relative z-10 h-8 rounded-lg px-3.5 text-[13.5px] font-medium transition-colors",
                     active
                       ? "text-[var(--primary-fg)]"
                       : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
@@ -475,7 +465,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
             })}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <AnimatePresence>
               {period !== "all" && offset !== 0 && (
                 <motion.button
@@ -483,7 +473,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                   animate={{ opacity: 1, width: "auto" }}
                   exit={{ opacity: 0, width: 0 }}
                   onClick={() => setOffset(0)}
-                  className="overflow-hidden whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--fg)] hover:bg-[var(--surface-elevated)]"
+                  className="h-8 overflow-hidden whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--surface-elevated)]"
                 >
                   {period === "daily"
                     ? "Today"
@@ -495,73 +485,75 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
             </AnimatePresence>
 
             {period !== "all" && (
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 <motion.button
-                  whileTap={{ scale: 0.9 }}
+                  whileTap={{ scale: 0.92 }}
                   onClick={() => setOffset((o) => o - 1)}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
                 >
-                  <ChevronLeft className="h-3.5 w-3.5" />
+                  <ChevronLeft className="h-4 w-4 stroke-[1.6]" />
                 </motion.button>
                 <motion.button
-                  whileTap={{ scale: 0.9 }}
+                  whileTap={{ scale: 0.92 }}
                   disabled={offset >= 0}
                   onClick={() => setOffset((o) => Math.min(0, o + 1))}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] disabled:opacity-35"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] disabled:opacity-35"
                 >
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-4 w-4 stroke-[1.6]" />
                 </motion.button>
               </div>
             )}
 
-            <span className="min-w-[130px] text-right text-xs font-medium text-[var(--fg-muted)]">
+            <span className="min-w-[148px] text-right text-[13px] font-medium text-[var(--fg-muted)]">
               {report.rangeLabel}
             </span>
           </div>
         </div>
 
         {/* 3 Aligned KPI Cards */}
-        <div className="grid grid-cols-3 gap-3">
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
-            <div className="text-[11px] font-medium text-[var(--fg-muted)]">
+        <div className="grid grid-cols-3 gap-4">
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+            <div className="text-[13px] font-medium text-[var(--fg-muted)]">
               Total focus time
             </div>
-            <div className="mt-1.5 tabular-nums text-2xl font-semibold tracking-tight">
+            <div className="mt-2 tabular-nums text-[30px] leading-none font-medium tracking-tight">
               {formatHoursMinutes(report.totalMins)}
             </div>
-            <div className="mt-1 text-[11px] text-[var(--fg-muted)]">
+            <div className="mt-2 text-[12px] text-[var(--fg-muted)]">
               {report.rangeLabel}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
-            <div className="text-[11px] font-medium text-[var(--fg-muted)]">
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+            <div className="text-[13px] font-medium text-[var(--fg-muted)]">
               Sessions
             </div>
-            <div className="mt-1.5 tabular-nums text-2xl font-semibold tracking-tight">
+            <div className="mt-2 tabular-nums text-[30px] leading-none font-medium tracking-tight">
               {report.sessionCount.toLocaleString()}
             </div>
-            <div className="mt-1 text-[11px] text-[var(--fg-muted)]">
+            <div className="mt-2 text-[12px] text-[var(--fg-muted)]">
               {report.avgMins > 0
-                ? `Avg ${report.avgMins}m / session`
+                ? `Avg ${report.avgMins}m per session`
                 : "No sessions yet"}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
-            <div className="flex items-center justify-between text-[11px] font-medium text-[var(--fg-muted)]">
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+            <div className="flex items-center justify-between text-[13px] font-medium text-[var(--fg-muted)]">
               <span>Daily goal</span>
-              <span className="tabular-nums">{dailyGoalPct}%</span>
+              <span className="tabular-nums text-[var(--fg)]">
+                {dailyGoalPct}%
+              </span>
             </div>
-            <div className="mt-1.5 tabular-nums text-2xl font-semibold tracking-tight">
+            <div className="mt-2 tabular-nums text-[30px] leading-none font-medium tracking-tight">
               {formatHoursMinutes(todayMins)}
-              <span className="ml-1.5 text-xs font-normal text-[var(--fg-muted)]">
+              <span className="ml-1.5 text-[14px] font-normal text-[var(--fg-muted)]">
                 / {settings.dailyGoalHours}h
               </span>
             </div>
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
+            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
               <div
-                className="h-full rounded-full bg-[var(--fg)] transition-all duration-200"
+                className="h-full rounded-full bg-[var(--fg)] transition-[width] duration-200"
                 style={{ width: `${dailyGoalPct}%` }}
               />
             </div>
@@ -569,44 +561,45 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
         </div>
 
         {/* Row 2: ReUI c-chart-7 Gradient Bar Chart + ReUI c-chart-25 Radial Category Chart */}
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-          {/* ReUI c-chart-7 Gradient Bar Chart (no excessive animation) */}
-          <div className="flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 lg:col-span-7">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-7">
             <div className="mb-3 flex items-start justify-between gap-2">
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold">Focus activity</span>
+                  <span className="text-[15px] font-medium">
+                    Focus activity
+                  </span>
                   {report.deltaPct !== null && (
                     <span
                       className={cn(
-                        "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium tabular-nums",
+                        "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] font-medium tabular-nums",
                         report.deltaPct >= 0
                           ? "bg-[#10b981]/12 text-[#10b981]"
                           : "bg-[#ef4444]/12 text-[#ef4444]",
                       )}
                     >
                       {report.deltaPct >= 0 ? (
-                        <TrendingUp className="h-2.5 w-2.5" />
+                        <TrendingUp className="h-3 w-3" />
                       ) : (
-                        <TrendingDown className="h-2.5 w-2.5" />
+                        <TrendingDown className="h-3 w-3" />
                       )}
                       {report.deltaPct >= 0 ? "+" : ""}
                       {report.deltaPct}%
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 text-[11px] text-[var(--fg-muted)]">
+                <p className="mt-0.5 text-[13px] text-[var(--fg-muted)]">
                   Focus minutes across {report.rangeLabel}
                 </p>
               </div>
-              <span className="tabular-nums text-xs font-semibold text-[var(--fg)]">
+              <span className="tabular-nums text-[14px] font-medium text-[var(--fg)]">
                 {formatHoursMinutes(report.totalMins)}
               </span>
             </div>
 
             <div className="h-60 w-full flex-1">
               {report.totalMins === 0 ? (
-                <div className="flex h-full items-center justify-center text-xs text-[var(--fg-muted)]">
+                <div className="flex h-full items-center justify-center text-[13px] text-[var(--fg-muted)]">
                   No focus sessions in this period
                 </div>
               ) : (
@@ -646,7 +639,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                       tickLine={false}
                       axisLine={false}
                       tickMargin={8}
-                      tick={{ fontSize: 10, fill: "var(--fg-muted)" }}
+                      tick={{ fontSize: 12, fill: "var(--fg-muted)" }}
                     />
                     <RechartsTooltip
                       cursor={{ fill: "var(--surface-elevated)", opacity: 0.35 }}
@@ -654,27 +647,27 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                         if (!active || !payload?.length) return null;
                         const bucket = payload[0].payload as BarBucket;
                         return (
-                          <div className="min-w-44 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs shadow-xl">
-                            <div className="mb-1.5 flex items-center justify-between border-b border-[var(--border)]/70 pb-1.5">
+                          <div className="min-w-48 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-[13px] shadow-xl">
+                            <div className="mb-2 flex items-center justify-between border-b border-[var(--border)]/70 pb-1.5">
                               <span className="font-medium text-[var(--fg)]">
                                 {bucket.tooltipTitle}
                               </span>
-                              <span className="tabular-nums font-semibold text-[var(--fg)]">
+                              <span className="tabular-nums font-medium text-[var(--fg)]">
                                 {formatHoursMinutes(bucket.total)}
                               </span>
                             </div>
                             {bucket.breakdown.length === 0 ? (
-                              <div className="text-[11px] text-[var(--fg-muted)]">
+                              <div className="text-[12px] text-[var(--fg-muted)]">
                                 No sessions
                               </div>
                             ) : (
-                              <div className="space-y-1">
+                              <div className="space-y-1.5">
                                 {bucket.breakdown.slice(0, 5).map((item) => (
                                   <div
                                     key={item.name}
-                                    className="flex items-center justify-between gap-3 text-[11px]"
+                                    className="flex items-center justify-between gap-3 text-[12px]"
                                   >
-                                    <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                                    <span className="flex items-center gap-2 text-[var(--fg-muted)]">
                                       <span
                                         className="h-2 w-2 shrink-0 rounded-[3px]"
                                         style={{ backgroundColor: item.color }}
@@ -706,16 +699,16 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
           </div>
 
           {/* ReUI c-chart-25 Radial Categories Chart */}
-          <div className="flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 lg:col-span-5">
+          <div className="flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-5">
             <div className="mb-1">
-              <div className="text-xs font-semibold">Category share</div>
-              <p className="mt-0.5 text-[11px] text-[var(--fg-muted)]">
+              <div className="text-[15px] font-medium">Category share</div>
+              <p className="mt-0.5 text-[13px] text-[var(--fg-muted)]">
                 Top categories by focus share
               </p>
             </div>
 
             {report.radialData.length === 0 ? (
-              <div className="flex h-60 items-center justify-center text-xs text-[var(--fg-muted)]">
+              <div className="flex h-60 items-center justify-center text-[13px] text-[var(--fg-muted)]">
                 No category data in this period
               </div>
             ) : (
@@ -762,22 +755,23 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                       <RechartsTooltip
                         content={({ active, payload }) => {
                           if (!active || !payload?.length) return null;
-                          const item = payload[0].payload as (typeof report.radialData)[number];
+                          const item =
+                            payload[0].payload as (typeof report.radialData)[number];
                           return (
-                            <div className="min-w-40 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs shadow-xl">
+                            <div className="min-w-44 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-[13px] shadow-xl">
                               <div className="flex items-center justify-between gap-3">
-                                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                                <span className="flex items-center gap-2 text-[var(--fg-muted)]">
                                   <span
                                     className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
                                     style={{ backgroundColor: item.color }}
                                   />
                                   <span>{item.name}</span>
                                 </span>
-                                <span className="tabular-nums font-semibold text-[var(--fg)]">
+                                <span className="tabular-nums font-medium text-[var(--fg)]">
                                   {item.pct}%
                                 </span>
                               </div>
-                              <div className="mt-1 text-[11px] text-[var(--fg-muted)]">
+                              <div className="mt-1 text-[12px] text-[var(--fg-muted)]">
                                 {formatHoursMinutes(item.mins)}
                               </div>
                             </div>
@@ -794,16 +788,15 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                   </ResponsiveContainer>
                 </div>
 
-                {/* Compact Legend */}
-                <div className="mt-1 grid w-full grid-cols-2 gap-x-3 gap-y-1.5 border-t border-[var(--border)]/70 pt-2.5">
+                <div className="mt-2 grid w-full grid-cols-2 gap-x-4 gap-y-1.5 border-t border-[var(--border)]/70 pt-3">
                   {report.categories.slice(0, 6).map((cat) => (
                     <div
                       key={cat.key}
-                      className="flex items-center justify-between gap-2 text-[11px]"
+                      className="flex items-center justify-between gap-2 text-[12px]"
                     >
                       <span className="flex min-w-0 items-center gap-1.5">
                         <span
-                          className="h-2 w-2 shrink-0 rounded-[3px]"
+                          className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
                           style={{ backgroundColor: cat.color }}
                         />
                         <span className="truncate text-[var(--fg)]">
@@ -822,32 +815,31 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
         </div>
 
         {/* Row 3: Shadcn Heatmap Calendar (Responsive 52w / 26w) */}
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-xs font-semibold">Activity calendar</div>
-              <p className="mt-0.5 text-[11px] text-[var(--fg-muted)]">
+              <div className="text-[15px] font-medium">Activity calendar</div>
+              <p className="mt-0.5 text-[13px] text-[var(--fg-muted)]">
                 {heatmap.activeDays} active days ·{" "}
                 {heatmap.windowSessions.toLocaleString()} sessions in the last{" "}
                 {heatmap.numWeeks === 52 ? "12 months" : "6 months"}
               </p>
             </div>
 
-            <div className="flex items-center gap-1.5 text-[10px] text-[var(--fg-muted)]">
+            <div className="flex items-center gap-1.5 text-[12px] text-[var(--fg-muted)]">
               <span>Less</span>
-              <span className="h-2.5 w-2.5 rounded-[3px] bg-[var(--surface-elevated)]" />
-              <span className="h-2.5 w-2.5 rounded-[3px] bg-[var(--fg)]/20" />
-              <span className="h-2.5 w-2.5 rounded-[3px] bg-[var(--fg)]/45" />
-              <span className="h-2.5 w-2.5 rounded-[3px] bg-[var(--fg)]/75" />
-              <span className="h-2.5 w-2.5 rounded-[3px] bg-[var(--fg)]" />
+              <span className="h-3 w-3 rounded-[3px] bg-[var(--surface-elevated)]" />
+              <span className="h-3 w-3 rounded-[3px] bg-[var(--fg)]/20" />
+              <span className="h-3 w-3 rounded-[3px] bg-[var(--fg)]/45" />
+              <span className="h-3 w-3 rounded-[3px] bg-[var(--fg)]/75" />
+              <span className="h-3 w-3 rounded-[3px] bg-[var(--fg)]" />
               <span>More</span>
             </div>
           </div>
 
           <div className="w-full">
-            {/* Month Header Row */}
             <div
-              className="mb-1.5 grid pl-8 text-[10px] text-[var(--fg-muted)]"
+              className="mb-1.5 grid pl-9 text-[11px] text-[var(--fg-muted)]"
               style={{
                 gridTemplateColumns: `repeat(${heatmap.numWeeks}, minmax(0, 1fr))`,
               }}
@@ -857,16 +849,18 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                   (m) => m.weekIndex === wi,
                 );
                 return (
-                  <div key={wi} className="overflow-visible whitespace-nowrap text-left">
+                  <div
+                    key={wi}
+                    className="overflow-visible whitespace-nowrap text-left"
+                  >
                     {found ? found.label : ""}
                   </div>
                 );
               })}
             </div>
 
-            {/* Weekday Axis + Responsive Calendar Grid */}
             <div className="flex gap-2">
-              <div className="grid w-6 shrink-0 grid-rows-7 gap-1 text-[10px] text-[var(--fg-muted)]">
+              <div className="grid w-7 shrink-0 grid-rows-7 gap-1 text-[11px] text-[var(--fg-muted)]">
                 <span className="flex items-center">Mon</span>
                 <span />
                 <span className="flex items-center">Wed</span>
@@ -884,57 +878,57 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
               >
                 {heatmap.weeks.map((week, wi) => (
                   <div key={wi} className="grid grid-rows-7 gap-[3px]">
-                      {week.map((cell) => (
-                        <Tooltip.Root key={cell.iso}>
-                          <Tooltip.Trigger
-                            render={
-                              <div
-                                className={cn(
-                                  "aspect-square w-full rounded-[3px] transition-transform duration-100 hover:scale-115 hover:ring-1 hover:ring-[var(--fg)]/60",
-                                  heatmapCellClass(cell.mins, cell.future),
-                                )}
-                              />
-                            }
-                          />
-                          <Tooltip.Portal>
-                            <Tooltip.Positioner sideOffset={6}>
-                              <Tooltip.Popup className="z-50 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[11px] text-[var(--fg)] shadow-lg transition-[opacity,transform] duration-100 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
-                                <div className="font-medium">
-                                  {formatFullDate(cell.iso)}
-                                </div>
-                                <div className="text-[var(--fg-muted)]">
-                                  {cell.future
-                                    ? "Upcoming"
-                                    : cell.mins > 0
-                                      ? `${formatHoursMinutes(cell.mins)} · ${cell.count} ${cell.count === 1 ? "session" : "sessions"}`
-                                      : "No sessions"}
-                                </div>
-                              </Tooltip.Popup>
-                            </Tooltip.Positioner>
-                          </Tooltip.Portal>
-                        </Tooltip.Root>
-                      ))}
-                    </div>
-                  ))}
-                </div>
+                    {week.map((cell) => (
+                      <Tooltip.Root key={cell.iso}>
+                        <Tooltip.Trigger
+                          render={
+                            <div
+                              className={cn(
+                                "aspect-square w-full rounded-[3px] transition-colors duration-100 hover:ring-1 hover:ring-[var(--fg)]/70",
+                                heatmapCellClass(cell.mins, cell.future),
+                              )}
+                            />
+                          }
+                        />
+                        <Tooltip.Portal>
+                          <Tooltip.Positioner sideOffset={6}>
+                            <Tooltip.Popup className="z-50 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12px] text-[var(--fg)] shadow-lg transition-[opacity,transform] duration-100 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
+                              <div className="font-medium">
+                                {formatFullDate(cell.iso)}
+                              </div>
+                              <div className="mt-0.5 text-[var(--fg-muted)]">
+                                {cell.future
+                                  ? "Upcoming"
+                                  : cell.mins > 0
+                                    ? `${formatHoursMinutes(cell.mins)} · ${cell.count} ${cell.count === 1 ? "session" : "sessions"}`
+                                    : "No sessions"}
+                              </div>
+                            </Tooltip.Popup>
+                          </Tooltip.Positioner>
+                        </Tooltip.Portal>
+                      </Tooltip.Root>
+                    ))}
+                  </div>
+                ))}
               </div>
             </div>
+          </div>
         </div>
 
         {/* Row 4: Recent Sessions */}
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-xs font-semibold">Recent sessions</span>
-            <span className="text-[11px] text-[var(--fg-muted)]">
+            <span className="text-[15px] font-medium">Recent sessions</span>
+            <span className="text-[12px] text-[var(--fg-muted)]">
               Latest {recentSessions.length}
             </span>
           </div>
           {recentSessions.length === 0 ? (
-            <p className="py-6 text-center text-xs text-[var(--fg-muted)]">
+            <p className="py-6 text-center text-[13px] text-[var(--fg-muted)]">
               Completed focus sessions will appear here
             </p>
           ) : (
-            <div className="grid max-h-56 grid-cols-1 gap-1.5 overflow-y-auto pr-1 md:grid-cols-2">
+            <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1 md:grid-cols-2">
               {recentSessions.map((s) => {
                 const proj = s.projectId
                   ? projectMap.get(s.projectId)
@@ -946,21 +940,21 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                 return (
                   <div
                     key={s.id}
-                    className="flex items-center justify-between rounded-xl border border-[var(--border)]/60 bg-[var(--bg)]/60 px-3 py-2 text-xs hover:bg-[var(--surface-elevated)]/60"
+                    className="flex items-center justify-between rounded-xl border border-[var(--border)]/60 bg-[var(--bg)]/60 px-3.5 py-2.5 text-[13.5px] transition-colors hover:bg-[var(--surface-elevated)]/60"
                   >
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
                       <span
-                        className="h-2 w-2 shrink-0 rounded-full"
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
                         style={{ backgroundColor: proj?.color ?? "#737373" }}
                       />
                       <span className="truncate font-medium">
                         {proj?.name ?? "Focus"}
                       </span>
-                      <span className="text-[11px] text-[var(--fg-muted)]">
+                      <span className="text-[12px] text-[var(--fg-muted)]">
                         {formatShortDate(s.dateStr)} · {timeStr}
                       </span>
                     </div>
-                    <span className="shrink-0 tabular-nums text-[11px] font-medium text-[var(--fg-muted)]">
+                    <span className="shrink-0 tabular-nums text-[13px] font-medium text-[var(--fg-muted)]">
                       {s.duration}m
                     </span>
                   </div>

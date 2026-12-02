@@ -274,13 +274,13 @@ export function App() {
       />
 
       {/* Top Navigation Bar */}
-      <header className="flex shrink-0 items-center justify-between border-b border-[var(--border)] px-6 py-3">
+      <header className="flex h-15 shrink-0 items-center justify-between border-b border-[var(--border)] px-6">
         <div className="flex items-center gap-2.5">
           <div className="h-2.5 w-2.5 rounded-full bg-[var(--accent-orange)]" />
-          <span className="text-sm font-semibold tracking-tight">Focus</span>
+          <span className="text-[16px] font-semibold tracking-tight">Focus</span>
         </div>
 
-        <nav className="relative flex items-center gap-0.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
+        <nav className="relative flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
           {TABS.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -289,7 +289,7 @@ export function App() {
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  "relative z-10 flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors duration-150",
+                  "relative z-10 flex h-8 items-center gap-2 rounded-lg px-3.5 text-[13.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20",
                   active
                     ? "text-[var(--primary-fg)]"
                     : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
@@ -302,41 +302,39 @@ export function App() {
                     className="absolute inset-0 -z-10 rounded-lg bg-[var(--primary)] shadow-xs"
                   />
                 )}
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-4 w-4 stroke-[1.6]" />
                 <span>{tab.label}</span>
               </button>
             );
           })}
         </nav>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <motion.button
-            whileHover={{ scale: 1.03 }}
-            whileTap={{ scale: 0.95 }}
+            whileTap={{ scale: 0.96 }}
             onClick={handleToggleMini}
             title="Mini Island (Ctrl+M)"
             className={cn(
-              "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
+              "flex h-9 items-center gap-1.5 rounded-lg border px-3 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20",
               miniVisible
                 ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)]"
                 : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]",
             )}
           >
-            <PictureInPicture2 className="h-3.5 w-3.5" />
+            <PictureInPicture2 className="h-4 w-4 stroke-[1.6]" />
             <span>Mini</span>
           </motion.button>
 
           <motion.button
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.92 }}
+            whileTap={{ scale: 0.94 }}
             onClick={handleToggleTheme}
             aria-label="Toggle theme"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)]"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20"
           >
             {isDark ? (
-              <Sun className="h-3.5 w-3.5" />
+              <Sun className="h-4 w-4 stroke-[1.6]" />
             ) : (
-              <Moon className="h-3.5 w-3.5" />
+              <Moon className="h-4 w-4 stroke-[1.6]" />
             )}
           </motion.button>
         </div>

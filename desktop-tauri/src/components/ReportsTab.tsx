@@ -1,4 +1,4 @@
-import { useMemo, useState, type SVGProps } from "react";
+import { useEffect, useMemo, useState, type SVGProps } from "react";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronLeft, ChevronRight, TrendingDown, TrendingUp } from "lucide-react";
@@ -128,6 +128,15 @@ interface BarBucket {
 export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
   const [period, setPeriod] = useState<ReportPeriod>("weekly");
   const [offset, setOffset] = useState(0);
+  const [isWide, setIsWide] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 980 : true,
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsWide(window.innerWidth >= 980);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   const projectMap = useMemo(() => {
     const map = new Map<string, ProjectItem>();
@@ -355,7 +364,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
     Math.round((todayMins / dailyGoalMins) * 100),
   );
 
-  // Shadcn Heatmap Calendar: 26 weeks (~6 months) with month headers & weekday axis
+  // Shadcn Heatmap Calendar: responsive 52 weeks (wide) / 26 weeks (compact) fitting viewport width
   const heatmap = useMemo(() => {
     const statsByDate = new Map<string, { mins: number; count: number }>();
     for (const s of sessions) {
@@ -365,7 +374,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
       statsByDate.set(s.dateStr, prev);
     }
 
-    const numWeeks = 26;
+    const numWeeks = isWide ? 52 : 26;
     const thisMonday = startOfIsoWeek(today);
     const startMonday = addDays(thisMonday, -(numWeeks - 1) * 7);
     const weeks: {
@@ -410,8 +419,8 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
       weeks.push(col);
     }
 
-    return { weeks, monthLabels, activeDays, windowSessions };
-  }, [sessions, today, todayIso]);
+    return { numWeeks, weeks, monthLabels, activeDays, windowSessions };
+  }, [sessions, today, todayIso, isWide]);
 
   const recentSessions = useMemo(
     () =>
@@ -812,15 +821,15 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
           </div>
         </div>
 
-        {/* Row 3: Shadcn Heatmap Calendar (26 Weeks) */}
+        {/* Row 3: Shadcn Heatmap Calendar (Responsive 52w / 26w) */}
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-xs font-semibold">Activity calendar</div>
               <p className="mt-0.5 text-[11px] text-[var(--fg-muted)]">
                 {heatmap.activeDays} active days ·{" "}
-                {heatmap.windowSessions.toLocaleString()} sessions in the last
-                6 months
+                {heatmap.windowSessions.toLocaleString()} sessions in the last{" "}
+                {heatmap.numWeeks === 52 ? "12 months" : "6 months"}
               </p>
             </div>
 
@@ -835,37 +844,46 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
             </div>
           </div>
 
-          <div className="overflow-x-auto pb-1">
-            <div className="min-w-[640px]">
-              {/* Month Header Row */}
-              <div className="mb-1.5 flex pl-8 text-[10px] text-[var(--fg-muted)]">
-                {heatmap.weeks.map((_, wi) => {
-                  const found = heatmap.monthLabels.find(
-                    (m) => m.weekIndex === wi,
-                  );
-                  return (
-                    <div key={wi} className="flex-1 text-left">
-                      {found ? found.label : ""}
-                    </div>
-                  );
-                })}
+          <div className="w-full">
+            {/* Month Header Row */}
+            <div
+              className="mb-1.5 grid pl-8 text-[10px] text-[var(--fg-muted)]"
+              style={{
+                gridTemplateColumns: `repeat(${heatmap.numWeeks}, minmax(0, 1fr))`,
+              }}
+            >
+              {heatmap.weeks.map((_, wi) => {
+                const found = heatmap.monthLabels.find(
+                  (m) => m.weekIndex === wi,
+                );
+                return (
+                  <div key={wi} className="overflow-visible whitespace-nowrap text-left">
+                    {found ? found.label : ""}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Weekday Axis + Responsive Calendar Grid */}
+            <div className="flex gap-2">
+              <div className="grid w-6 shrink-0 grid-rows-7 gap-1 text-[10px] text-[var(--fg-muted)]">
+                <span className="flex items-center">Mon</span>
+                <span />
+                <span className="flex items-center">Wed</span>
+                <span />
+                <span className="flex items-center">Fri</span>
+                <span />
+                <span />
               </div>
 
-              {/* Weekday Axis + 26-Week Calendar Grid */}
-              <div className="flex gap-2">
-                <div className="grid w-6 shrink-0 grid-rows-7 gap-1 text-[10px] text-[var(--fg-muted)]">
-                  <span className="flex items-center">Mon</span>
-                  <span />
-                  <span className="flex items-center">Wed</span>
-                  <span />
-                  <span className="flex items-center">Fri</span>
-                  <span />
-                  <span />
-                </div>
-
-                <div className="grid flex-1 grid-cols-26 gap-1">
-                  {heatmap.weeks.map((week, wi) => (
-                    <div key={wi} className="grid grid-rows-7 gap-1">
+              <div
+                className="grid flex-1 gap-[3px]"
+                style={{
+                  gridTemplateColumns: `repeat(${heatmap.numWeeks}, minmax(0, 1fr))`,
+                }}
+              >
+                {heatmap.weeks.map((week, wi) => (
+                  <div key={wi} className="grid grid-rows-7 gap-[3px]">
                       {week.map((cell) => (
                         <Tooltip.Root key={cell.iso}>
                           <Tooltip.Trigger
@@ -901,7 +919,6 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                 </div>
               </div>
             </div>
-          </div>
         </div>
 
         {/* Row 4: Recent Sessions */}

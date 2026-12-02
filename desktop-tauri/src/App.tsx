@@ -385,6 +385,15 @@ export function App() {
                     prev ? { ...prev, settings: nextSettings } : prev,
                   );
                 }}
+                onToggleStrictMode={async () => {
+                  if (!isTauriRuntime()) return;
+                  applyBootstrap(
+                    await updateSettings({
+                      ...settings,
+                      strictMode: !settings.strictMode,
+                    }),
+                  );
+                }}
               />
             </motion.div>
           )}

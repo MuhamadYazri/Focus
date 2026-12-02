@@ -1,15 +1,49 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Clash Display";
+  src: url("/fonts/clash_display_regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Clash Display";
+  src: url("/fonts/clash_display_medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Clash Display";
+  src: url("/fonts/clash_display_semibold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Clash Display";
+  src: url("/fonts/clash_display_bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Pure monochrome neutral ramp (R == G == B) with focused semantic accents */
 :root {
   --bg: #ffffff;
   --surface: #f7f7f7;
-  --surface-elevated: #efefef;
+  --surface-elevated: #ebebeb;
   --border: #e5e5e5;
   --fg: #111111;
   --fg-muted: #737373;
   --primary: #111111;
   --primary-fg: #ffffff;
+  --clock-min: #8f908c;
+  --clock-sec: #050505;
   --accent-orange: #f97316;
   --accent-emerald: #10b981;
   --accent-red: #ef4444;
@@ -17,13 +51,15 @@
 
 .dark {
   --bg: #0f0f0f;
-  --surface: #171717;
+  --surface: #161616;
   --surface-elevated: #212121;
-  --border: #2a2a2a;
+  --border: #262626;
   --fg: #f5f5f5;
   --fg-muted: #8a8a8a;
   --primary: #f5f5f5;
   --primary-fg: #111111;
+  --clock-min: #8e8e8e;
+  --clock-sec: #f5f5f5;
 }
 
 html,
@@ -56,7 +92,16 @@ body.mini-window {
   overflow: hidden;
 }
 
-/* Tabular numerals for stable zero-jitter countdown */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.font-clash {
+  font-family: "Clash Display", "Inter", system-ui, sans-serif;
+}
+
+/* Exact mobile knockout stroke: front tens digit carves canvas-bg halo over back ones digit */
+.digit-knockout-stroke {
+  -webkit-text-stroke: 8px var(--bg);
+  paint-order: stroke fill;
 }

@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+/* Pure monochrome neutral ramp (R == G == B) with focused semantic accents */
+:root {
+  --bg: #ffffff;
+  --surface: #f7f7f7;
+  --surface-elevated: #efefef;
+  --border: #e5e5e5;
+  --fg: #111111;
+  --fg-muted: #737373;
+  --primary: #111111;
+  --primary-fg: #ffffff;
+  --accent-orange: #f97316;
+  --accent-emerald: #10b981;
+  --accent-red: #ef4444;
+}
+
+.dark {
+  --bg: #0f0f0f;
+  --surface: #171717;
+  --surface-elevated: #212121;
+  --border: #2a2a2a;
+  --fg: #f5f5f5;
+  --fg-muted: #8a8a8a;
+  --primary: #f5f5f5;
+  --primary-fg: #111111;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family:
+    "Inter",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+body.main-window {
+  background-color: var(--bg);
+  color: var(--fg);
+  transition:
+    background-color 180ms ease,
+    color 180ms ease;
+}
+
+body.mini-window {
+  background: transparent !important;
+  overflow: hidden;
+}
+
+/* Tabular numerals for stable zero-jitter countdown */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

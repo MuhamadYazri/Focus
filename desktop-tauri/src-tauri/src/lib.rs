@@ -14,8 +14,8 @@ use focus_core::{
 };
 use qrcode::{render::svg, QrCode};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, State};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -25,6 +25,8 @@ pub struct AppBackend {
     pub timer: Arc<DesktopTimerEngine>,
     pub sync_server: Arc<SyncServerState>,
     pub cloud_sync: Arc<CloudSyncState>,
+    pub last_mini_pos: Mutex<Option<PhysicalPosition<i32>>>,
+    pub last_main_pos: Mutex<Option<PhysicalPosition<i32>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -715,21 +717,49 @@ async fn set_dark_theme(
 }
 
 #[tauri::command]
-async fn set_mini_island_visible(visible: bool, app: AppHandle) -> Result<bool, String> {
+async fn set_mini_island_visible(
+    visible: bool,
+    app: AppHandle,
+    backend: State<'_, AppBackend>,
+) -> Result<bool, String> {
     let mini = app
         .get_webview_window("mini-island")
         .ok_or_else(|| "mini-island window not found".to_string())?;
     if visible {
-        let _ = mini.set_always_on_top(true);
-        mini.show().map_err(|e| e.to_string())?;
         if let Some(main) = app.get_webview_window("main") {
+            if let Ok(pos) = main.outer_position() {
+                if let Ok(mut guard) = backend.last_main_pos.lock() {
+                    *guard = Some(pos);
+                }
+            }
             let _ = main.hide();
         }
+        let saved_mini = backend.last_mini_pos.lock().ok().and_then(|g| *g);
+        let _ = mini.set_always_on_top(true);
+        if let Some(pos) = saved_mini {
+            let _ = mini.set_position(pos);
+        }
+        mini.show().map_err(|e| e.to_string())?;
+        if let Some(pos) = saved_mini {
+            let _ = mini.set_position(pos);
+        }
     } else {
+        if let Ok(pos) = mini.outer_position() {
+            if let Ok(mut guard) = backend.last_mini_pos.lock() {
+                *guard = Some(pos);
+            }
+        }
         mini.hide().map_err(|e| e.to_string())?;
         if let Some(main) = app.get_webview_window("main") {
+            let saved_main = backend.last_main_pos.lock().ok().and_then(|g| *g);
+            if let Some(pos) = saved_main {
+                let _ = main.set_position(pos);
+            }
             let _ = main.unminimize();
             let _ = main.show();
+            if let Some(pos) = saved_main {
+                let _ = main.set_position(pos);
+            }
             let _ = main.set_focus();
         }
     }
@@ -765,6 +795,8 @@ pub fn run() {
         timer: timer.clone(),
         sync_server: sync_server.clone(),
         cloud_sync: cloud_sync.clone(),
+        last_mini_pos: Mutex::new(None),
+        last_main_pos: Mutex::new(None),
     };
 
     tauri::Builder::default()

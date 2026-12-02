@@ -116,7 +116,7 @@ function OverlappedRollingDigits({
     <div
       className={cn(
         "font-clash tabular-nums relative inline-flex items-start font-bold leading-none select-none",
-        "text-[clamp(112px,16.5vh,176px)]",
+        "text-[clamp(92px,13.5vh,174px)]",
         colorClass,
       )}
     >
@@ -286,9 +286,9 @@ export function TimerTab({
 
   return (
     <div className="flex h-full min-h-0 w-full overflow-y-auto pr-1">
-      <div className="mx-auto my-auto grid w-full max-w-[1180px] grid-cols-1 items-stretch gap-8 py-2 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-14">
+      <div className="mx-auto my-auto grid w-full max-w-[1180px] grid-cols-1 items-stretch gap-6 py-1 lg:grid-cols-[minmax(0,1fr)_390px] lg:gap-10 xl:grid-cols-[minmax(0,1fr)_400px] xl:gap-14">
         {/* LEFT HERO STAGE: Monumental Desktop Focus Studio */}
-        <div className="flex min-w-0 flex-col justify-between gap-8 lg:min-h-[680px]">
+        <div className="flex min-w-0 flex-col justify-between gap-5 xl:gap-8">
           {/* 1. Top Control Strip: Mode Pill Left + Strict Toggle Right */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="relative flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1">
@@ -340,20 +340,20 @@ export function TimerTab({
           </div>
 
           {/* 2. Hero Block: Desktop-Scale Stacked Filmstrip Clock + Date & Vertical Cycle Drum */}
-          <div className="flex shrink-0 items-stretch gap-8 sm:gap-11">
+          <div className="flex shrink-0 items-stretch gap-7 sm:gap-10">
             {/* Stacked Filmstrip Clock hugging digits & hairlines */}
             <div className="flex w-fit flex-col">
               <div className="h-px w-full bg-[var(--border)]" />
 
               {/* Tier 1: Minutes (bottom ~30% cropped into middle hairline) */}
-              <div className="relative flex h-[clamp(78px,11.8vh,128px)] items-start overflow-hidden pr-9 pt-0.5">
+              <div className="relative flex h-[clamp(64px,9.8vh,126px)] items-start overflow-hidden pr-9 pt-0.5">
                 <div className="-mt-[0.06em]">
                   <OverlappedRollingDigits
                     value={mins}
                     colorClass="text-[var(--clock-min)]"
                   />
                 </div>
-                <span className="absolute top-3 right-0 text-[12px] leading-normal font-medium text-[var(--clock-min)]">
+                <span className="absolute top-2.5 right-0 text-[12px] leading-normal font-medium text-[var(--clock-min)]">
                   min
                 </span>
               </div>
@@ -361,14 +361,14 @@ export function TimerTab({
               <div className="h-px w-full bg-[var(--border)]" />
 
               {/* Tier 2: Seconds (full height) */}
-              <div className="relative flex h-[clamp(108px,16.5vh,180px)] items-center overflow-hidden pr-9">
+              <div className="relative flex h-[clamp(88px,13.5vh,178px)] items-center overflow-hidden pr-9">
                 <div className="-mt-[0.04em]">
                   <OverlappedRollingDigits
                     value={secs}
                     colorClass="text-[var(--clock-sec)]"
                   />
                 </div>
-                <span className="absolute top-3.5 right-0 text-[12px] leading-normal font-medium text-[var(--clock-sec)]">
+                <span className="absolute top-3 right-0 text-[12px] leading-normal font-medium text-[var(--clock-sec)]">
                   sec
                 </span>
               </div>
@@ -377,29 +377,29 @@ export function TimerTab({
             </div>
 
             {/* Right of Clock: Date at top + Vertical Pomodoro Cycle Drum at bottom */}
-            <div className="flex flex-1 flex-col justify-between py-1.5">
+            <div className="flex flex-1 flex-col justify-between py-1">
               <div className="leading-snug">
-                <div className="text-[15px] font-medium text-[var(--fg-muted)]">
+                <div className="text-[14px] font-medium text-[var(--fg-muted)] xl:text-[15px]">
                   {dayShort}
                 </div>
-                <div className="text-[16px] font-semibold text-[var(--fg)]">
+                <div className="text-[15px] font-semibold text-[var(--fg)] xl:text-[16px]">
                   {dateShort}
                 </div>
               </div>
 
               <div className="tabular-nums flex flex-col items-start leading-none">
-                <span className="text-[28px] font-medium tracking-tight text-[var(--fg)]/18">
+                <span className="text-[24px] font-medium tracking-tight text-[var(--fg)]/18 xl:text-[28px]">
                   {pad2(prevCycle)}
                 </span>
                 <div className="my-0.5 flex items-baseline gap-1.5">
-                  <span className="text-[48px] font-semibold tracking-tight text-[var(--fg)]">
+                  <span className="text-[40px] font-semibold tracking-tight text-[var(--fg)] xl:text-[48px]">
                     {pad2(currentCycle)}
                   </span>
-                  <span className="text-[13px] font-medium text-[var(--fg-muted)]">
+                  <span className="text-[12px] font-medium text-[var(--fg-muted)] xl:text-[13px]">
                     /{pad2(totalCycles)}
                   </span>
                 </div>
-                <span className="text-[28px] font-medium tracking-tight text-[var(--fg)]/18">
+                <span className="text-[24px] font-medium tracking-tight text-[var(--fg)]/18 xl:text-[28px]">
                   {pad2(nextCycle)}
                 </span>
               </div>
@@ -407,16 +407,16 @@ export function TimerTab({
           </div>
 
           {/* 3. Editorial Task Title Block */}
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1">
             {editorialLines.map((line, idx) => (
               <span
                 key={idx}
-                className="w-full truncate text-[clamp(30px,4.6vh,42px)] leading-[1.12] font-normal tracking-[-0.03em] text-[var(--fg)]"
+                className="w-full truncate text-[clamp(26px,3.8vh,42px)] leading-[1.12] font-normal tracking-[-0.03em] text-[var(--fg)]"
               >
                 {line}
               </span>
             ))}
-            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] font-medium text-[var(--fg-muted)]">
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px] font-medium text-[var(--fg-muted)]">
               {activeProject && (
                 <span className="inline-flex items-center gap-1.5">
                   <span
@@ -441,15 +441,15 @@ export function TimerTab({
           </div>
 
           {/* 4. Left-Aligned Architectural Transport Dock */}
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-col gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <motion.button
                 type="button"
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.96 }}
                 onClick={onTogglePlay}
                 aria-label={timer.isRunning ? "Pause" : "Start Focus"}
-                className="inline-flex h-14 min-w-[164px] items-center justify-center gap-2.5 rounded-full bg-[var(--primary)] px-7 text-[15px] font-medium text-[var(--primary-fg)] shadow-lg transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/45 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
+                className="inline-flex h-12 min-w-[156px] items-center justify-center gap-2.5 rounded-full bg-[var(--primary)] px-6 text-[14px] font-medium text-[var(--primary-fg)] shadow-lg transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/45 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] xl:h-14 xl:min-w-[164px] xl:text-[15px]"
               >
                 {timer.isRunning ? (
                   <>
@@ -489,10 +489,10 @@ export function TimerTab({
           </div>
         </div>
 
-        {/* RIGHT COMPANION RAIL (400px): Unified Daily Goal + Current Focus, Up Next, Ambient Soundscape */}
-        <aside className="flex flex-col gap-3.5">
+        {/* RIGHT COMPANION RAIL (390-400px): Unified Daily Goal + Current Focus, Up Next, Ambient Soundscape */}
+        <aside className="flex flex-col gap-3 xl:gap-3.5">
           {/* Card 1: Unified Daily Goal (Hero #2) + Current Focus & Live Subtasks */}
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 xl:p-5">
             {/* Highlighted Daily Goal Section */}
             <div>
               <div className="flex items-center justify-between gap-2">
@@ -504,8 +504,8 @@ export function TimerTab({
                 </span>
               </div>
 
-              <div className="mt-2 flex items-baseline gap-1.5 tabular-nums">
-                <span className="text-[30px] leading-none font-semibold tracking-tight text-[var(--fg)]">
+              <div className="mt-1.5 flex items-baseline gap-1.5 tabular-nums">
+                <span className="text-[28px] leading-none font-semibold tracking-tight text-[var(--fg)] xl:text-[30px]">
                   {formatHoursMinutes(todayMins)}
                 </span>
                 <span className="text-[14px] font-normal text-[var(--fg-muted)]">
@@ -513,7 +513,7 @@ export function TimerTab({
                 </span>
               </div>
 
-              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
+              <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
                 <div
                   className="h-full rounded-full bg-[var(--fg)] transition-[width] duration-300"
                   style={{ width: `${dailyGoalPct}%` }}
@@ -521,7 +521,7 @@ export function TimerTab({
               </div>
             </div>
 
-            <div className="my-4 h-px w-full bg-[var(--border)]" />
+            <div className="my-3.5 h-px w-full bg-[var(--border)]" />
 
             {/* Current Focus & Live Subtasks Section */}
             <div>
@@ -634,10 +634,10 @@ export function TimerTab({
 
               {activeTask ? (
                 <>
-                  <div className="mt-2 truncate text-[15px] font-medium text-[var(--fg)]">
+                  <div className="mt-1.5 truncate text-[15px] font-medium text-[var(--fg)]">
                     {activeTask.title}
                   </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-[var(--fg-muted)]">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-[var(--fg-muted)]">
                     {activeProject && (
                       <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[12px] text-[var(--fg)]">
                         <span
@@ -665,13 +665,13 @@ export function TimerTab({
                   </div>
 
                   {activeSubtasks.length > 0 && (
-                    <div className="mt-3 max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                    <div className="mt-2.5 max-h-28 space-y-1 overflow-y-auto pr-0.5 xl:max-h-36">
                       {activeSubtasks.map((sub) => (
                         <button
                           key={sub.id}
                           type="button"
                           onClick={() => onToggleSubtask(activeTask.id, sub.id)}
-                          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-[var(--bg)]"
+                          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1 text-left text-[13px] transition-colors hover:bg-[var(--bg)]"
                         >
                           <span
                             className={cn(
@@ -701,7 +701,7 @@ export function TimerTab({
                   )}
                 </>
               ) : (
-                <div className="mt-2 text-[13px] text-[var(--fg-muted)]">
+                <div className="mt-1.5 text-[13px] text-[var(--fg-muted)]">
                   Free focus session — pick a task to track pomos and subtasks.
                 </div>
               )}
@@ -709,8 +709,8 @@ export function TimerTab({
           </div>
 
           {/* Card 2: Up Next Queue (1-click task switch without leaving Timer) */}
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-            <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 xl:p-5">
+            <div className="mb-2.5 flex items-center justify-between gap-2">
               <span className="text-[15px] font-medium text-[var(--fg)]">
                 Up next
               </span>
@@ -720,11 +720,11 @@ export function TimerTab({
             </div>
 
             {upNextTasks.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[var(--border)] py-5 text-center text-[13px] text-[var(--fg-muted)]">
+              <div className="rounded-xl border border-dashed border-[var(--border)] py-4 text-center text-[13px] text-[var(--fg-muted)]">
                 All queued tasks are done
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-1.5 xl:space-y-2">
                 {upNextTasks.map((t) => {
                   const proj = t.projectId
                     ? projectMap.get(t.projectId)
@@ -734,7 +734,7 @@ export function TimerTab({
                       key={t.id}
                       type="button"
                       onClick={() => onSelectTask(t.id)}
-                      className="group flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-left transition-colors hover:border-[var(--fg)]/30"
+                      className="group flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-left transition-colors hover:border-[var(--fg)]/30"
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span
@@ -764,8 +764,8 @@ export function TimerTab({
           </div>
 
           {/* Card 3: Ambient Soundscape & Inline Volume */}
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-            <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 xl:p-5">
+            <div className="mb-2.5 flex items-center justify-between gap-2">
               <span className="text-[13px] font-medium text-[var(--fg-muted)]">
                 Ambient soundscape
               </span>
@@ -783,7 +783,7 @@ export function TimerTab({
                     type="button"
                     onClick={() => onSetSoundscape(s.id)}
                     className={cn(
-                      "h-9 rounded-xl border text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35",
+                      "h-8 rounded-xl border text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35 xl:h-9",
                       active
                         ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)]"
                         : "border-[var(--border)] bg-[var(--bg)] text-[var(--fg-muted)] hover:text-[var(--fg)]",
@@ -797,7 +797,7 @@ export function TimerTab({
 
             <div
               className={cn(
-                "mt-3.5 flex items-center gap-2.5 transition-opacity",
+                "mt-3 flex items-center gap-2.5 transition-opacity",
                 !isSoundActive && "opacity-40",
               )}
             >

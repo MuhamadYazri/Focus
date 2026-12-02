@@ -6,7 +6,9 @@ import {
   CheckSquare,
   Minus,
   Moon,
+  Pause,
   PictureInPicture2,
+  Play,
   Settings,
   Square,
   Sun,
@@ -90,6 +92,8 @@ export function App() {
   const [miniVisible, setMiniVisible] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const shellRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const pillOverlayRef = useRef<HTMLDivElement>(null);
   const isMaxRef = useRef(false);
   const [timer, setTimer] = useState<TimerSnapshot>({
     mode: "work",
@@ -103,8 +107,13 @@ export function App() {
 
   const runClipMorph = useCallback((payload: WindowMorphPayload) => {
     const el = shellRef.current;
+    const contentEl = contentRef.current;
+    const pillEl = pillOverlayRef.current;
     if (!el || typeof el.animate !== "function") return;
-    el.getAnimations().forEach((a) => a.cancel());
+
+    [el, contentEl, pillEl].forEach((node) =>
+      node?.getAnimations().forEach((a) => a.cancel()),
+    );
 
     const pillClip = `inset(${payload.top}px ${payload.right}px ${payload.bottom}px ${payload.left}px round 22px)`;
     const fullRadius = isMaxRef.current ? 0 : 16;
@@ -112,19 +121,46 @@ export function App() {
 
     if (payload.phase === "idle") {
       el.style.clipPath = "";
+      if (contentEl) contentEl.style.opacity = "";
+      if (pillEl) pillEl.style.opacity = "0";
       return;
+    }
+
+    if (pillEl) {
+      pillEl.style.left = `${payload.left}px`;
+      pillEl.style.top = `${payload.top}px`;
     }
 
     if (payload.phase === "to-mini") {
       el.animate([{ clipPath: fullClip }, { clipPath: pillClip }], {
-        duration: 220,
+        duration: 210,
         easing: "cubic-bezier(0.22, 1, 0.36, 1)",
         fill: "forwards",
       });
+      contentEl?.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: 130,
+        easing: "ease-out",
+        fill: "forwards",
+      });
+      pillEl?.animate(
+        [{ opacity: 0 }, { opacity: 1, offset: 0.55 }, { opacity: 1 }],
+        {
+          duration: 200,
+          easing: "ease-out",
+          fill: "forwards",
+        },
+      );
     } else if (payload.phase === "from-mini") {
+      // Frame 0: Clipped to exact pill box showing exact Mini Island pill content!
       el.style.clipPath = pillClip;
+      if (contentEl) contentEl.style.opacity = "0";
+      if (pillEl) pillEl.style.opacity = "1";
+
       requestAnimationFrame(() => {
         el.style.clipPath = "";
+        if (contentEl) contentEl.style.opacity = "";
+        if (pillEl) pillEl.style.opacity = "0";
+
         const anim = el.animate(
           [{ clipPath: pillClip }, { clipPath: fullClip }],
           {
@@ -132,8 +168,21 @@ export function App() {
             easing: rbSpringEasing(),
           },
         );
+        pillEl?.animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: 150,
+          easing: "ease-out",
+        });
+        contentEl?.animate(
+          [{ opacity: 0 }, { opacity: 0, offset: 0.22 }, { opacity: 1 }],
+          {
+            duration: 380,
+            easing: "ease-out",
+          },
+        );
         anim.onfinish = () => {
           el.style.clipPath = "";
+          if (contentEl) contentEl.style.opacity = "";
+          if (pillEl) pillEl.style.opacity = "0";
         };
       });
     }
@@ -339,26 +388,86 @@ export function App() {
   const projects = bootstrap?.projects ?? [];
   const sessions = bootstrap?.sessions ?? [];
 
+  const morphMins = String(Math.floor(timer.timeLeft / 60)).padStart(2, "0");
+  const morphSecs = String(timer.timeLeft % 60).padStart(2, "0");
+  const morphLabel =
+    (timer.activeTaskId
+      ? tasks.find((t) => t.id === timer.activeTaskId && !t.isDeleted)?.title
+      : undefined) ||
+    (timer.mode === "short_break"
+      ? "Short break"
+      : timer.mode === "long_break"
+        ? "Long break"
+        : "Focus");
+  const morphAccent = timer.isRunning
+    ? timer.mode === "work"
+      ? "#f97316"
+      : "#10b981"
+    : "var(--fg-muted)";
+
   return (
     <div
       ref={shellRef}
       className={cn(
-        "flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]",
+        "relative flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]",
         isMaximized
           ? "rounded-none border-0"
           : "rounded-2xl border border-[var(--border)]",
       )}
     >
+      {/* Dynamic Island Pill Morph Overlay (pinned at exact Mini Island coordinates during morph) */}
+      <div
+        ref={pillOverlayRef}
+        style={{ opacity: 0 }}
+        className="pointer-events-none absolute z-50 flex h-[44px] w-[260px] items-center justify-between gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)] pr-2 pl-3.5 text-[var(--fg)] select-none"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: morphAccent }}
+          />
+          <div className="font-clash flex shrink-0 items-center text-[18px] leading-none font-semibold">
+            <span className="inline-block w-[0.68em] text-center">
+              {morphMins[0]}
+            </span>
+            <span className="inline-block w-[0.68em] text-center">
+              {morphMins[1]}
+            </span>
+            <span className="inline-block w-[0.34em] text-center text-[15px] opacity-45">
+              :
+            </span>
+            <span className="inline-block w-[0.68em] text-center">
+              {morphSecs[0]}
+            </span>
+            <span className="inline-block w-[0.68em] text-center">
+              {morphSecs[1]}
+            </span>
+          </div>
+          <span className="h-3.5 w-px shrink-0 bg-[var(--border)]" />
+          <span className="truncate text-[12px] font-medium text-[var(--fg-muted)]">
+            {morphLabel}
+          </span>
+        </div>
+        <span className="mr-7 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-fg)]">
+          {timer.isRunning ? (
+            <Pause className="h-3 w-3 fill-current" />
+          ) : (
+            <Play className="ml-0.5 h-3 w-3 fill-current" />
+          )}
+        </span>
+      </div>
+
       <Toaster
         position="bottom-right"
         theme={isDark ? "dark" : "light"}
         richColors={false}
       />
 
-      {/* Frameless Custom Titlebar + Top Navigation Bar */}
-      <header
-        data-tauri-drag-region
-        onDoubleClick={() => {
+      <div ref={contentRef} className="flex h-full min-h-0 w-full flex-col">
+        {/* Frameless Custom Titlebar + Top Navigation Bar */}
+        <header
+          data-tauri-drag-region
+          onDoubleClick={() => {
           if (isTauriRuntime()) getCurrentWindow().toggleMaximize();
         }}
         className="flex h-15 shrink-0 items-center justify-between border-b border-[var(--border)] px-5 select-none"
@@ -635,6 +744,7 @@ export function App() {
           )}
         </AnimatePresence>
       </main>
+      </div>
     </div>
   );
 }

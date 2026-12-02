@@ -770,18 +770,16 @@ async fn set_mini_island_visible(
         }
         let main_pos = main
             .outer_position()
-            .unwrap_or(PhysicalPosition::new(100, 100));
+            .unwrap_or(PhysicalPosition::new(0, 0));
         let main_size = main.outer_size().unwrap_or(PhysicalSize::new(
             (1060.0 * scale) as u32,
             (740.0 * scale) as u32,
         ));
-        if !was_max {
-            if let Ok(mut g) = backend.last_main_pos.lock() {
-                *g = Some(main_pos);
-            }
-            if let Ok(mut g) = backend.last_main_size.lock() {
-                *g = Some(main_size);
-            }
+        if let Ok(mut g) = backend.last_main_pos.lock() {
+            *g = Some(main_pos);
+        }
+        if let Ok(mut g) = backend.last_main_size.lock() {
+            *g = Some(main_size);
         }
 
         let saved_mini = backend.last_mini_pos.lock().ok().and_then(|g| *g);
@@ -815,13 +813,15 @@ async fn set_mini_island_visible(
                 left,
             },
         );
-        // Wait for GPU clip-path collapse animation to finish
-        tokio::time::sleep(std::time::Duration::from_millis(235)).await;
 
+        // Pre-show mini right underneath as collapse finishes so there is zero X11 gap
+        tokio::time::sleep(std::time::Duration::from_millis(195)).await;
         let _ = mini.set_always_on_top(true);
         let _ = mini.set_position(target_mini_win_pos);
         mini.show().map_err(|e| e.to_string())?;
         let _ = mini.set_position(target_mini_win_pos);
+
+        tokio::time::sleep(std::time::Duration::from_millis(45)).await;
         let _ = main.hide();
 
         let _ = app.emit(
@@ -844,46 +844,37 @@ async fn set_mini_island_visible(
         let start_pill_pos = PhysicalPosition::new(mini_pos.x + pad, mini_pos.y + pad);
         let was_max = backend.last_main_maximized.lock().map(|g| *g).unwrap_or(false);
 
-        let (main_pos, main_size) = if was_max {
-            if let Ok(Some(mon)) = mini.current_monitor() {
-                (*mon.position(), *mon.size())
-            } else {
-                (
-                    PhysicalPosition::new(0, 0),
-                    PhysicalSize::new((1920.0 * scale) as u32, (1080.0 * scale) as u32),
-                )
-            }
-        } else {
-            let sz = backend
-                .last_main_size
-                .lock()
-                .ok()
-                .and_then(|g| *g)
-                .unwrap_or(PhysicalSize::new(
-                    (1060.0 * scale).round() as u32,
-                    (740.0 * scale).round() as u32,
-                ));
-            let pos = backend
-                .last_main_pos
-                .lock()
-                .ok()
-                .and_then(|g| *g)
-                .unwrap_or_else(|| {
-                    if let Ok(Some(mon)) = mini.current_monitor() {
-                        let mpos = mon.position();
-                        let msize = mon.size();
-                        PhysicalPosition::new(
-                            mpos.x + (msize.width as i32 - sz.width as i32) / 2,
-                            mpos.y + (msize.height as i32 - sz.height as i32) / 2,
-                        )
-                    } else {
-                        PhysicalPosition::new(200, 120)
-                    }
-                });
-            let _ = main.set_size(sz);
-            let _ = main.set_position(pos);
-            (pos, sz)
-        };
+        let main_size = backend
+            .last_main_size
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .unwrap_or(PhysicalSize::new(
+                (1060.0 * scale).round() as u32,
+                (740.0 * scale).round() as u32,
+            ));
+        let main_pos = backend
+            .last_main_pos
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .unwrap_or_else(|| {
+                if let Ok(Some(mon)) = mini.current_monitor() {
+                    let mpos = mon.position();
+                    let msize = mon.size();
+                    PhysicalPosition::new(
+                        mpos.x + (msize.width as i32 - main_size.width as i32) / 2,
+                        mpos.y + (msize.height as i32 - main_size.height as i32) / 2,
+                    )
+                } else {
+                    PhysicalPosition::new(200, 120)
+                }
+            });
+
+        if !was_max {
+            let _ = main.set_size(main_size);
+            let _ = main.set_position(main_pos);
+        }
 
         let (top, right, bottom, left) =
             compute_pill_insets(main_pos, main_size, start_pill_pos, scale);
@@ -897,8 +888,8 @@ async fn set_mini_island_visible(
                 left,
             },
         );
-        // Let main webview apply initial pill clip-path before revealing
-        tokio::time::sleep(std::time::Duration::from_millis(24)).await;
+        // Let main webview apply initial pill clip-path before mapping
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
         let _ = main.unminimize();
         let _ = main.show();
@@ -908,6 +899,9 @@ async fn set_mini_island_visible(
             let _ = main.set_position(main_pos);
         }
         let _ = main.set_focus();
+
+        // Keep mini visible for 2 frames while X11 maps main so there is zero empty desktop flash
+        tokio::time::sleep(std::time::Duration::from_millis(36)).await;
         mini.hide().map_err(|e| e.to_string())?;
     }
 

@@ -1,0 +1,34 @@
+[package]
+name = "focus-core"
+version = "1.0.2"
+edition = "2021"
+
+[dependencies]
+# Async Runtime & HTTP / SSE Sync Server (Port 54321)
+tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+axum = { version = "0.7", features = ["macros"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tower-http = { version = "0.5", features = ["cors"] }
+local-ip-address = "0.6"
+hostname = "0.4"
+
+# Serialization & Wire-format Models
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1.10", features = ["v4"] }
+rand = "0.8"
+chrono = "0.4"
+futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+
+# Storage, Paths & QR Code
+dirs = "5.0"
+qrcode = "0.14"
+
+# Notification & Audio
+notify-rust = "4.11"
+hound = "3.5"
+
+[dev-dependencies]
+tokio-test = "0.4"
+tower = { version = "0.5", features = ["util"] }

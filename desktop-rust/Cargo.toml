@@ -4,6 +4,8 @@ version = "1.0.2"
 edition = "2021"
 
 [dependencies]
+focus-core = { path = "../focus-core" }
+
 # Async Runtime & HTTP / SSE Sync Server (Port 54321)
 tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 axum = { version = "0.7", features = ["macros"] }

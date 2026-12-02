@@ -38,6 +38,7 @@ impl DesktopAudioEngine {
             PathBuf::from("../desktop-rust/assets/audio"),
             exe_dir.join("assets/audio"),
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/audio"),
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../desktop-rust/assets/audio"),
         ];
 
         let assets_dir = candidates

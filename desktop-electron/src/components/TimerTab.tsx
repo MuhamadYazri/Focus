@@ -8,7 +8,9 @@ import {
   LockOpen,
   Pause,
   Play,
+  RotateCcw,
   Search,
+  SkipForward,
   Trees,
   Volume2,
   VolumeX,
@@ -97,7 +99,7 @@ function RollingSingleDigit({
 }
 
 /**
- * Exact mobile RollingTwoDigits signature scaled for desktop:
+ * Exact mobile RollingTwoDigits signature scaled for monumental desktop presence:
  * - Tens digit sits in front (z-10) with an 8px outside canvas-bg knockout stroke
  * - Ones digit sits behind (z-0), tucked left by negative margin so tens carves cleanly into ones
  */
@@ -116,7 +118,7 @@ function OverlappedRollingDigits({
     <div
       className={cn(
         "font-clash tabular-nums relative inline-flex items-start font-bold leading-none select-none",
-        "text-[clamp(92px,13.5vh,174px)]",
+        "text-[clamp(114px,19vh,218px)]",
         colorClass,
       )}
     >
@@ -278,18 +280,14 @@ export function TimerTab({
     SOUNDSCAPES.find((s) => s.id === currentSound)?.label ?? "Silent";
   const soundVolPct = Math.round((settings.soundVolume ?? 0.6) * 100);
 
-  const durationLabel = activeTask?.durationMinutes
-    ? `${activeTask.durationMinutes}m focus`
-    : `${Math.max(1, Math.round(timer.totalSecs / 60))}m focus`;
-
   const completedSubtaskCount = activeSubtasks.filter((s) => s.completed).length;
 
   return (
     <div className="flex h-full min-h-0 w-full overflow-y-auto pr-1">
-      <div className="mx-auto my-auto grid w-full max-w-[1180px] grid-cols-1 items-stretch gap-6 py-1 lg:grid-cols-[minmax(0,1fr)_390px] lg:gap-10 xl:grid-cols-[minmax(0,1fr)_400px] xl:gap-14">
+      <div className="mx-auto my-auto grid w-full max-w-[1260px] grid-cols-1 items-stretch gap-6 py-1 lg:grid-cols-[minmax(0,1fr)_396px] lg:gap-12 xl:grid-cols-[minmax(0,1fr)_410px] xl:gap-16">
         {/* LEFT HERO STAGE: Monumental Desktop Focus Studio */}
-        <div className="flex min-w-0 flex-col justify-between gap-5 xl:gap-8">
-          {/* 1. Top Control Strip: Mode Pill Left + Strict Toggle Right */}
+        <div className="flex min-w-0 flex-col justify-between gap-6 xl:gap-8">
+          {/* 1. Top Control Strip: Mode Pill Left + Tactile Strict Switch Right */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="relative flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1">
               {MODES.map((m) => {
@@ -300,7 +298,7 @@ export function TimerTab({
                     type="button"
                     onClick={() => onModeChange(m.id)}
                     className={cn(
-                      "relative z-10 min-w-[68px] rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35",
+                      "relative z-10 min-w-[70px] rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35",
                       selected
                         ? "text-[var(--primary-fg)]"
                         : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
@@ -321,39 +319,60 @@ export function TimerTab({
 
             <motion.button
               type="button"
-              whileTap={{ scale: 0.96 }}
+              whileTap={{ scale: 0.97 }}
               onClick={onToggleStrictMode}
+              role="switch"
+              aria-checked={settings.strictMode}
               className={cn(
-                "inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35",
+                "group inline-flex h-10 items-center gap-2.5 rounded-full border pl-3.5 pr-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35",
                 settings.strictMode
                   ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)] shadow-xs"
-                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]",
+                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:border-[var(--fg)]/25 hover:text-[var(--fg)]",
               )}
             >
               {settings.strictMode ? (
-                <Lock className="h-3.5 w-3.5 stroke-[1.7]" />
+                <Lock className="h-3.5 w-3.5 stroke-[1.8]" />
               ) : (
                 <LockOpen className="h-3.5 w-3.5 stroke-[1.7]" />
               )}
-              <span>Strict: {settings.strictMode ? "On" : "Off"}</span>
+              <span>Strict mode</span>
+              <span
+                className={cn(
+                  "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors",
+                  settings.strictMode
+                    ? "bg-[var(--primary-fg)]/20"
+                    : "bg-[var(--surface-elevated)]",
+                )}
+              >
+                <motion.span
+                  layout
+                  transition={SPRING}
+                  className={cn(
+                    "h-4 w-4 rounded-full shadow-xs",
+                    settings.strictMode
+                      ? "ml-auto bg-[var(--primary-fg)]"
+                      : "ml-0 bg-[var(--fg-muted)]/60 group-hover:bg-[var(--fg)]/75",
+                  )}
+                />
+              </span>
             </motion.button>
           </div>
 
-          {/* 2. Hero Block: Desktop-Scale Stacked Filmstrip Clock + Date & Vertical Cycle Drum */}
-          <div className="flex shrink-0 items-stretch gap-7 sm:gap-10">
+          {/* 2. Hero Block: Larger Stacked Filmstrip Clock + Date & Vertical Cycle Drum */}
+          <div className="flex shrink-0 items-stretch gap-8 sm:gap-12">
             {/* Stacked Filmstrip Clock hugging digits & hairlines */}
             <div className="flex w-fit flex-col">
               <div className="h-px w-full bg-[var(--border)]" />
 
               {/* Tier 1: Minutes (bottom ~30% cropped into middle hairline) */}
-              <div className="relative flex h-[clamp(64px,9.8vh,126px)] items-start overflow-hidden pr-9 pt-0.5">
+              <div className="relative flex h-[clamp(80px,13.6vh,154px)] items-start overflow-hidden pr-10 pt-0.5">
                 <div className="-mt-[0.06em]">
                   <OverlappedRollingDigits
                     value={mins}
                     colorClass="text-[var(--clock-min)]"
                   />
                 </div>
-                <span className="absolute top-2.5 right-0 text-[12px] leading-normal font-medium text-[var(--clock-min)]">
+                <span className="absolute top-3 right-0 text-[13px] leading-normal font-medium text-[var(--clock-min)]">
                   min
                 </span>
               </div>
@@ -361,14 +380,14 @@ export function TimerTab({
               <div className="h-px w-full bg-[var(--border)]" />
 
               {/* Tier 2: Seconds (full height) */}
-              <div className="relative flex h-[clamp(88px,13.5vh,178px)] items-center overflow-hidden pr-9">
+              <div className="relative flex h-[clamp(114px,19vh,220px)] items-center overflow-hidden pr-10">
                 <div className="-mt-[0.04em]">
                   <OverlappedRollingDigits
                     value={secs}
                     colorClass="text-[var(--clock-sec)]"
                   />
                 </div>
-                <span className="absolute top-3 right-0 text-[12px] leading-normal font-medium text-[var(--clock-sec)]">
+                <span className="absolute top-3.5 right-0 text-[13px] leading-normal font-medium text-[var(--clock-sec)]">
                   sec
                 </span>
               </div>
@@ -376,80 +395,67 @@ export function TimerTab({
               <div className="h-px w-full bg-[var(--border)]" />
             </div>
 
-            {/* Right of Clock: Date at top + Vertical Pomodoro Cycle Drum at bottom */}
-            <div className="flex flex-1 flex-col justify-between py-1">
+            {/* Right of Clock: Larger Date at top + Vertical Pomodoro Cycle Drum at bottom */}
+            <div className="flex flex-1 flex-col justify-between py-2">
               <div className="leading-snug">
-                <div className="text-[14px] font-medium text-[var(--fg-muted)] xl:text-[15px]">
+                <div className="text-[15px] font-medium text-[var(--fg-muted)] xl:text-[17px]">
                   {dayShort}
                 </div>
-                <div className="text-[15px] font-semibold text-[var(--fg)] xl:text-[16px]">
+                <div className="text-[17px] font-semibold text-[var(--fg)] xl:text-[20px]">
                   {dateShort}
                 </div>
               </div>
 
               <div className="tabular-nums flex flex-col items-start leading-none">
-                <span className="text-[24px] font-medium tracking-tight text-[var(--fg)]/18 xl:text-[28px]">
+                <span className="text-[28px] font-medium tracking-tight text-[var(--fg)]/18 xl:text-[34px]">
                   {pad2(prevCycle)}
                 </span>
-                <div className="my-0.5 flex items-baseline gap-1.5">
-                  <span className="text-[40px] font-semibold tracking-tight text-[var(--fg)] xl:text-[48px]">
+                <div className="my-1 flex items-baseline gap-2">
+                  <span className="text-[48px] font-semibold tracking-tight text-[var(--fg)] xl:text-[60px]">
                     {pad2(currentCycle)}
                   </span>
-                  <span className="text-[12px] font-medium text-[var(--fg-muted)] xl:text-[13px]">
+                  <span className="text-[14px] font-medium text-[var(--fg-muted)] xl:text-[16px]">
                     /{pad2(totalCycles)}
                   </span>
                 </div>
-                <span className="text-[24px] font-medium tracking-tight text-[var(--fg)]/18 xl:text-[28px]">
+                <span className="text-[28px] font-medium tracking-tight text-[var(--fg)]/18 xl:text-[34px]">
                   {pad2(nextCycle)}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* 3. Editorial Task Title Block */}
-          <div className="flex flex-col gap-1">
+          {/* 3. Clean Editorial Task Title Block (project dot only, zero redundant duration/pomo text) */}
+          <div className="flex flex-col gap-1.5">
             {editorialLines.map((line, idx) => (
               <span
                 key={idx}
-                className="w-full truncate text-[clamp(26px,3.8vh,42px)] leading-[1.12] font-normal tracking-[-0.03em] text-[var(--fg)]"
+                className="w-full truncate text-[clamp(28px,4vh,44px)] leading-[1.1] font-medium tracking-[-0.03em] text-[var(--fg)]"
               >
                 {line}
               </span>
             ))}
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px] font-medium text-[var(--fg-muted)]">
-              {activeProject && (
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: activeProject.color }}
-                  />
-                  <span>{activeProject.name}</span>
-                  <span>·</span>
-                </span>
-              )}
-              <span className="tabular-nums">{durationLabel}</span>
-              {activeTask && (
-                <>
-                  <span>·</span>
-                  <span className="tabular-nums">
-                    {activeTask.completedPomos}/{activeTask.estimatedPomos}{" "}
-                    pomos
-                  </span>
-                </>
-              )}
-            </div>
+            {activeProject && (
+              <div className="mt-0.5 flex items-center gap-2 text-[13px] font-medium text-[var(--fg-muted)]">
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: activeProject.color }}
+                />
+                <span>{activeProject.name}</span>
+              </div>
+            )}
           </div>
 
-          {/* 4. Left-Aligned Architectural Transport Dock */}
-          <div className="flex flex-col gap-2.5">
-            <div className="flex flex-wrap items-center gap-2.5">
+          {/* 4. Redesigned Hardware Capsule Transport Control Deck */}
+          <div className="flex flex-col items-start gap-3">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-sm">
               <motion.button
                 type="button"
-                whileHover={{ scale: 1.02 }}
+                whileHover={{ scale: 1.015 }}
                 whileTap={{ scale: 0.96 }}
                 onClick={onTogglePlay}
                 aria-label={timer.isRunning ? "Pause" : "Start Focus"}
-                className="inline-flex h-12 min-w-[156px] items-center justify-center gap-2.5 rounded-full bg-[var(--primary)] px-6 text-[14px] font-medium text-[var(--primary-fg)] shadow-lg transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/45 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] xl:h-14 xl:min-w-[164px] xl:text-[15px]"
+                className="inline-flex h-12 min-w-[168px] items-center justify-center gap-2.5 rounded-full bg-[var(--primary)] px-6 text-[14px] font-medium text-[var(--primary-fg)] shadow-xs transition-opacity hover:opacity-92 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/45 xl:h-13 xl:min-w-[180px] xl:text-[15px]"
               >
                 {timer.isRunning ? (
                   <>
@@ -459,272 +465,300 @@ export function TimerTab({
                 ) : (
                   <>
                     <Play className="h-4 w-4 fill-current" />
-                    <span>Start Focus</span>
+                    <span>
+                      {timer.mode === "work" ? "Start Focus" : "Start Break"}
+                    </span>
                   </>
                 )}
               </motion.button>
+
+              <span className="mx-1 h-6 w-px bg-[var(--border)]" />
 
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.95 }}
                 onClick={onRestart}
-                className="h-11 rounded-full border border-[var(--border)] bg-[var(--surface)] px-5 text-[14px] font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35"
+                className="inline-flex h-11 items-center gap-2 rounded-full px-4 text-[13.5px] font-medium text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35"
               >
-                Restart
+                <RotateCcw className="h-3.5 w-3.5 stroke-[1.8]" />
+                <span>Restart</span>
               </motion.button>
 
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.95 }}
                 onClick={onSkip}
-                className="h-11 rounded-full border border-[var(--border)] bg-[var(--surface)] px-5 text-[14px] font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35"
+                className="inline-flex h-11 items-center gap-2 rounded-full px-4 text-[13.5px] font-medium text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35"
               >
-                Skip
+                <SkipForward className="h-3.5 w-3.5 stroke-[1.8]" />
+                <span>Skip</span>
               </motion.button>
             </div>
 
-            <div className="text-[12px] text-[var(--fg-muted)]">
-              Space Start / Pause · R Restart · Ctrl+M Mini Island
+            <div className="flex flex-wrap items-center gap-3 pl-1 text-[12px] text-[var(--fg-muted)]">
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-sans text-[11px] font-medium text-[var(--fg)]">
+                  Space
+                </kbd>
+                <span>Play / Pause</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-sans text-[11px] font-medium text-[var(--fg)]">
+                  R
+                </kbd>
+                <span>Restart</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-sans text-[11px] font-medium text-[var(--fg)]">
+                  Ctrl+M
+                </kbd>
+                <span>Mini</span>
+              </span>
             </div>
           </div>
         </div>
 
-        {/* RIGHT COMPANION RAIL (390-400px): Unified Daily Goal + Current Focus, Up Next, Ambient Soundscape */}
-        <aside className="flex flex-col gap-3 xl:gap-3.5">
-          {/* Card 1: Unified Daily Goal (Hero #2) + Current Focus & Live Subtasks */}
+        {/* RIGHT COMPANION RAIL: Standalone Daily Goal, Merged Focus Queue (Active + Up Next), Ambient Soundscape */}
+        <aside className="flex flex-col gap-3.5">
+          {/* Card 1: Standalone Daily Goal */}
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 xl:p-5">
-            {/* Highlighted Daily Goal Section */}
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[13px] font-medium text-[var(--fg-muted)]">
-                  Daily goal
-                </span>
-                <span className="inline-flex h-6 items-center rounded-md bg-[var(--surface-elevated)] px-2 text-[12px] font-semibold tabular-nums text-[var(--fg)]">
-                  {dailyGoalPct}%
-                </span>
-              </div>
-
-              <div className="mt-1.5 flex items-baseline gap-1.5 tabular-nums">
-                <span className="text-[28px] leading-none font-semibold tracking-tight text-[var(--fg)] xl:text-[30px]">
-                  {formatHoursMinutes(todayMins)}
-                </span>
-                <span className="text-[14px] font-normal text-[var(--fg-muted)]">
-                  / {settings.dailyGoalHours}h
-                </span>
-              </div>
-
-              <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
-                <div
-                  className="h-full rounded-full bg-[var(--fg)] transition-[width] duration-300"
-                  style={{ width: `${dailyGoalPct}%` }}
-                />
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-medium text-[var(--fg-muted)]">
+                Daily goal
+              </span>
+              <span className="inline-flex h-6 items-center rounded-md bg-[var(--surface-elevated)] px-2 text-[12px] font-semibold tabular-nums text-[var(--fg)]">
+                {dailyGoalPct}%
+              </span>
             </div>
 
-            <div className="my-3.5 h-px w-full bg-[var(--border)]" />
+            <div className="mt-2 flex items-baseline gap-1.5 tabular-nums">
+              <span className="text-[30px] leading-none font-semibold tracking-tight text-[var(--fg)] xl:text-[32px]">
+                {formatHoursMinutes(todayMins)}
+              </span>
+              <span className="text-[14px] font-normal text-[var(--fg-muted)]">
+                / {settings.dailyGoalHours}h
+              </span>
+            </div>
 
-            {/* Current Focus & Live Subtasks Section */}
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium text-[var(--fg-muted)]">
-                  Current focus
-                </span>
-
-                <Popover.Root open={pickerOpen} onOpenChange={setPickerOpen}>
-                  <Popover.Trigger
-                    render={
-                      <button
-                        type="button"
-                        className="h-7 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35"
-                      >
-                        {activeTask ? "Switch" : "Pick task"}
-                      </button>
-                    }
-                  />
-                  <Popover.Portal>
-                    <Popover.Positioner sideOffset={8} align="end">
-                      <Popover.Popup className="z-50 w-[340px] origin-top-right rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2.5 shadow-xl outline-none transition-[opacity,transform] duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
-                        <div className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2">
-                          <Search className="h-4 w-4 shrink-0 stroke-[1.6] text-[var(--fg-muted)]" />
-                          <input
-                            value={taskQuery}
-                            onChange={(e) => setTaskQuery(e.target.value)}
-                            placeholder="Filter active tasks..."
-                            className="w-full bg-transparent text-[14px] text-[var(--fg)] placeholder:text-[var(--fg-muted)] focus:outline-none"
-                            autoFocus
-                          />
-                          {taskQuery && (
-                            <button
-                              type="button"
-                              aria-label="Clear filter"
-                              onClick={() => setTaskQuery("")}
-                              className="text-[var(--fg-muted)] hover:text-[var(--fg)]"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="max-h-56 space-y-0.5 overflow-y-auto pr-0.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectTask(null);
-                              setPickerOpen(false);
-                            }}
-                            className={cn(
-                              "flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
-                              !activeTask
-                                ? "bg-[var(--surface-elevated)] font-medium text-[var(--fg)]"
-                                : "text-[var(--fg-muted)] hover:bg-[var(--bg)] hover:text-[var(--fg)]",
-                            )}
-                          >
-                            <span>No task (free focus)</span>
-                            {!activeTask && <Check className="h-3.5 w-3.5" />}
-                          </button>
-
-                          {candidateTasks.length === 0 ? (
-                            <div className="py-6 text-center text-[13px] text-[var(--fg-muted)]">
-                              No matching tasks
-                            </div>
-                          ) : (
-                            candidateTasks.map((t) => {
-                              const selected = t.id === activeTask?.id;
-                              const proj = t.projectId
-                                ? projectMap.get(t.projectId)
-                                : undefined;
-                              return (
-                                <button
-                                  key={t.id}
-                                  type="button"
-                                  onClick={() => {
-                                    onSelectTask(t.id);
-                                    setPickerOpen(false);
-                                    setTaskQuery("");
-                                  }}
-                                  className={cn(
-                                    "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
-                                    selected
-                                      ? "bg-[var(--surface-elevated)] font-medium text-[var(--fg)]"
-                                      : "text-[var(--fg)] hover:bg-[var(--bg)]",
-                                  )}
-                                >
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    {proj && (
-                                      <span
-                                        className="h-2 w-2 shrink-0 rounded-full"
-                                        style={{ backgroundColor: proj.color }}
-                                      />
-                                    )}
-                                    <span className="truncate">{t.title}</span>
-                                  </div>
-                                  <span className="shrink-0 tabular-nums text-[12px] text-[var(--fg-muted)]">
-                                    {t.completedPomos}/{t.estimatedPomos}
-                                  </span>
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      </Popover.Popup>
-                    </Popover.Positioner>
-                  </Popover.Portal>
-                </Popover.Root>
-              </div>
-
-              {activeTask ? (
-                <>
-                  <div className="mt-1.5 truncate text-[15px] font-medium text-[var(--fg)]">
-                    {activeTask.title}
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-[var(--fg-muted)]">
-                    {activeProject && (
-                      <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[12px] text-[var(--fg)]">
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: activeProject.color }}
-                        />
-                        {activeProject.name}
-                      </span>
-                    )}
-                    <span className="tabular-nums">
-                      {activeTask.completedPomos}/{activeTask.estimatedPomos}{" "}
-                      pomos
-                    </span>
-                    {activeTask.durationMinutes && (
-                      <span className="tabular-nums">
-                        · {activeTask.durationMinutes}m
-                      </span>
-                    )}
-                    {activeSubtasks.length > 0 && (
-                      <span className="tabular-nums">
-                        · Subtasks {completedSubtaskCount}/
-                        {activeSubtasks.length}
-                      </span>
-                    )}
-                  </div>
-
-                  {activeSubtasks.length > 0 && (
-                    <div className="mt-2.5 max-h-28 space-y-1 overflow-y-auto pr-0.5 xl:max-h-36">
-                      {activeSubtasks.map((sub) => (
-                        <button
-                          key={sub.id}
-                          type="button"
-                          onClick={() => onToggleSubtask(activeTask.id, sub.id)}
-                          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1 text-left text-[13px] transition-colors hover:bg-[var(--bg)]"
-                        >
-                          <span
-                            className={cn(
-                              "flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors",
-                              sub.completed
-                                ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)]"
-                                : "border-[var(--border)] bg-[var(--bg)]",
-                            )}
-                          >
-                            {sub.completed && (
-                              <Check className="h-2.5 w-2.5 stroke-[2.5]" />
-                            )}
-                          </span>
-                          <span
-                            className={cn(
-                              "truncate",
-                              sub.completed
-                                ? "text-[var(--fg-muted)] line-through opacity-70"
-                                : "text-[var(--fg)]",
-                            )}
-                          >
-                            {sub.title}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="mt-1.5 text-[13px] text-[var(--fg-muted)]">
-                  Free focus session — pick a task to track pomos and subtasks.
-                </div>
-              )}
+            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
+              <div
+                className="h-full rounded-full bg-[var(--fg)] transition-[width] duration-300"
+                style={{ width: `${dailyGoalPct}%` }}
+              />
             </div>
           </div>
 
-          {/* Card 2: Up Next Queue (1-click task switch without leaving Timer) */}
+          {/* Card 2: Merged Focus Queue (Pinned Active Task + Inline Subtasks + Up Next) */}
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 xl:p-5">
-            <div className="mb-2.5 flex items-center justify-between gap-2">
-              <span className="text-[15px] font-medium text-[var(--fg)]">
-                Up next
-              </span>
-              <span className="text-[12px] tabular-nums text-[var(--fg-muted)]">
-                Today · {todayQueueCount}
-              </span>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[15px] font-semibold text-[var(--fg)]">
+                  Focus queue
+                </span>
+                <span className="rounded-md bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-[var(--fg-muted)]">
+                  Today · {todayQueueCount + (activeTask ? 1 : 0)}
+                </span>
+              </div>
+
+              <Popover.Root open={pickerOpen} onOpenChange={setPickerOpen}>
+                <Popover.Trigger
+                  render={
+                    <button
+                      type="button"
+                      className="h-7 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35"
+                    >
+                      {activeTask ? "Switch" : "Pick task"}
+                    </button>
+                  }
+                />
+                <Popover.Portal>
+                  <Popover.Positioner sideOffset={8} align="end">
+                    <Popover.Popup className="z-50 w-[340px] origin-top-right rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2.5 shadow-xl outline-none transition-[opacity,transform] duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
+                      <div className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2">
+                        <Search className="h-4 w-4 shrink-0 stroke-[1.6] text-[var(--fg-muted)]" />
+                        <input
+                          value={taskQuery}
+                          onChange={(e) => setTaskQuery(e.target.value)}
+                          placeholder="Filter active tasks..."
+                          className="w-full bg-transparent text-[14px] text-[var(--fg)] placeholder:text-[var(--fg-muted)] focus:outline-none"
+                          autoFocus
+                        />
+                        {taskQuery && (
+                          <button
+                            type="button"
+                            aria-label="Clear filter"
+                            onClick={() => setTaskQuery("")}
+                            className="text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="max-h-56 space-y-0.5 overflow-y-auto pr-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectTask(null);
+                            setPickerOpen(false);
+                          }}
+                          className={cn(
+                            "flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
+                            !activeTask
+                              ? "bg-[var(--surface-elevated)] font-medium text-[var(--fg)]"
+                              : "text-[var(--fg-muted)] hover:bg-[var(--bg)] hover:text-[var(--fg)]",
+                          )}
+                        >
+                          <span>No task (free focus)</span>
+                          {!activeTask && <Check className="h-3.5 w-3.5" />}
+                        </button>
+
+                        {candidateTasks.length === 0 ? (
+                          <div className="py-6 text-center text-[13px] text-[var(--fg-muted)]">
+                            No matching tasks
+                          </div>
+                        ) : (
+                          candidateTasks.map((t) => {
+                            const selected = t.id === activeTask?.id;
+                            const proj = t.projectId
+                              ? projectMap.get(t.projectId)
+                              : undefined;
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => {
+                                  onSelectTask(t.id);
+                                  setPickerOpen(false);
+                                  setTaskQuery("");
+                                }}
+                                className={cn(
+                                  "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
+                                  selected
+                                    ? "bg-[var(--surface-elevated)] font-medium text-[var(--fg)]"
+                                    : "text-[var(--fg)] hover:bg-[var(--bg)]",
+                                )}
+                              >
+                                <div className="flex min-w-0 items-center gap-2">
+                                  {proj && (
+                                    <span
+                                      className="h-2 w-2 shrink-0 rounded-full"
+                                      style={{ backgroundColor: proj.color }}
+                                    />
+                                  )}
+                                  <span className="truncate">{t.title}</span>
+                                </div>
+                                <span className="shrink-0 tabular-nums text-[12px] text-[var(--fg-muted)]">
+                                  {t.completedPomos}/{t.estimatedPomos}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </Popover.Popup>
+                  </Popover.Positioner>
+                </Popover.Portal>
+              </Popover.Root>
             </div>
 
+            {/* Pinned Active Focus Row (merged from old Card 1) */}
+            {activeTask && (
+              <div className="mb-3 rounded-xl border border-[var(--fg)]/18 bg-[var(--bg)] p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{
+                          backgroundColor: timer.isRunning
+                            ? timer.mode === "work"
+                              ? "#f97316"
+                              : "#10b981"
+                            : activeProject?.color ?? "var(--fg)",
+                        }}
+                      />
+                      <span className="truncate text-[14px] font-semibold text-[var(--fg)]">
+                        {activeTask.title}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-4 text-[12px] tabular-nums text-[var(--fg-muted)]">
+                      {activeProject && <span>{activeProject.name} ·</span>}
+                      <span>
+                        {activeTask.completedPomos}/{activeTask.estimatedPomos}{" "}
+                        pomos
+                      </span>
+                      {activeSubtasks.length > 0 && (
+                        <span>
+                          · {completedSubtaskCount}/{activeSubtasks.length}{" "}
+                          subtasks
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Clear active task"
+                    title="Clear active task"
+                    onClick={() => onSelectTask(null)}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {activeSubtasks.length > 0 && (
+                  <div className="mt-2.5 max-h-28 space-y-1 overflow-y-auto border-t border-[var(--border)] pt-2 pr-0.5">
+                    {activeSubtasks.map((sub) => (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => onToggleSubtask(activeTask.id, sub.id)}
+                        className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-[12.5px] transition-colors hover:bg-[var(--surface)]"
+                      >
+                        <span
+                          className={cn(
+                            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors",
+                            sub.completed
+                              ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)]"
+                              : "border-[var(--border)] bg-[var(--surface)]",
+                          )}
+                        >
+                          {sub.completed && (
+                            <Check className="h-2.5 w-2.5 stroke-[2.5]" />
+                          )}
+                        </span>
+                        <span
+                          className={cn(
+                            "truncate",
+                            sub.completed
+                              ? "text-[var(--fg-muted)] line-through opacity-70"
+                              : "text-[var(--fg)]",
+                          )}
+                        >
+                          {sub.title}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Up Next Queue Rows */}
             {upNextTasks.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[var(--border)] py-4 text-center text-[13px] text-[var(--fg-muted)]">
-                All queued tasks are done
+                {activeTask
+                  ? "No more queued tasks"
+                  : "All queued tasks are done"}
               </div>
             ) : (
-              <div className="space-y-1.5 xl:space-y-2">
+              <div className="space-y-1.5">
+                {activeTask && (
+                  <div className="pb-0.5 text-[11.5px] font-medium text-[var(--fg-muted)]">
+                    Up next
+                  </div>
+                )}
                 {upNextTasks.map((t) => {
                   const proj = t.projectId
                     ? projectMap.get(t.projectId)

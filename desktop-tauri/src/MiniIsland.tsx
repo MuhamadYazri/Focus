@@ -9,8 +9,8 @@ import {
   onTimerState,
   setMiniIslandVisible,
   timerToggle,
-  type TimerSnapshot,
 } from "./lib/tauri";
+import type { TimerSnapshot } from "./types";
 
 export function MiniIsland() {
   const [timer, setTimer] = useState<TimerSnapshot>({
@@ -29,7 +29,7 @@ export function MiniIsland() {
 
     getBootstrap().then((data) => {
       setTimer(data.timer);
-      setIsDark(data.settings.is_dark_theme);
+      setIsDark(data.settings.isDarkTheme);
     });
 
     onTimerState((snap) => setTimer(snap)).then((fn) => {

@@ -1,31 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-
-export type TimerModeKey = "work" | "short_break" | "long_break";
-
-export interface TimerSnapshot {
-  mode: TimerModeKey;
-  timeLeft: number;
-  totalSecs: number;
-  isRunning: boolean;
-  cycleCount: number;
-  activeTaskTitle?: string | null;
-}
-
-export interface BootstrapPayload {
-  timer: TimerSnapshot;
-  settings: {
-    work_duration: number;
-    short_break_duration: number;
-    long_break_duration: number;
-    is_dark_theme: boolean;
-    daily_goal_minutes: number;
-  };
-  tasks: unknown[];
-  projects: unknown[];
-  sessions: unknown[];
-  miniVisible: boolean;
-}
+import type {
+  BootstrapPayload,
+  DesktopSettings,
+  TaskInput,
+  TimerModeKey,
+  TimerSnapshot,
+} from "../types";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -40,39 +21,70 @@ export async function getBootstrap(): Promise<BootstrapPayload> {
         totalSecs: 25 * 60,
         isRunning: false,
         cycleCount: 1,
+        activeTaskId: null,
         activeTaskTitle: null,
       },
       settings: {
-        work_duration: 25,
-        short_break_duration: 5,
-        long_break_duration: 15,
-        is_dark_theme: true,
-        daily_goal_minutes: 120,
+        workDuration: 25,
+        shortBreakDuration: 5,
+        longBreakDuration: 15,
+        autoStartBreaks: false,
+        autoStartPomodoros: false,
+        longBreakInterval: 4,
+        strictMode: false,
+        soundscape: "none",
+        soundVolume: 0.6,
+        isDarkTheme: true,
+        alwaysOnTop: false,
+        dailyGoalHours: 4,
+        updatedAt: Date.now(),
       },
       tasks: [],
       projects: [],
       sessions: [],
+      syncState: {
+        cloudSyncEnabled: false,
+        cloudDirty: false,
+        cloudLastServerRev: 0,
+        cloudDatasetEpoch: 0,
+        cloudPendingReplace: false,
+      },
       miniVisible: false,
     };
   }
   return invoke<BootstrapPayload>("get_bootstrap");
 }
 
-export async function timerToggle(): Promise<TimerSnapshot> {
-  return invoke<TimerSnapshot>("timer_toggle");
-}
+export const timerToggle = () => invoke<TimerSnapshot>("timer_toggle");
+export const timerRestart = () => invoke<TimerSnapshot>("timer_restart");
+export const timerSkip = () => invoke<TimerSnapshot>("timer_skip");
+export const timerSetMode = (mode: TimerModeKey) =>
+  invoke<TimerSnapshot>("timer_set_mode", { mode });
+export const timerSelectTask = (taskId: string | null) =>
+  invoke<TimerSnapshot>("timer_select_task", { taskId });
+export const timerStartTask = (taskId: string) =>
+  invoke<TimerSnapshot>("timer_start_task", { taskId });
 
-export async function timerRestart(): Promise<TimerSnapshot> {
-  return invoke<TimerSnapshot>("timer_restart");
-}
+export const setSoundscape = (soundscape: string) =>
+  invoke<DesktopSettings>("set_soundscape", { soundscape });
+export const setSoundVolume = (volume: number) =>
+  invoke<DesktopSettings>("set_sound_volume", { volume });
 
-export async function timerSkip(): Promise<TimerSnapshot> {
-  return invoke<TimerSnapshot>("timer_skip");
-}
+export const createTask = (input: TaskInput) =>
+  invoke<BootstrapPayload>("create_task", { input });
+export const updateTask = (id: string, input: TaskInput) =>
+  invoke<BootstrapPayload>("update_task", { id, input });
+export const toggleTaskCompleted = (id: string) =>
+  invoke<BootstrapPayload>("toggle_task_completed", { id });
+export const toggleSubtask = (taskId: string, subtaskId: string) =>
+  invoke<BootstrapPayload>("toggle_subtask", { taskId, subtaskId });
+export const deleteTask = (id: string) =>
+  invoke<BootstrapPayload>("delete_task", { id });
 
-export async function timerSetMode(mode: TimerModeKey): Promise<TimerSnapshot> {
-  return invoke<TimerSnapshot>("timer_set_mode", { mode });
-}
+export const createProject = (name: string, color: string) =>
+  invoke<BootstrapPayload>("create_project", { name, color });
+export const deleteProject = (id: string) =>
+  invoke<BootstrapPayload>("delete_project", { id });
 
 export async function setDarkTheme(isDark: boolean): Promise<void> {
   if (!isTauriRuntime()) return;
@@ -94,6 +106,24 @@ export async function onTimerState(
 ): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
   return listen<TimerSnapshot>("timer-state", (e) => cb(e.payload));
+}
+
+export async function onDataChanged(cb: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen("data-changed", () => cb());
+}
+
+export async function onSessionFinished(
+  cb: (payload: {
+    title: string;
+    message: string;
+    durationMins: number;
+  }) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen("session-finished", (e) =>
+    cb(e.payload as { title: string; message: string; durationMins: number }),
+  );
 }
 
 export async function onThemeChanged(

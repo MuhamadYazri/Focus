@@ -5,12 +5,14 @@ import { ChevronLeft, ChevronRight, TrendingDown, TrendingUp } from "lucide-reac
 import {
   Bar,
   BarChart,
+  CartesianGrid,
   PolarAngleAxis,
   RadialBar,
   RadialBarChart,
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
   XAxis,
+  YAxis,
 } from "recharts";
 import { cn } from "../lib/utils";
 import type { DesktopSettings, ProjectItem, SessionItem } from "../types";
@@ -88,6 +90,21 @@ function formatMonthLabel(year: number, monthIdx: number): string {
     month: "short",
     year: "numeric",
   });
+}
+
+function formatYAxisTick(mins: number): string {
+  if (mins <= 0) return "0h";
+  if (mins < 60) return `${Math.round(mins)}m`;
+  const hours = mins / 60;
+  return Number.isInteger(hours) ? `${hours}h` : `${hours.toFixed(1)}h`;
+}
+
+function diffIsoDays(baseDate: Date, targetIso: string): number {
+  const [y, m, d] = targetIso.split("-").map(Number);
+  if (!y || !m || !d) return 0;
+  const target = new Date(y, m - 1, d);
+  const msPerDay = 86_400_000;
+  return Math.round((target.getTime() - baseDate.getTime()) / msPerDay);
 }
 
 function GradientBarShape(
@@ -381,10 +398,16 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
       const weekStart = addDays(startMonday, w * 7);
       const m = weekStart.getMonth();
       if (m !== lastMonth) {
-        monthLabels.push({
-          weekIndex: w,
-          label: weekStart.toLocaleDateString(undefined, { month: "short" }),
-        });
+        const prevIdx =
+          monthLabels.length > 0
+            ? monthLabels[monthLabels.length - 1].weekIndex
+            : -99;
+        if (w - prevIdx >= 3) {
+          monthLabels.push({
+            weekIndex: w,
+            label: weekStart.toLocaleDateString(undefined, { month: "short" }),
+          });
+        }
         lastMonth = m;
       }
 
@@ -419,6 +442,28 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
     [sessions],
   );
 
+  const drillToDate = (iso: string) => {
+    if (!iso || iso > todayIso) return;
+    setPeriod("daily");
+    setOffset(Math.min(0, diffIsoDays(today, iso)));
+  };
+
+  const canDrillBar = period === "weekly" || period === "monthly";
+  const deltaSuffix =
+    period === "daily"
+      ? "vs prev day"
+      : period === "weekly"
+        ? "vs prev week"
+        : period === "monthly"
+          ? "vs prev month"
+          : "";
+  const activitySubtitle =
+    period === "all"
+      ? "Monthly focus · last 12 months"
+      : canDrillBar
+        ? `Click any day to inspect daily sessions · ${report.rangeLabel}`
+        : `2-hour focus blocks · ${report.rangeLabel}`;
+
   const heatmapCellClass = (mins: number, future: boolean) => {
     if (future)
       return "bg-transparent border border-dashed border-[var(--border)]/50";
@@ -432,536 +477,586 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
 
   return (
     <Tooltip.Provider delay={60} closeDelay={30}>
-      <div className="flex h-full w-full flex-col gap-4 overflow-y-auto pr-1">
-        {/* Top Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
-            {PERIODS.map((p) => {
-              const active = period === p.id;
-              return (
-                <button
-                  key={p.id}
-                  onClick={() => {
-                    setPeriod(p.id);
-                    setOffset(0);
-                  }}
-                  className={cn(
-                    "relative z-10 h-8 rounded-lg px-3.5 text-[13.5px] font-medium transition-colors",
-                    active
-                      ? "text-[var(--primary-fg)]"
-                      : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
-                  )}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="reports-period-pill"
-                      transition={SPRING}
-                      className="absolute inset-0 -z-10 rounded-lg bg-[var(--primary)]"
-                    />
-                  )}
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <AnimatePresence>
-              {period !== "all" && offset !== 0 && (
-                <motion.button
-                  initial={{ opacity: 0, width: 0 }}
-                  animate={{ opacity: 1, width: "auto" }}
-                  exit={{ opacity: 0, width: 0 }}
-                  onClick={() => setOffset(0)}
-                  className="h-8 overflow-hidden whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--surface-elevated)]"
-                >
-                  {period === "daily"
-                    ? "Today"
-                    : period === "weekly"
-                      ? "This week"
-                      : "This month"}
-                </motion.button>
-              )}
-            </AnimatePresence>
-
-            {period !== "all" && (
-              <div className="flex items-center gap-1.5">
-                <motion.button
-                  whileTap={{ scale: 0.92 }}
-                  onClick={() => setOffset((o) => o - 1)}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
-                >
-                  <ChevronLeft className="h-4 w-4 stroke-[1.6]" />
-                </motion.button>
-                <motion.button
-                  whileTap={{ scale: 0.92 }}
-                  disabled={offset >= 0}
-                  onClick={() => setOffset((o) => Math.min(0, o + 1))}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] disabled:opacity-35"
-                >
-                  <ChevronRight className="h-4 w-4 stroke-[1.6]" />
-                </motion.button>
-              </div>
-            )}
-
-            <span className="min-w-[148px] text-right text-[13px] font-medium text-[var(--fg-muted)]">
-              {report.rangeLabel}
-            </span>
-          </div>
-        </div>
-
-        {/* 3 Aligned KPI Cards */}
-        <div className="grid grid-cols-3 gap-4">
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-            <div className="text-[13px] font-medium text-[var(--fg-muted)]">
-              Total focus time
+      <div className="h-full w-full overflow-y-auto pr-1">
+        <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-4 pb-4">
+          {/* Top Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
+              {PERIODS.map((p) => {
+                const active = period === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setPeriod(p.id);
+                      setOffset(0);
+                    }}
+                    className={cn(
+                      "relative z-10 h-8 rounded-lg px-3.5 text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/40",
+                      active
+                        ? "text-[var(--primary-fg)]"
+                        : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="reports-period-pill"
+                        transition={SPRING}
+                        className="absolute inset-0 -z-10 rounded-lg bg-[var(--primary)]"
+                      />
+                    )}
+                    {p.label}
+                  </button>
+                );
+              })}
             </div>
-            <div className="mt-2 tabular-nums text-[30px] leading-none font-medium tracking-tight">
-              {formatHoursMinutes(report.totalMins)}
-            </div>
-            <div className="mt-2 text-[12px] text-[var(--fg-muted)]">
-              {report.rangeLabel}
-            </div>
-          </div>
 
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-            <div className="text-[13px] font-medium text-[var(--fg-muted)]">
-              Sessions
-            </div>
-            <div className="mt-2 tabular-nums text-[30px] leading-none font-medium tracking-tight">
-              {report.sessionCount.toLocaleString()}
-            </div>
-            <div className="mt-2 text-[12px] text-[var(--fg-muted)]">
-              {report.avgMins > 0
-                ? `Avg ${report.avgMins}m per session`
-                : "No sessions yet"}
-            </div>
-          </div>
+            <div className="flex items-center gap-2.5">
+              <AnimatePresence>
+                {period !== "all" && offset !== 0 && (
+                  <motion.button
+                    type="button"
+                    initial={{ opacity: 0, width: 0 }}
+                    animate={{ opacity: 1, width: "auto" }}
+                    exit={{ opacity: 0, width: 0 }}
+                    onClick={() => setOffset(0)}
+                    className="h-8 overflow-hidden whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/40"
+                  >
+                    {period === "daily"
+                      ? "Today"
+                      : period === "weekly"
+                        ? "This week"
+                        : "This month"}
+                  </motion.button>
+                )}
+              </AnimatePresence>
 
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-            <div className="flex items-center justify-between text-[13px] font-medium text-[var(--fg-muted)]">
-              <span>Daily goal</span>
-              <span className="tabular-nums text-[var(--fg)]">
-                {dailyGoalPct}%
+              <span className="text-right text-[13px] font-medium text-[var(--fg-muted)] tabular-nums">
+                {report.rangeLabel}
               </span>
-            </div>
-            <div className="mt-2 tabular-nums text-[30px] leading-none font-medium tracking-tight">
-              {formatHoursMinutes(todayMins)}
-              <span className="ml-1.5 text-[14px] font-normal text-[var(--fg-muted)]">
-                / {settings.dailyGoalHours}h
-              </span>
-            </div>
-            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
-              <div
-                className="h-full rounded-full bg-[var(--fg)] transition-[width] duration-200"
-                style={{ width: `${dailyGoalPct}%` }}
-              />
-            </div>
-          </div>
-        </div>
 
-        {/* Row 2: ReUI c-chart-7 Gradient Bar Chart + ReUI c-chart-25 Radial Category Chart */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-7">
-            <div className="mb-3 flex items-start justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[15px] font-medium">
-                    Focus activity
-                  </span>
-                  {report.deltaPct !== null && (
-                    <span
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] font-medium tabular-nums",
-                        report.deltaPct >= 0
-                          ? "bg-[#10b981]/12 text-[#10b981]"
-                          : "bg-[#ef4444]/12 text-[#ef4444]",
-                      )}
-                    >
-                      {report.deltaPct >= 0 ? (
-                        <TrendingUp className="h-3 w-3" />
-                      ) : (
-                        <TrendingDown className="h-3 w-3" />
-                      )}
-                      {report.deltaPct >= 0 ? "+" : ""}
-                      {report.deltaPct}%
-                    </span>
-                  )}
+              {period !== "all" && (
+                <div className="flex items-center gap-1.5">
+                  <motion.button
+                    type="button"
+                    aria-label="Previous period"
+                    whileTap={{ scale: 0.92 }}
+                    onClick={() => setOffset((o) => o - 1)}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/40"
+                  >
+                    <ChevronLeft className="h-4 w-4 stroke-[1.6]" />
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    aria-label="Next period"
+                    whileTap={{ scale: 0.92 }}
+                    disabled={offset >= 0}
+                    onClick={() => setOffset((o) => Math.min(0, o + 1))}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/40 disabled:opacity-35"
+                  >
+                    <ChevronRight className="h-4 w-4 stroke-[1.6]" />
+                  </motion.button>
                 </div>
+              )}
+            </div>
+          </div>
+
+          {/* 3 Aligned KPI Cards */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+              <div className="text-[13px] font-medium text-[var(--fg-muted)]">
+                Total focus time
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2.5">
+                <span className="tabular-nums text-[30px] leading-none font-medium tracking-tight">
+                  {formatHoursMinutes(report.totalMins)}
+                </span>
+                {report.deltaPct !== null && (
+                  <span
+                    className={cn(
+                      "inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] font-medium tabular-nums",
+                      report.deltaPct >= 0
+                        ? "bg-[#10b981]/12 text-[#10b981]"
+                        : "bg-[#ef4444]/12 text-[#ef4444]",
+                    )}
+                  >
+                    {report.deltaPct >= 0 ? (
+                      <TrendingUp className="h-3 w-3" />
+                    ) : (
+                      <TrendingDown className="h-3 w-3" />
+                    )}
+                    {report.deltaPct >= 0 ? "+" : ""}
+                    {report.deltaPct}% {deltaSuffix}
+                  </span>
+                )}
+              </div>
+              <div className="mt-2 text-[12px] text-[var(--fg-muted)]">
+                {report.rangeLabel}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+              <div className="text-[13px] font-medium text-[var(--fg-muted)]">
+                Sessions
+              </div>
+              <div className="mt-2 tabular-nums text-[30px] leading-none font-medium tracking-tight">
+                {report.sessionCount.toLocaleString()}
+              </div>
+              <div className="mt-2 text-[12px] text-[var(--fg-muted)]">
+                {report.avgMins > 0
+                  ? `Avg ${report.avgMins}m per session · ${sessions.length.toLocaleString()} all-time`
+                  : sessions.length > 0
+                    ? `No sessions in this period · ${sessions.length.toLocaleString()} all-time`
+                    : "No sessions yet"}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+              <div className="flex items-center justify-between text-[13px] font-medium text-[var(--fg-muted)]">
+                <span>Daily goal</span>
+                <span className="tabular-nums text-[var(--fg)]">
+                  {dailyGoalPct}%
+                </span>
+              </div>
+              <div className="mt-2 tabular-nums text-[30px] leading-none font-medium tracking-tight">
+                {formatHoursMinutes(todayMins)}
+                <span className="ml-1.5 text-[14px] font-normal text-[var(--fg-muted)]">
+                  / {settings.dailyGoalHours}h
+                </span>
+              </div>
+              <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
+                <div
+                  className="h-full rounded-full bg-[var(--fg)] transition-[width] duration-200"
+                  style={{ width: `${dailyGoalPct}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Row 2: ReUI c-chart-7 Gradient Bar Chart + ReUI c-chart-25 Radial Category Chart */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-7">
+              <div className="mb-3">
+                <div className="text-[15px] font-medium">Focus activity</div>
                 <p className="mt-0.5 text-[13px] text-[var(--fg-muted)]">
-                  Focus minutes across {report.rangeLabel}
+                  {activitySubtitle}
                 </p>
               </div>
-              <span className="tabular-nums text-[14px] font-medium text-[var(--fg)]">
-                {formatHoursMinutes(report.totalMins)}
-              </span>
-            </div>
 
-            <div className="h-60 w-full flex-1">
-              {report.totalMins === 0 ? (
-                <div className="flex h-full items-center justify-center text-[13px] text-[var(--fg-muted)]">
-                  No focus sessions in this period
-                </div>
-              ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={report.barData}
-                    margin={{ top: 14, right: 8, bottom: 4, left: 8 }}
-                    barCategoryGap="15%"
-                  >
-                    <defs>
-                      <linearGradient
-                        id="focus-bar-gradient"
-                        x1="0"
-                        y1="0"
-                        x2="0"
-                        y2="1"
+              <div className="h-60 w-full flex-1">
+                {report.totalMins === 0 ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-2.5 text-[13px] text-[var(--fg-muted)]">
+                    <span>No focus sessions in this period</span>
+                    {period !== "all" && offset !== 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setOffset(0)}
+                        className="h-8 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 text-[12px] font-medium text-[var(--fg)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/40"
                       >
-                        <stop
-                          offset="0%"
-                          stopColor="var(--fg)"
-                          stopOpacity={0.82}
-                        />
-                        <stop
-                          offset="55%"
-                          stopColor="var(--fg)"
-                          stopOpacity={0.42}
-                        />
-                        <stop
-                          offset="100%"
-                          stopColor="var(--fg)"
-                          stopOpacity={0.14}
-                        />
-                      </linearGradient>
-                    </defs>
-                    <XAxis
-                      dataKey="label"
-                      tickLine={false}
-                      axisLine={false}
-                      tickMargin={8}
-                      tick={{ fontSize: 12, fill: "var(--fg-muted)" }}
-                    />
-                    <RechartsTooltip
-                      cursor={{ fill: "var(--surface-elevated)", opacity: 0.35 }}
-                      content={({ active, payload }) => {
-                        if (!active || !payload?.length) return null;
-                        const bucket = payload[0].payload as BarBucket;
-                        return (
-                          <div className="min-w-48 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-[13px] shadow-xl">
-                            <div className="mb-2 flex items-center justify-between border-b border-[var(--border)]/70 pb-1.5">
-                              <span className="font-medium text-[var(--fg)]">
-                                {bucket.tooltipTitle}
-                              </span>
-                              <span className="tabular-nums font-medium text-[var(--fg)]">
-                                {formatHoursMinutes(bucket.total)}
-                              </span>
-                            </div>
-                            {bucket.breakdown.length === 0 ? (
-                              <div className="text-[12px] text-[var(--fg-muted)]">
-                                No sessions
-                              </div>
-                            ) : (
-                              <div className="space-y-1.5">
-                                {bucket.breakdown.slice(0, 5).map((item) => (
-                                  <div
-                                    key={item.name}
-                                    className="flex items-center justify-between gap-3 text-[12px]"
-                                  >
-                                    <span className="flex items-center gap-2 text-[var(--fg-muted)]">
-                                      <span
-                                        className="h-2 w-2 shrink-0 rounded-[3px]"
-                                        style={{ backgroundColor: item.color }}
-                                      />
-                                      <span className="truncate">
-                                        {item.name}
-                                      </span>
-                                    </span>
-                                    <span className="tabular-nums font-medium text-[var(--fg)]">
-                                      {formatHoursMinutes(item.mins)}
-                                    </span>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      }}
-                    />
-                    <Bar
-                      dataKey="total"
-                      isAnimationActive={false}
-                      shape={<GradientBarShape />}
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </div>
-          </div>
-
-          {/* ReUI c-chart-25 Radial Categories Chart */}
-          <div className="flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-5">
-            <div className="mb-1">
-              <div className="text-[15px] font-medium">Category share</div>
-              <p className="mt-0.5 text-[13px] text-[var(--fg-muted)]">
-                Top categories by focus share
-              </p>
-            </div>
-
-            {report.radialData.length === 0 ? (
-              <div className="flex h-60 items-center justify-center text-[13px] text-[var(--fg-muted)]">
-                No category data in this period
-              </div>
-            ) : (
-              <div className="flex flex-1 flex-col items-center justify-between">
-                <div className="h-52 w-full">
+                        Return to current period
+                      </button>
+                    )}
+                  </div>
+                ) : (
                   <ResponsiveContainer width="100%" height="100%">
-                    <RadialBarChart
-                      data={report.radialData}
-                      innerRadius="28%"
-                      outerRadius="96%"
-                      barSize={14}
-                      startAngle={90}
-                      endAngle={-270}
+                    <BarChart
+                      data={report.barData}
+                      margin={{ top: 10, right: 8, bottom: 4, left: 0 }}
+                      barCategoryGap="15%"
                     >
                       <defs>
-                        {report.radialData.map((cat) => (
-                          <linearGradient
-                            key={cat.safeId}
-                            id={`radial-${cat.safeId}`}
-                            x1="0"
-                            y1="0"
-                            x2="1"
-                            y2="0"
-                          >
-                            <stop
-                              offset="0%"
-                              stopColor={cat.color}
-                              stopOpacity={0.55}
-                            />
-                            <stop
-                              offset="100%"
-                              stopColor={cat.color}
-                              stopOpacity={1}
-                            />
-                          </linearGradient>
-                        ))}
+                        <linearGradient
+                          id="focus-bar-gradient"
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1"
+                        >
+                          <stop
+                            offset="0%"
+                            stopColor="var(--fg)"
+                            stopOpacity={0.82}
+                          />
+                          <stop
+                            offset="55%"
+                            stopColor="var(--fg)"
+                            stopOpacity={0.42}
+                          />
+                          <stop
+                            offset="100%"
+                            stopColor="var(--fg)"
+                            stopOpacity={0.14}
+                          />
+                        </linearGradient>
                       </defs>
-                      <PolarAngleAxis
-                        type="number"
-                        domain={[0, 100]}
-                        angleAxisId={0}
-                        tick={false}
+                      <CartesianGrid
+                        vertical={false}
+                        stroke="var(--border)"
+                        strokeOpacity={0.45}
+                      />
+                      <YAxis
+                        width={36}
+                        tickLine={false}
+                        axisLine={false}
+                        tickCount={4}
+                        tickFormatter={formatYAxisTick}
+                        tick={{ fontSize: 11, fill: "var(--fg-muted)" }}
+                      />
+                      <XAxis
+                        dataKey="label"
+                        tickLine={false}
+                        axisLine={false}
+                        tickMargin={8}
+                        tick={{ fontSize: 12, fill: "var(--fg-muted)" }}
                       />
                       <RechartsTooltip
+                        cursor={{
+                          fill: "var(--surface-elevated)",
+                          opacity: 0.35,
+                        }}
                         content={({ active, payload }) => {
                           if (!active || !payload?.length) return null;
-                          const item =
-                            payload[0].payload as (typeof report.radialData)[number];
+                          const bucket = payload[0].payload as BarBucket;
                           return (
-                            <div className="min-w-44 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-[13px] shadow-xl">
-                              <div className="flex items-center justify-between gap-3">
-                                <span className="flex items-center gap-2 text-[var(--fg-muted)]">
-                                  <span
-                                    className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
-                                    style={{ backgroundColor: item.color }}
-                                  />
-                                  <span>{item.name}</span>
+                            <div className="min-w-48 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-[13px] shadow-xl">
+                              <div className="mb-2 flex items-center justify-between border-b border-[var(--border)]/70 pb-1.5">
+                                <span className="font-medium text-[var(--fg)]">
+                                  {bucket.tooltipTitle}
                                 </span>
                                 <span className="tabular-nums font-medium text-[var(--fg)]">
-                                  {item.pct}%
+                                  {formatHoursMinutes(bucket.total)}
                                 </span>
                               </div>
-                              <div className="mt-1 text-[12px] text-[var(--fg-muted)]">
-                                {formatHoursMinutes(item.mins)}
-                              </div>
+                              {bucket.breakdown.length === 0 ? (
+                                <div className="text-[12px] text-[var(--fg-muted)]">
+                                  No sessions
+                                </div>
+                              ) : (
+                                <div className="space-y-1.5">
+                                  {bucket.breakdown.slice(0, 5).map((item) => (
+                                    <div
+                                      key={item.name}
+                                      className="flex items-center justify-between gap-3 text-[12px]"
+                                    >
+                                      <span className="flex items-center gap-2 text-[var(--fg-muted)]">
+                                        <span
+                                          className="h-2 w-2 shrink-0 rounded-[3px]"
+                                          style={{
+                                            backgroundColor: item.color,
+                                          }}
+                                        />
+                                        <span className="truncate">
+                                          {item.name}
+                                        </span>
+                                      </span>
+                                      <span className="tabular-nums font-medium text-[var(--fg)]">
+                                        {formatHoursMinutes(item.mins)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           );
                         }}
                       />
-                      <RadialBar
-                        dataKey="pct"
+                      <Bar
+                        dataKey="total"
                         isAnimationActive={false}
-                        background={{ fill: "var(--surface-elevated)" }}
-                        cornerRadius={10}
+                        shape={<GradientBarShape />}
+                        className={canDrillBar ? "cursor-pointer" : undefined}
+                        onClick={(entry) => {
+                          if (!canDrillBar) return;
+                          const key = (entry as unknown as BarBucket)?.key;
+                          if (key) drillToDate(key);
+                        }}
                       />
-                    </RadialBarChart>
+                    </BarChart>
                   </ResponsiveContainer>
-                </div>
+                )}
+              </div>
+            </div>
 
-                <div className="mt-2 grid w-full grid-cols-2 gap-x-4 gap-y-1.5 border-t border-[var(--border)]/70 pt-3">
-                  {report.categories.slice(0, 6).map((cat) => (
-                    <div
-                      key={cat.key}
-                      className="flex items-center justify-between gap-2 text-[12px]"
-                    >
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
-                          style={{ backgroundColor: cat.color }}
+            {/* ReUI c-chart-25 Radial Categories Chart */}
+            <div className="flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-5">
+              <div className="mb-1">
+                <div className="text-[15px] font-medium">Category share</div>
+                <p className="mt-0.5 text-[13px] text-[var(--fg-muted)]">
+                  Top categories by focus share
+                </p>
+              </div>
+
+              {report.radialData.length === 0 ? (
+                <div className="flex h-60 items-center justify-center text-[13px] text-[var(--fg-muted)]">
+                  No category data in this period
+                </div>
+              ) : (
+                <div className="flex flex-1 flex-col items-center justify-between">
+                  <div className="h-48 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <RadialBarChart
+                        data={report.radialData}
+                        innerRadius="28%"
+                        outerRadius="96%"
+                        barSize={12}
+                        startAngle={90}
+                        endAngle={-270}
+                      >
+                        <defs>
+                          {report.radialData.map((cat) => (
+                            <linearGradient
+                              key={cat.safeId}
+                              id={`radial-${cat.safeId}`}
+                              x1="0"
+                              y1="0"
+                              x2="1"
+                              y2="0"
+                            >
+                              <stop
+                                offset="0%"
+                                stopColor={cat.color}
+                                stopOpacity={0.55}
+                              />
+                              <stop
+                                offset="100%"
+                                stopColor={cat.color}
+                                stopOpacity={1}
+                              />
+                            </linearGradient>
+                          ))}
+                        </defs>
+                        <PolarAngleAxis
+                          type="number"
+                          domain={[0, 100]}
+                          angleAxisId={0}
+                          tick={false}
                         />
-                        <span className="truncate text-[var(--fg)]">
-                          {cat.name}
-                        </span>
-                      </span>
-                      <span className="shrink-0 tabular-nums text-[var(--fg-muted)]">
-                        {formatHoursMinutes(cat.mins)} · {cat.pct}%
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Row 3: Shadcn Heatmap Calendar (Responsive 52w / 26w) */}
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-[15px] font-medium">Activity calendar</div>
-              <p className="mt-0.5 text-[13px] text-[var(--fg-muted)]">
-                {heatmap.activeDays} active days ·{" "}
-                {heatmap.windowSessions.toLocaleString()} sessions in the last{" "}
-                {heatmap.numWeeks === 52 ? "12 months" : "6 months"}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-1.5 text-[12px] text-[var(--fg-muted)]">
-              <span>Less</span>
-              <span className="h-3 w-3 rounded-[3px] bg-[var(--surface-elevated)]" />
-              <span className="h-3 w-3 rounded-[3px] bg-[var(--fg)]/20" />
-              <span className="h-3 w-3 rounded-[3px] bg-[var(--fg)]/45" />
-              <span className="h-3 w-3 rounded-[3px] bg-[var(--fg)]/75" />
-              <span className="h-3 w-3 rounded-[3px] bg-[var(--fg)]" />
-              <span>More</span>
-            </div>
-          </div>
-
-          <div className="w-full">
-            <div
-              className="mb-1.5 grid pl-9 text-[11px] text-[var(--fg-muted)]"
-              style={{
-                gridTemplateColumns: `repeat(${heatmap.numWeeks}, minmax(0, 1fr))`,
-              }}
-            >
-              {heatmap.weeks.map((_, wi) => {
-                const found = heatmap.monthLabels.find(
-                  (m) => m.weekIndex === wi,
-                );
-                return (
-                  <div
-                    key={wi}
-                    className="overflow-visible whitespace-nowrap text-left"
-                  >
-                    {found ? found.label : ""}
+                        <RechartsTooltip
+                          content={({ active, payload }) => {
+                            if (!active || !payload?.length) return null;
+                            const item =
+                              payload[0].payload as (typeof report.radialData)[number];
+                            return (
+                              <div className="min-w-44 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-[13px] shadow-xl">
+                                <div className="flex items-center justify-between gap-3">
+                                  <span className="flex items-center gap-2 text-[var(--fg-muted)]">
+                                    <span
+                                      className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
+                                      style={{ backgroundColor: item.color }}
+                                    />
+                                    <span>{item.name}</span>
+                                  </span>
+                                  <span className="tabular-nums font-medium text-[var(--fg)]">
+                                    {item.pct}%
+                                  </span>
+                                </div>
+                                <div className="mt-1 text-[12px] text-[var(--fg-muted)]">
+                                  {formatHoursMinutes(item.mins)}
+                                </div>
+                              </div>
+                            );
+                          }}
+                        />
+                        <RadialBar
+                          dataKey="pct"
+                          isAnimationActive={false}
+                          background={{ fill: "var(--surface-elevated)" }}
+                          cornerRadius={10}
+                        />
+                      </RadialBarChart>
+                    </ResponsiveContainer>
                   </div>
-                );
-              })}
-            </div>
 
-            <div className="flex gap-2">
-              <div className="grid w-7 shrink-0 grid-rows-7 gap-1 text-[11px] text-[var(--fg-muted)]">
-                <span className="flex items-center">Mon</span>
-                <span />
-                <span className="flex items-center">Wed</span>
-                <span />
-                <span className="flex items-center">Fri</span>
-                <span />
-                <span />
+                  <div className="mt-2 grid w-full grid-cols-2 gap-x-4 gap-y-1.5 border-t border-[var(--border)]/70 pt-3">
+                    {report.categories.slice(0, 6).map((cat) => (
+                      <div
+                        key={cat.key}
+                        className="flex items-center justify-between gap-2 text-[12px]"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
+                            style={{ backgroundColor: cat.color }}
+                          />
+                          <span className="truncate text-[var(--fg)]">
+                            {cat.name}
+                          </span>
+                        </span>
+                        <span className="shrink-0 tabular-nums text-[var(--fg-muted)]">
+                          {formatHoursMinutes(cat.mins)} · {cat.pct}%
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Row 3: Activity Calendar (Symmetrical 4px x 4px grid, 1-click drill-down) */}
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[15px] font-medium">Activity calendar</div>
+                <p className="mt-0.5 text-[13px] text-[var(--fg-muted)]">
+                  {heatmap.activeDays} active days ·{" "}
+                  {heatmap.windowSessions.toLocaleString()} sessions in the last{" "}
+                  {heatmap.numWeeks === 52 ? "12 months" : "6 months"} · Click
+                  any day to drill down
+                </p>
               </div>
 
+              <div className="flex items-center gap-1.5 text-[12px] text-[var(--fg-muted)]">
+                <span>Less</span>
+                <span className="h-3 w-3 rounded-[3px] bg-[var(--surface-elevated)]" />
+                <span className="h-3 w-3 rounded-[3px] bg-[var(--fg)]/20" />
+                <span className="h-3 w-3 rounded-[3px] bg-[var(--fg)]/45" />
+                <span className="h-3 w-3 rounded-[3px] bg-[var(--fg)]/75" />
+                <span className="h-3 w-3 rounded-[3px] bg-[var(--fg)]" />
+                <span>More</span>
+              </div>
+            </div>
+
+            <div className="w-full">
               <div
-                className="grid flex-1 gap-[3px]"
+                className="mb-1.5 grid gap-1 pl-9 text-[11px] font-medium text-[var(--fg-muted)]"
                 style={{
                   gridTemplateColumns: `repeat(${heatmap.numWeeks}, minmax(0, 1fr))`,
                 }}
               >
-                {heatmap.weeks.map((week, wi) => (
-                  <div key={wi} className="grid grid-rows-7 gap-[3px]">
-                    {week.map((cell) => (
-                      <Tooltip.Root key={cell.iso}>
-                        <Tooltip.Trigger
-                          render={
-                            <div
-                              className={cn(
-                                "aspect-square w-full rounded-[3px] transition-colors duration-100 hover:ring-1 hover:ring-[var(--fg)]/70",
-                                heatmapCellClass(cell.mins, cell.future),
-                              )}
+                {heatmap.weeks.map((_, wi) => {
+                  const found = heatmap.monthLabels.find(
+                    (m) => m.weekIndex === wi,
+                  );
+                  return (
+                    <div
+                      key={wi}
+                      className="overflow-visible whitespace-nowrap text-left"
+                    >
+                      {found ? found.label : ""}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex gap-2">
+                <div className="grid w-7 shrink-0 grid-rows-7 gap-1 text-[11px] text-[var(--fg-muted)]">
+                  <span className="flex items-center">Mon</span>
+                  <span />
+                  <span className="flex items-center">Wed</span>
+                  <span />
+                  <span className="flex items-center">Fri</span>
+                  <span />
+                  <span />
+                </div>
+
+                <div
+                  className="grid flex-1 gap-1"
+                  style={{
+                    gridTemplateColumns: `repeat(${heatmap.numWeeks}, minmax(0, 1fr))`,
+                  }}
+                >
+                  {heatmap.weeks.map((week, wi) => (
+                    <div key={wi} className="grid grid-rows-7 gap-1">
+                      {week.map((cell) => {
+                        const isToday = cell.iso === todayIso;
+                        return (
+                          <Tooltip.Root key={cell.iso}>
+                            <Tooltip.Trigger
+                              render={
+                                <button
+                                  type="button"
+                                  disabled={cell.future}
+                                  aria-label={`${formatFullDate(cell.iso)}: ${cell.future ? "Upcoming" : cell.mins > 0 ? formatHoursMinutes(cell.mins) : "No sessions"}`}
+                                  onClick={() => drillToDate(cell.iso)}
+                                  className={cn(
+                                    "aspect-square w-full rounded-[4px] transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/60",
+                                    !cell.future &&
+                                      "cursor-pointer hover:ring-1 hover:ring-[var(--fg)]/70",
+                                    isToday &&
+                                      "ring-1 ring-[var(--fg)] ring-offset-1 ring-offset-[var(--surface)]",
+                                    heatmapCellClass(cell.mins, cell.future),
+                                  )}
+                                />
+                              }
                             />
-                          }
-                        />
-                        <Tooltip.Portal>
-                          <Tooltip.Positioner sideOffset={6}>
-                            <Tooltip.Popup className="z-50 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12px] text-[var(--fg)] shadow-lg transition-[opacity,transform] duration-100 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
-                              <div className="font-medium">
-                                {formatFullDate(cell.iso)}
-                              </div>
-                              <div className="mt-0.5 text-[var(--fg-muted)]">
-                                {cell.future
-                                  ? "Upcoming"
-                                  : cell.mins > 0
-                                    ? `${formatHoursMinutes(cell.mins)} · ${cell.count} ${cell.count === 1 ? "session" : "sessions"}`
-                                    : "No sessions"}
-                              </div>
-                            </Tooltip.Popup>
-                          </Tooltip.Positioner>
-                        </Tooltip.Portal>
-                      </Tooltip.Root>
-                    ))}
-                  </div>
-                ))}
+                            <Tooltip.Portal>
+                              <Tooltip.Positioner sideOffset={6}>
+                                <Tooltip.Popup className="z-50 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12px] text-[var(--fg)] shadow-lg transition-[opacity,transform] duration-100 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
+                                  <div className="font-medium">
+                                    {formatFullDate(cell.iso)}
+                                  </div>
+                                  <div className="mt-0.5 text-[var(--fg-muted)]">
+                                    {cell.future
+                                      ? "Upcoming"
+                                      : cell.mins > 0
+                                        ? `${formatHoursMinutes(cell.mins)} · ${cell.count} ${cell.count === 1 ? "session" : "sessions"}`
+                                        : "No sessions"}
+                                  </div>
+                                </Tooltip.Popup>
+                              </Tooltip.Positioner>
+                            </Tooltip.Portal>
+                          </Tooltip.Root>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        {/* Row 4: Recent Sessions */}
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="text-[15px] font-medium">Recent sessions</span>
-            <span className="text-[12px] text-[var(--fg-muted)]">
-              Latest {recentSessions.length}
-            </span>
-          </div>
-          {recentSessions.length === 0 ? (
-            <p className="py-6 text-center text-[13px] text-[var(--fg-muted)]">
-              Completed focus sessions will appear here
-            </p>
-          ) : (
-            <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1 md:grid-cols-2">
-              {recentSessions.map((s) => {
-                const proj = s.projectId
-                  ? projectMap.get(s.projectId)
-                  : undefined;
-                const timeStr = new Date(s.completedAt).toLocaleTimeString(
-                  undefined,
-                  { hour: "2-digit", minute: "2-digit" },
-                );
-                return (
-                  <div
-                    key={s.id}
-                    className="flex items-center justify-between rounded-xl border border-[var(--border)]/60 bg-[var(--bg)]/60 px-3.5 py-2.5 text-[13.5px] transition-colors hover:bg-[var(--surface-elevated)]/60"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: proj?.color ?? "#737373" }}
-                      />
-                      <span className="truncate font-medium">
-                        {proj?.name ?? "Focus"}
-                      </span>
-                      <span className="text-[12px] text-[var(--fg-muted)]">
-                        {formatShortDate(s.dateStr)} · {timeStr}
+          {/* Row 4: Recent Sessions (3-column clean 2-line rows) */}
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-[15px] font-medium">Recent sessions</span>
+              <span className="text-[12px] text-[var(--fg-muted)]">
+                Latest {recentSessions.length}
+              </span>
+            </div>
+            {recentSessions.length === 0 ? (
+              <p className="py-6 text-center text-[13px] text-[var(--fg-muted)]">
+                Completed focus sessions will appear here
+              </p>
+            ) : (
+              <div className="grid max-h-60 grid-cols-1 gap-3 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3">
+                {recentSessions.map((s) => {
+                  const proj = s.projectId
+                    ? projectMap.get(s.projectId)
+                    : undefined;
+                  const timeStr = new Date(s.completedAt).toLocaleTimeString(
+                    undefined,
+                    { hour: "2-digit", minute: "2-digit" },
+                  );
+                  return (
+                    <div
+                      key={s.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)]/60 bg-[var(--bg)]/60 px-3.5 py-2.5 transition-colors hover:bg-[var(--surface-elevated)]/60"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: proj?.color ?? "#737373" }}
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate text-[14px] font-medium leading-tight text-[var(--fg)]">
+                            {proj?.name ?? "Focus"}
+                          </div>
+                          <div className="mt-0.5 text-[12px] leading-tight text-[var(--fg-muted)] tabular-nums">
+                            {formatShortDate(s.dateStr)} · {timeStr}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="shrink-0 tabular-nums text-[13px] font-medium text-[var(--fg-muted)]">
+                        {s.duration}m
                       </span>
                     </div>
-                    <span className="shrink-0 tabular-nums text-[13px] font-medium text-[var(--fg-muted)]">
-                      {s.duration}m
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </Tooltip.Provider>

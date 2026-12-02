@@ -141,8 +141,9 @@ async fn set_dark_theme(
 ) -> Result<(), String> {
     {
         let mut storage = backend.storage.write().await;
-        storage.settings.is_dark_theme = is_dark;
-        storage.save_all();
+        let mut next = storage.settings.clone();
+        next.is_dark_theme = is_dark;
+        storage.save_settings(next);
     }
     let _ = app.emit("theme-changed", is_dark);
     Ok(())

@@ -238,13 +238,14 @@ export function TimerTab({
     : `${Math.max(1, Math.round(timer.totalSecs / 60))}m focus`;
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col items-center justify-between py-2">
-      <div className="flex h-full min-h-0 w-full max-w-[460px] flex-col justify-between gap-4">
+    <div className="flex h-full min-h-0 w-full flex-col items-center justify-center py-4">
+      <div className="my-auto flex h-full max-h-[680px] min-h-0 w-full max-w-[460px] flex-col justify-between gap-4">
         {/* 1. TOP UTILITY BAR: Circular Strict Mode & Soundscape on Left + Recessed Mode Pill on Right */}
         <div className="flex shrink-0 items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             {/* Strict Mode Circle Button */}
             <motion.button
+              type="button"
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.92 }}
               onClick={onToggleStrictMode}
@@ -253,16 +254,16 @@ export function TimerTab({
               }
               aria-label="Toggle strict mode"
               className={cn(
-                "flex h-10 w-10 items-center justify-center rounded-full border transition-colors",
+                "flex h-10 w-10 items-center justify-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35",
                 settings.strictMode
                   ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)] shadow-sm"
                   : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]",
               )}
             >
               {settings.strictMode ? (
-                <Lock className="h-4 w-4" />
+                <Lock className="h-4 w-4 stroke-[1.6]" />
               ) : (
-                <LockOpen className="h-4 w-4" />
+                <LockOpen className="h-4 w-4 stroke-[1.6]" />
               )}
             </motion.button>
 
@@ -271,25 +272,26 @@ export function TimerTab({
               <Popover.Trigger
                 render={
                   <motion.button
+                    type="button"
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.92 }}
                     title="Ambient soundscape"
                     aria-label="Ambient soundscape"
                     className={cn(
-                      "flex h-10 w-10 items-center justify-center rounded-full border transition-colors",
+                      "flex h-10 w-10 items-center justify-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35",
                       isSoundActive
                         ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)] shadow-sm"
                         : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]",
                     )}
                   >
-                    <Headphones className="h-4 w-4" />
+                    <Headphones className="h-4 w-4 stroke-[1.6]" />
                   </motion.button>
                 }
               />
               <Popover.Portal>
                 <Popover.Positioner sideOffset={8} align="start">
-                  <Popover.Popup className="z-50 w-64 origin-top-left rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3 text-[var(--fg)] shadow-xl outline-none transition-[opacity,transform] duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
-                    <div className="mb-2 text-[11px] font-medium text-[var(--fg-muted)]">
+                  <Popover.Popup className="z-50 w-64 origin-top-left rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 text-[var(--fg)] shadow-xl outline-none transition-[opacity,transform] duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
+                    <div className="mb-2 text-[12px] font-medium text-[var(--fg-muted)]">
                       Ambient soundscape
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
@@ -299,15 +301,16 @@ export function TimerTab({
                         return (
                           <button
                             key={s.id}
+                            type="button"
                             onClick={() => onSetSoundscape(s.id)}
                             className={cn(
-                              "flex items-center gap-2 rounded-xl border px-2.5 py-2 text-xs font-medium transition-colors",
+                              "flex items-center gap-2 rounded-xl border px-2.5 py-2 text-[13px] font-medium transition-colors",
                               active
                                 ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)]"
-                                : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]",
+                                : "border-[var(--border)] bg-[var(--bg)] text-[var(--fg-muted)] hover:text-[var(--fg)]",
                             )}
                           >
-                            <Icon className="h-3.5 w-3.5" />
+                            <Icon className="h-3.5 w-3.5 stroke-[1.6]" />
                             <span>{s.label}</span>
                           </button>
                         );
@@ -315,7 +318,7 @@ export function TimerTab({
                     </div>
                     {isSoundActive && (
                       <div className="mt-3 flex items-center gap-2 border-t border-[var(--border)] pt-2.5">
-                        <Volume2 className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                        <Volume2 className="h-4 w-4 shrink-0 stroke-[1.6] text-[var(--fg-muted)]" />
                         <input
                           type="range"
                           min={0}
@@ -326,7 +329,7 @@ export function TimerTab({
                           }
                           className="h-1 w-full cursor-pointer accent-[var(--fg)]"
                         />
-                        <span className="w-7 text-right text-[10px] tabular-nums text-[var(--fg-muted)]">
+                        <span className="w-9 text-right text-[12px] tabular-nums text-[var(--fg-muted)]">
                           {Math.round((settings.soundVolume ?? 0.6) * 100)}%
                         </span>
                       </div>
@@ -337,15 +340,21 @@ export function TimerTab({
             </Popover.Root>
 
             <AnimatePresence>
-              {isSoundActive && (
+              {(settings.strictMode || isSoundActive) && (
                 <motion.span
                   initial={{ opacity: 0, x: -4 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: -4 }}
-                  className="text-[11px] font-medium tabular-nums text-[var(--fg-muted)]"
+                  className="text-[12px] font-medium tabular-nums text-[var(--fg-muted)]"
                 >
-                  {soundLabel} · {Math.round((settings.soundVolume ?? 0.6) * 100)}
-                  %
+                  {[
+                    settings.strictMode ? "Strict" : null,
+                    isSoundActive
+                      ? `${soundLabel} · ${Math.round((settings.soundVolume ?? 0.6) * 100)}%`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </motion.span>
               )}
             </AnimatePresence>
@@ -358,9 +367,10 @@ export function TimerTab({
               return (
                 <button
                   key={m.id}
+                  type="button"
                   onClick={() => onModeChange(m.id)}
                   className={cn(
-                    "relative z-10 min-w-[60px] rounded-full px-3 py-1.5 text-xs font-medium transition-colors duration-150",
+                    "relative z-10 min-w-[64px] rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35",
                     selected
                       ? "text-[var(--primary-fg)]"
                       : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
@@ -387,14 +397,14 @@ export function TimerTab({
             <div className="h-px w-full bg-[var(--border)]" />
 
             {/* Tier 1: Minutes (bottom ~30% cropped into middle hairline) */}
-            <div className="relative flex h-[clamp(68px,10.8vh,96px)] items-start overflow-hidden pr-7 pt-0.5">
+            <div className="relative flex h-[clamp(68px,10.8vh,96px)] items-start overflow-hidden pr-8 pt-0.5">
               <div className="-mt-[0.06em]">
                 <OverlappedRollingDigits
                   value={mins}
                   colorClass="text-[var(--clock-min)]"
                 />
               </div>
-              <span className="font-clash absolute top-2 right-0 text-xs font-semibold text-[var(--clock-min)]">
+              <span className="absolute top-2.5 right-0 text-[12px] leading-normal font-medium text-[var(--clock-min)]">
                 min
               </span>
             </div>
@@ -402,14 +412,14 @@ export function TimerTab({
             <div className="h-px w-full bg-[var(--border)]" />
 
             {/* Tier 2: Seconds (full height) */}
-            <div className="relative flex h-[clamp(92px,14.5vh,132px)] items-center overflow-hidden pr-7">
+            <div className="relative flex h-[clamp(92px,14.5vh,132px)] items-center overflow-hidden pr-8">
               <div className="-mt-[0.04em]">
                 <OverlappedRollingDigits
                   value={secs}
                   colorClass="text-[var(--clock-sec)]"
                 />
               </div>
-              <span className="font-clash absolute top-2.5 right-0 text-xs font-semibold text-[var(--clock-sec)]">
+              <span className="absolute top-3 right-0 text-[12px] leading-normal font-medium text-[var(--clock-sec)]">
                 sec
               </span>
             </div>
@@ -420,10 +430,10 @@ export function TimerTab({
           {/* Right: Date at top + Vertical Pomodoro Cycle Drum at bottom */}
           <div className="flex flex-1 flex-col justify-between py-1">
             <div className="leading-snug">
-              <div className="text-sm font-medium text-[var(--fg-muted)]">
+              <div className="text-[14px] font-medium text-[var(--fg-muted)]">
                 {dayShort}
               </div>
-              <div className="text-sm font-semibold text-[var(--fg)]">
+              <div className="text-[14px] font-semibold text-[var(--fg)]">
                 {dateShort}
               </div>
             </div>
@@ -436,7 +446,7 @@ export function TimerTab({
                 <span className="text-[42px] font-semibold tracking-tight text-[var(--fg)]">
                   {pad2(currentCycle)}
                 </span>
-                <span className="text-xs font-medium text-[var(--fg-muted)]">
+                <span className="text-[12px] font-medium text-[var(--fg-muted)]">
                   /{pad2(totalCycles)}
                 </span>
               </div>
@@ -452,16 +462,19 @@ export function TimerTab({
           <Popover.Root open={pickerOpen} onOpenChange={setPickerOpen}>
             <Popover.Trigger
               render={
-                <button className="group flex w-full flex-col items-start text-left focus:outline-none">
+                <button
+                  type="button"
+                  className="group flex w-full flex-col items-start rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/30"
+                >
                   {editorialLines.map((line, idx) => (
                     <span
                       key={idx}
                       className="w-full truncate text-[clamp(28px,4.8vh,42px)] leading-[1.12] font-normal tracking-[-0.03em] text-[var(--fg)] transition-opacity group-hover:opacity-80"
                     >
-                      {idx < editorialLines.length - 1 ? `${line},` : line}
+                      {line}
                     </span>
                   ))}
-                  <span className="mt-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                  <span className="mt-2 flex items-center gap-1.5 text-[13px] font-medium text-[var(--fg-muted)]">
                     {activeProject && (
                       <span
                         className="h-2 w-2 rounded-full"
@@ -476,7 +489,7 @@ export function TimerTab({
                     </span>
                     <ChevronDown
                       className={cn(
-                        "h-3.5 w-3.5 transition-transform duration-150",
+                        "h-4 w-4 stroke-[1.6] transition-transform duration-150",
                         pickerOpen && "rotate-180",
                       )}
                     />
@@ -487,37 +500,40 @@ export function TimerTab({
 
             <Popover.Portal>
               <Popover.Positioner sideOffset={8} align="start">
-                <Popover.Popup className="z-50 w-[340px] origin-top-left rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-2 shadow-xl outline-none transition-[opacity,transform] duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
-                  <div className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5">
-                    <Search className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                <Popover.Popup className="z-50 w-[340px] origin-top-left rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2.5 shadow-xl outline-none transition-[opacity,transform] duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
+                  <div className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2">
+                    <Search className="h-4 w-4 shrink-0 stroke-[1.6] text-[var(--fg-muted)]" />
                     <input
                       value={taskQuery}
                       onChange={(e) => setTaskQuery(e.target.value)}
                       placeholder="Filter active tasks..."
-                      className="w-full bg-transparent text-xs text-[var(--fg)] placeholder:text-[var(--fg-muted)] focus:outline-none"
+                      className="w-full bg-transparent text-[14px] text-[var(--fg)] placeholder:text-[var(--fg-muted)] focus:outline-none"
                       autoFocus
                     />
                     {taskQuery && (
                       <button
+                        type="button"
+                        aria-label="Clear filter"
                         onClick={() => setTaskQuery("")}
                         className="text-[var(--fg-muted)] hover:text-[var(--fg)]"
                       >
-                        <X className="h-3 w-3" />
+                        <X className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>
 
                   <div className="max-h-56 space-y-0.5 overflow-y-auto pr-0.5">
                     <button
+                      type="button"
                       onClick={() => {
                         onSelectTask(null);
                         setPickerOpen(false);
                       }}
                       className={cn(
-                        "flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
+                        "flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
                         !activeTask
                           ? "bg-[var(--surface-elevated)] font-medium text-[var(--fg)]"
-                          : "text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]",
+                          : "text-[var(--fg-muted)] hover:bg-[var(--bg)] hover:text-[var(--fg)]",
                       )}
                     >
                       <span>No task (free focus)</span>
@@ -525,7 +541,7 @@ export function TimerTab({
                     </button>
 
                     {candidateTasks.length === 0 ? (
-                      <div className="py-6 text-center text-xs text-[var(--fg-muted)]">
+                      <div className="py-6 text-center text-[13px] text-[var(--fg-muted)]">
                         No matching tasks
                       </div>
                     ) : (
@@ -537,16 +553,17 @@ export function TimerTab({
                         return (
                           <button
                             key={t.id}
+                            type="button"
                             onClick={() => {
                               onSelectTask(t.id);
                               setPickerOpen(false);
                               setTaskQuery("");
                             }}
                             className={cn(
-                              "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
+                              "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
                               selected
                                 ? "bg-[var(--surface-elevated)] font-medium text-[var(--fg)]"
-                                : "text-[var(--fg)] hover:bg-[var(--surface)]",
+                                : "text-[var(--fg)] hover:bg-[var(--bg)]",
                             )}
                           >
                             <div className="flex min-w-0 items-center gap-2">
@@ -558,7 +575,7 @@ export function TimerTab({
                               )}
                               <span className="truncate">{t.title}</span>
                             </div>
-                            <span className="shrink-0 tabular-nums text-[10px] text-[var(--fg-muted)]">
+                            <span className="shrink-0 tabular-nums text-[12px] text-[var(--fg-muted)]">
                               {t.completedPomos}/{t.estimatedPomos}
                             </span>
                           </button>
@@ -586,8 +603,11 @@ export function TimerTab({
                 >
                   <Popover.Trigger
                     render={
-                      <button className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)]">
-                        <ListChecks className="h-3.5 w-3.5" />
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35"
+                      >
+                        <ListChecks className="h-3.5 w-3.5 stroke-[1.6]" />
                         <span className="tabular-nums">
                           Subtasks{" "}
                           {activeSubtasks.filter((s) => s.completed).length}/
@@ -598,15 +618,16 @@ export function TimerTab({
                   />
                   <Popover.Portal>
                     <Popover.Positioner sideOffset={6} align="start">
-                      <Popover.Popup className="z-50 w-72 origin-top-left rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-2.5 shadow-xl outline-none transition-[opacity,transform] duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
+                      <Popover.Popup className="z-50 w-72 origin-top-left rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2.5 shadow-xl outline-none transition-[opacity,transform] duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
                         <div className="max-h-44 space-y-1 overflow-y-auto">
                           {activeSubtasks.map((sub) => (
                             <button
                               key={sub.id}
+                              type="button"
                               onClick={() =>
                                 onToggleSubtask(activeTask.id, sub.id)
                               }
-                              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-[var(--surface)]"
+                              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-[var(--bg)]"
                             >
                               <span
                                 className={cn(
@@ -646,19 +667,21 @@ export function TimerTab({
         <div className="flex shrink-0 flex-col items-center gap-3 pb-1">
           <div className="flex items-center justify-center gap-10">
             <motion.button
+              type="button"
               whileTap={{ scale: 0.94 }}
               onClick={onRestart}
-              className="px-2 py-2 text-sm font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)]"
+              className="rounded-lg px-2.5 py-2 text-[14px] font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35"
             >
               Restart
             </motion.button>
 
             <motion.button
+              type="button"
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.92 }}
               onClick={onTogglePlay}
               aria-label={timer.isRunning ? "Pause" : "Start Focus"}
-              className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-fg)] shadow-lg"
+              className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-fg)] shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/45 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
             >
               {timer.isRunning ? (
                 <Pause className="h-6 w-6 fill-current" />
@@ -668,15 +691,16 @@ export function TimerTab({
             </motion.button>
 
             <motion.button
+              type="button"
               whileTap={{ scale: 0.94 }}
               onClick={onSkip}
-              className="px-2 py-2 text-sm font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)]"
+              className="rounded-lg px-2.5 py-2 text-[14px] font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35"
             >
               Skip
             </motion.button>
           </div>
 
-          <div className="text-[10px] text-[var(--fg-muted)]/75">
+          <div className="text-[12px] text-[var(--fg-muted)]">
             Space Start / Pause · R Restart · Ctrl+M Mini Island
           </div>
         </div>

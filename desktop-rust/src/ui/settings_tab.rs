@@ -1641,7 +1641,7 @@ pub fn render_settings_tab(
             .flex_shrink_0()
             .p(px(12.))
             .gap(px(4.))
-            .rounded(px(14.))
+            .rounded(px(16.))
             .bg(palette.bg_card)
             .border_1()
             .border_color(palette.border);
@@ -1692,11 +1692,11 @@ pub fn render_settings_tab(
 
         h_flex()
             .w_full()
-            .max_w(px(1160.))
+            .max_w(px(1060.))
             .mx_auto()
             .flex_1()
             .items_start()
-            .gap(px(20.))
+            .gap(px(24.))
             .overflow_hidden()
             .child(sidebar)
             .child(
@@ -1704,6 +1704,7 @@ pub fn render_settings_tab(
                     .id("settings-scroll")
                     .flex_1()
                     .min_w(px(0.))
+                    .max_w(px(760.))
                     .h_full()
                     .pb(px(16.))
                     .overflow_y_scroll()

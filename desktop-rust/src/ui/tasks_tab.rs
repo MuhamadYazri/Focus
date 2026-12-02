@@ -55,8 +55,8 @@ pub fn render_tasks_tab(
     let compact_w = viewport.width < px(960.);
     let compact_h = viewport.height < px(660.);
     let gap = if compact_w { 12.0_f32 } else { 16.0_f32 };
-    let side_w = if compact_w { 180.0_f32 } else { 220.0_f32 };
-    let insp_w = if compact_w { 268.0_f32 } else { 348.0_f32 };
+    let side_w = if compact_w { 200.0_f32 } else { 240.0_f32 };
+    let insp_w = if compact_w { 280.0_f32 } else { 356.0_f32 };
     let q_pad = if compact_w { 16.0_f32 } else { 20.0_f32 };
 
     let (
@@ -91,13 +91,13 @@ pub fn render_tasks_tab(
     });
 
     // =========================================================================
-    // Column 1: SidebarCard (Views + Projects, 14px card radius, 32px rows)
+    // Column 1: SidebarCard (Views + Projects, 16px card radius, 32px rows)
     // =========================================================================
     let mut sidebar = v_flex()
         .w(px(side_w))
         .h_full()
         .p(px(16.))
-        .rounded(px(14.))
+        .rounded(px(16.))
         .bg(palette.bg_card)
         .border_1()
         .border_color(palette.border)
@@ -736,7 +736,11 @@ pub fn render_tasks_tab(
                     })
                     .on_click(move |_, _, cx| {
                         m_sel.update(cx, |m, cx| {
-                            m.selected_task_id = Some(tid.clone());
+                            if m.selected_task_id.as_deref() == Some(tid.as_str()) {
+                                m.selected_task_id = None;
+                            } else {
+                                m.selected_task_id = Some(tid.clone());
+                            }
                             cx.notify();
                         });
                     })
@@ -1800,6 +1804,8 @@ pub fn render_tasks_tab(
             );
     }
 
+    let show_inspector = selected_id.is_some() && view.selected_index.is_some();
+
     h_flex()
         .w_full()
         .max_w(px(1440.))
@@ -1809,5 +1815,5 @@ pub fn render_tasks_tab(
         .overflow_hidden()
         .child(sidebar)
         .child(queue_col)
-        .child(inspector)
+        .when(show_inspector, |row| row.child(inspector))
 }

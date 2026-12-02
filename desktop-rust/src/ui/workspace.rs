@@ -13,7 +13,7 @@ use crate::ui::components::{
     external_arrow_icon, liquid_glass_card, mix_rgb, pill_button, segmented_pills, ButtonSize,
     ButtonVariant,
 };
-use crate::ui::mini_overlay::{render_mini_island_content, smoothstep, MiniIslandProps};
+use crate::ui::mini_overlay::{render_mini_island_content, MiniIslandProps};
 use crate::ui::model::FocusModel;
 use crate::ui::reports_tab::render_reports_tab;
 use crate::ui::settings_tab::{render_settings_tab, SettingsInputs};
@@ -429,9 +429,8 @@ impl Render for WorkspaceView {
             },
         };
         let mini_time_text = format!("{:02}:{:02}", time_left / 60, time_left % 60);
-        let rest_w = (70.0 + display_label.chars().count() as f32 * 7.6 + 52.0).clamp(192.0, 290.0);
         let mini_accent = match timer_mode {
-            TimerMode::Work => palette.primary,
+            TimerMode::Work => palette.orange,
             TimerMode::ShortBreak | TimerMode::LongBreak => palette.emerald,
         };
 
@@ -570,15 +569,9 @@ impl Render for WorkspaceView {
         }
 
         let eff_idle = (idle_t * (1.0 - expand_t)).clamp(0.0, 1.0);
-        let base_w = rest_w + (102.0 - rest_w) * idle_t;
-        let base_h = 42.0 + (34.0 - 42.0) * idle_t;
-        let base_r = 21.0 + (17.0 - 21.0) * idle_t;
-
-        let w_e = smoothstep(0.0, 0.84, expand_t);
-        let h_e = smoothstep(0.18, 1.0, expand_t);
-        let mini_w = base_w + (368.0 - base_w) * w_e;
-        let mini_h = base_h + (104.0 - base_h) * h_e;
-        let mini_r = base_r + (18.0 - base_r) * h_e;
+        let mini_w = 260.0_f32;
+        let mini_h = 44.0_f32;
+        let mini_r = 22.0_f32;
 
         let (center_x, top_y) = mini_pos.unwrap_or((full_left + full_w * 0.5, full_top + 20.0));
         let mini_left = (center_x - mini_w * 0.5).clamp(8.0, (virtual_w - mini_w - 8.0).max(8.0));
@@ -1189,7 +1182,7 @@ impl Render for WorkspaceView {
                 }
             })
             .child({
-                let shell_alpha = 1.0 - 0.24 * eff_idle * (1.0 - morph_t);
+                let shell_alpha = 1.0 - 0.58 * eff_idle * (1.0 - morph_t);
                 div()
                     .id("ws-morph-shell")
                     .relative()

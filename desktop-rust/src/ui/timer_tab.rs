@@ -385,9 +385,15 @@ pub fn render_timer_tab(
         .child(mode_bar)
         .child(strict_btn);
 
-    // Stacked Clash Display Filmstrip Clock
-    let clock_min_color = palette.minutes_stone;
+    // Stacked Clash Display Filmstrip Clock (ones behind, tens in front with canvas-bg knockout stroke)
+    let clock_min_color = if palette.is_dark {
+        crate::ui::theme::rgba_u8(110, 110, 110, 255)
+    } else {
+        crate::ui::theme::rgba_u8(115, 115, 115, 255)
+    };
     let clock_sec_color = palette.fg_primary;
+    let ones_left = (digit_col_w * 0.76).round();
+    let pair_w = ones_left + digit_col_w;
 
     let clock_stack = v_flex()
         .flex_shrink_0()
@@ -402,35 +408,50 @@ pub fn render_timer_tab(
                 .flex()
                 .items_start()
                 .child(
-                    h_flex()
+                    div()
+                        .relative()
+                        .w(px(pair_w))
                         .h(px(digit_fsize))
-                        .items_start()
                         .font_family("Clash Display")
-                        .child(render_rolling_digit(
-                            min_tens_pos,
-                            min_tens_vel,
-                            10,
-                            digit_fsize,
-                            digit_col_w,
-                            clock_min_color,
-                            false,
-                            false,
-                            -(digit_fsize * 0.04),
-                        ))
+                        // Ones behind
                         .child(
-                            div().ml(px(-(digit_fsize * 0.08))).h_full().child(
-                                render_rolling_digit(
+                            div()
+                                .absolute()
+                                .left(px(ones_left))
+                                .top(px(0.))
+                                .h_full()
+                                .child(render_rolling_digit(
                                     min_ones_pos,
                                     min_ones_vel,
                                     10,
                                     digit_fsize,
                                     digit_col_w,
                                     clock_min_color,
+                                    None,
                                     false,
                                     false,
                                     -(digit_fsize * 0.04),
-                                ),
-                            ),
+                                )),
+                        )
+                        // Tens in front with knockout stroke carving into ones
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(0.))
+                                .top(px(0.))
+                                .h_full()
+                                .child(render_rolling_digit(
+                                    min_tens_pos,
+                                    min_tens_vel,
+                                    10,
+                                    digit_fsize,
+                                    digit_col_w,
+                                    clock_min_color,
+                                    Some(palette.bg_background),
+                                    false,
+                                    false,
+                                    -(digit_fsize * 0.04),
+                                )),
                         ),
                 )
                 .child(
@@ -455,35 +476,50 @@ pub fn render_timer_tab(
                 .flex()
                 .items_center()
                 .child(
-                    h_flex()
+                    div()
+                        .relative()
+                        .w(px(pair_w))
                         .h(px(digit_fsize))
-                        .items_center()
                         .font_family("Clash Display")
-                        .child(render_rolling_digit(
-                            sec_tens_pos,
-                            sec_tens_vel,
-                            6,
-                            digit_fsize,
-                            digit_col_w,
-                            clock_sec_color,
-                            false,
-                            false,
-                            0.0,
-                        ))
+                        // Ones behind
                         .child(
-                            div().ml(px(-(digit_fsize * 0.08))).h_full().child(
-                                render_rolling_digit(
+                            div()
+                                .absolute()
+                                .left(px(ones_left))
+                                .top(px(0.))
+                                .h_full()
+                                .child(render_rolling_digit(
                                     sec_ones_pos,
                                     sec_ones_vel,
                                     10,
                                     digit_fsize,
                                     digit_col_w,
                                     clock_sec_color,
+                                    None,
                                     false,
                                     false,
                                     0.0,
-                                ),
-                            ),
+                                )),
+                        )
+                        // Tens in front with knockout stroke carving into ones
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(0.))
+                                .top(px(0.))
+                                .h_full()
+                                .child(render_rolling_digit(
+                                    sec_tens_pos,
+                                    sec_tens_vel,
+                                    6,
+                                    digit_fsize,
+                                    digit_col_w,
+                                    clock_sec_color,
+                                    Some(palette.bg_background),
+                                    false,
+                                    false,
+                                    0.0,
+                                )),
                         ),
                 )
                 .child(
@@ -1491,9 +1527,8 @@ pub fn render_timer_tab(
             .w_full()
             .max_w(px(1180.))
             .mx_auto()
-            .my_auto()
             .items_stretch()
-            .gap(px(44.))
+            .gap(px(52.))
             .child(left_stage)
             .child(right_rail)
     };
@@ -1523,7 +1558,13 @@ pub fn render_timer_tab(
                     .child("0123456789"),
             )
         })
-        .child(studio_container)
+        .child(
+            v_flex()
+                .w_full()
+                .min_h_full()
+                .justify_center()
+                .child(studio_container),
+        )
         .when_some(popup_overlay, |root, pop| root.child(pop))
 }
 
@@ -1535,11 +1576,22 @@ fn render_rolling_digit(
     fsize: f32,
     col_w: f32,
     color: gpui::Hsla,
+    knockout_stroke: Option<gpui::Hsla>,
     align_end: bool,
     align_bottom: bool,
     base_top: f32,
 ) -> impl IntoElement {
     const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    const STROKE_OFFSETS: [(f32, f32); 8] = [
+        (-4.5, 0.0),
+        (4.5, 0.0),
+        (0.0, -4.5),
+        (0.0, 4.5),
+        (-3.2, -3.2),
+        (3.2, -3.2),
+        (-3.2, 3.2),
+        (3.2, 3.2),
+    ];
 
     let p = -pos;
     let base_i = p.floor() as i32;
@@ -1555,7 +1607,10 @@ fn render_rolling_digit(
         fsize * 0.85
     };
 
-    let mut col = div().relative().w(px(col_w)).h_full().overflow_hidden();
+    let mut col = div().relative().w(px(col_w)).h_full();
+    if knockout_stroke.is_none() {
+        col = col.overflow_hidden();
+    }
 
     let has_blur = vel.abs() > 0.06;
     let blur_strength = ((vel.abs() - 0.06) / 0.65).clamp(0.0, 1.0);
@@ -1578,6 +1633,28 @@ fn render_rolling_digit(
             .map(SharedString::new_static)
             .unwrap_or_else(|| SharedString::from(val.to_string()));
         let top_y = base_top + rel * roll_stride;
+        if let Some(stroke_col) = knockout_stroke {
+            for (sx, sy) in STROKE_OFFSETS {
+                col = col.child(
+                    div()
+                        .absolute()
+                        .left(px(sx))
+                        .right(px(-sx))
+                        .top(px(top_y + sy))
+                        .h_full()
+                        .flex()
+                        .when(align_bottom, |d| d.items_end())
+                        .when(!align_bottom, |d| d.items_center())
+                        .when(align_end, |d| d.justify_end())
+                        .when(!align_end, |d| d.justify_start())
+                        .text_size(px(fsize))
+                        .line_height(px(line_h))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(stroke_col)
+                        .child(glyph.clone()),
+                );
+            }
+        }
         if has_blur {
             let g_off = dir * fsize * (0.045 + 0.085 * blur_strength);
             let g_alpha = 0.22 * blur_strength;

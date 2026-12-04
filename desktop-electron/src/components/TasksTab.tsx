@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { Dialog } from "@base-ui/react/dialog";
 import { AnimatePresence, motion } from "motion/react";
@@ -38,6 +38,28 @@ import {
 } from "../types";
 
 const SPRING = { type: "spring" as const, stiffness: 460, damping: 34 };
+const LIST_POP_SPRING = {
+  type: "spring" as const,
+  stiffness: 380,
+  damping: 24,
+  mass: 0.85,
+};
+
+const smootherstep = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+const LIST_FADE_MASK = (() => {
+  const steps = [0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1];
+  const top = steps.map(
+    (t) =>
+      `rgba(0, 0, 0, ${smootherstep(t).toFixed(3)}) calc(var(--al-fade-top) * ${t})`,
+  );
+  const bottom = [...steps]
+    .reverse()
+    .map(
+      (t) =>
+        `rgba(0, 0, 0, ${smootherstep(t).toFixed(3)}) calc(100% - var(--al-fade-bottom) * ${t})`,
+    );
+  return `linear-gradient(to bottom, ${[...top, ...bottom].join(", ")})`;
+})();
 
 interface TasksTabProps {
   tasks: TaskItem[];
@@ -129,6 +151,28 @@ export const TasksTab = memo(function TasksTab({
       });
     }
   };
+
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const listKey = `${filterTab}-${selectedProjectId ?? "all"}`;
+
+  const updateListFades = () => {
+    const el = listScrollRef.current;
+    if (!el) return;
+    const maxFade = 44;
+    const topFade = Math.min(maxFade, el.scrollTop);
+    const remaining = el.scrollHeight - el.clientHeight - el.scrollTop;
+    const bottomFade = Math.min(maxFade, Math.max(0, remaining));
+    el.style.setProperty("--al-fade-top", `${topFade.toFixed(1)}px`);
+    el.style.setProperty("--al-fade-bottom", `${bottomFade.toFixed(1)}px`);
+  };
+
+  useEffect(() => {
+    const el = listScrollRef.current;
+    if (!el) return;
+    el.scrollTop = 0;
+    const raf = requestAnimationFrame(updateListFades);
+    return () => cancelAnimationFrame(raf);
+  }, [listKey, tasks.length]);
 
   const [confirmDelete, setConfirmDelete] = useState<
     | { kind: "task"; id: string; label: string }
@@ -620,10 +664,24 @@ export const TasksTab = memo(function TasksTab({
             </div>
           </div>
 
-          {/* Task List */}
-          <div className="flex-1 space-y-2 overflow-y-auto pr-1 pb-4 [contain:layout_paint]">
+          {/* Task List (React Bits AnimatedList: staggered pop + smooth edge fades + hidden scrollbar) */}
+          <div
+            ref={listScrollRef}
+            onScroll={updateListFades}
+            style={{
+              maskImage: LIST_FADE_MASK,
+              WebkitMaskImage: LIST_FADE_MASK,
+            }}
+            className="flex-1 overflow-y-auto pb-4 [contain:layout_paint] [--al-fade-bottom:0px] [--al-fade-top:0px] [&::-webkit-scrollbar]:hidden"
+          >
             {visibleTasks.length === 0 ? (
-              <div className="flex h-60 flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border)] px-6 text-center">
+              <motion.div
+                key={`empty-${listKey}`}
+                initial={{ opacity: 0, y: 10, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={LIST_POP_SPRING}
+                className="flex h-60 flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border)] px-6 text-center"
+              >
                 <p className="text-[15px] font-medium text-[var(--fg)]">
                   {hasActiveFilters
                     ? "No matching tasks"
@@ -646,27 +704,36 @@ export const TasksTab = memo(function TasksTab({
                     Clear filters
                   </button>
                 )}
-              </div>
+              </motion.div>
             ) : (
-              <AnimatePresence initial={false}>
-                {visibleTasks.map((task) => {
-                  const proj = task.projectId
-                    ? projectMap.get(task.projectId)
-                    : undefined;
-                  const meta = taskMetaMap.get(task.id);
-                  const subtasks = meta?.subtasks ?? [];
-                  const expanded = expandedTaskIds.has(task.id);
-                  const scheduleBadge = meta?.scheduleBadge ?? null;
-                  const isActive = task.id === activeTaskId;
+              <div key={listKey} className="space-y-2">
+                <AnimatePresence initial={true}>
+                  {visibleTasks.map((task, idx) => {
+                    const proj = task.projectId
+                      ? projectMap.get(task.projectId)
+                      : undefined;
+                    const meta = taskMetaMap.get(task.id);
+                    const subtasks = meta?.subtasks ?? [];
+                    const expanded = expandedTaskIds.has(task.id);
+                    const scheduleBadge = meta?.scheduleBadge ?? null;
+                    const isActive = task.id === activeTaskId;
 
-                  return (
-                    <motion.div
-                      key={task.id}
-                      initial={{ opacity: 0, y: 4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.12 }}
-                    >
+                    return (
+                      <motion.div
+                        key={task.id}
+                        initial={{ opacity: 0, y: 12, scale: 0.92 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.95 }}
+                        transition={{
+                          ...LIST_POP_SPRING,
+                          delay: Math.min(idx * 0.042, 0.28),
+                          opacity: {
+                            duration: 0.22,
+                            delay: Math.min(idx * 0.042, 0.28),
+                            ease: [0.22, 1, 0.36, 1],
+                          },
+                        }}
+                      >
                       <ShredderCard
                         shredding={shreddingIds.has(task.id)}
                         onShredComplete={() => void finishShredTask(task.id)}
@@ -890,6 +957,7 @@ export const TasksTab = memo(function TasksTab({
                   );
                 })}
               </AnimatePresence>
+              </div>
             )}
           </div>
         </section>

@@ -863,6 +863,7 @@ export const SettingsTab = memo(function SettingsTab({
       {/* QR Code Modal */}
       <Dialog.Root
         open={qrModal !== null}
+        modal="trap-focus"
         onOpenChange={(open) => {
           if (!open) setQrModal(null);
         }}

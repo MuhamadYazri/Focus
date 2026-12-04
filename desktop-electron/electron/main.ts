@@ -127,6 +127,8 @@ function createWindows(): void {
   const display = screen.getDisplayNearestPoint(cursor);
   const wa = display.workArea;
 
+  const bgHex = storage.settings.isDarkTheme ? "#0c0c0c" : "#f5f5f7";
+
   mainWin = new BrowserWindow({
     x: wa.x,
     y: wa.y,
@@ -135,9 +137,8 @@ function createWindows(): void {
     minWidth: 820,
     minHeight: 600,
     frame: false,
-    transparent: true,
-    backgroundColor: "#00000000",
-    hasShadow: false,
+    transparent: false,
+    backgroundColor: bgHex,
     show: false,
     title: "Focus",
     webPreferences: {
@@ -233,6 +234,9 @@ function registerIpc(): void {
     storage.saveSettings(next);
     timerEngine.refreshDurationIfPaused();
     syncManager.markDirtyAndSchedule(false);
+    if (mainWin && !mainWin.isDestroyed()) {
+      mainWin.setBackgroundColor(next.isDarkTheme ? "#0c0c0c" : "#f5f5f7");
+    }
     broadcast("theme-changed", next.isDarkTheme);
     broadcast("data-changed", undefined);
     return buildBootstrap();
@@ -246,6 +250,9 @@ function registerIpc(): void {
     };
     storage.saveSettings(next);
     syncManager.markDirtyAndSchedule(false);
+    if (mainWin && !mainWin.isDestroyed()) {
+      mainWin.setBackgroundColor(args.isDark ? "#0c0c0c" : "#f5f5f7");
+    }
     broadcast("theme-changed", args.isDark);
   });
 
@@ -524,14 +531,6 @@ function registerIpc(): void {
           };
         }
 
-        const insets = computePillInsets(
-          mainBounds,
-          targetMini.x + PILL_PAD,
-          targetMini.y + PILL_PAD,
-        );
-        broadcast("window-morph", { phase: "to-mini", ...insets });
-
-        await sleep(195);
         miniWin.webContents.send("timer-state", timerEngine.snapshot());
         miniWin.setAlwaysOnTop(true, "floating");
         miniWin.setBounds({
@@ -541,16 +540,7 @@ function registerIpc(): void {
           height: MINI_WIN_H,
         });
         miniWin.showInactive();
-
-        await sleep(42);
         mainWin.hide();
-        broadcast("window-morph", {
-          phase: "idle",
-          top: 0,
-          right: 0,
-          bottom: 0,
-          left: 0,
-        });
       } else {
         const miniBounds = miniWin.getBounds();
         lastMiniPos = { x: miniBounds.x, y: miniBounds.y };
@@ -563,24 +553,10 @@ function registerIpc(): void {
         const wa = targetDisplay.workArea;
 
         mainWin.webContents.send("timer-state", timerEngine.snapshot());
-        mainWin.setBounds(wa);
-        await sleep(16);
-
-        const insets = computePillInsets(
-          wa,
-          miniBounds.x + PILL_PAD,
-          miniBounds.y + PILL_PAD,
-        );
-        broadcast("window-morph", { phase: "from-mini", ...insets });
-        await sleep(22);
-
         if (mainWin.isMinimized()) mainWin.restore();
         mainWin.setBounds(wa);
         mainWin.show();
-        mainWin.setBounds(wa);
         mainWin.focus();
-
-        await sleep(36);
         miniWin.hide();
       }
 

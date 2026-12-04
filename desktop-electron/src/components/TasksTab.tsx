@@ -820,7 +820,11 @@ export const TasksTab = memo(function TasksTab({
       </div>
 
       {/* Task Create / Edit Modal */}
-      <Dialog.Root open={modalOpen} onOpenChange={setModalOpen}>
+      <Dialog.Root
+        open={modalOpen}
+        onOpenChange={setModalOpen}
+        modal="trap-focus"
+      >
         <Dialog.Portal>
           <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/55 transition-opacity duration-100 ease-out will-change-[opacity] data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
           <Dialog.Popup

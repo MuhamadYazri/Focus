@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import {
@@ -176,6 +176,15 @@ export const TimerTab = memo(function TimerTab({
 }: TimerTabProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [taskQuery, setTaskQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const id = requestAnimationFrame(() => {
+      searchInputRef.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [pickerOpen]);
 
   const todayIso = getTodayIso();
 
@@ -600,11 +609,11 @@ export const TimerTab = memo(function TimerTab({
                       <div className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2">
                         <Search className="h-4 w-4 shrink-0 stroke-[1.6] text-[var(--fg-muted)]" />
                         <input
+                          ref={searchInputRef}
                           value={taskQuery}
                           onChange={(e) => setTaskQuery(e.target.value)}
                           placeholder="Filter active tasks..."
                           className="w-full bg-transparent text-[14px] text-[var(--fg)] placeholder:text-[var(--fg-muted)] focus:outline-none"
-                          autoFocus
                         />
                         {taskQuery && (
                           <button

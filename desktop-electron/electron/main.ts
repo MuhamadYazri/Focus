@@ -530,11 +530,13 @@ function registerIpc(): void {
         const wa = targetDisplay.workArea;
 
         mainWin.webContents.send("timer-state", timerEngine.snapshot());
+        broadcast("mini-visibility-changed", args.visible);
         if (mainWin.isMinimized()) mainWin.restore();
         mainWin.setBounds(wa);
         mainWin.show();
         mainWin.focus();
         miniWin.hide();
+        return args.visible;
       }
 
       broadcast("mini-visibility-changed", args.visible);

@@ -470,12 +470,7 @@ export function App() {
             whileTap={{ scale: 0.96 }}
             onClick={handleToggleMini}
             title="Mini Island (Ctrl+M)"
-            className={cn(
-              "flex h-9 items-center gap-1.5 rounded-lg border px-3 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20",
-              miniVisible
-                ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)]"
-                : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]",
-            )}
+            className="flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20"
           >
             <PictureInPicture2 className="h-4 w-4 stroke-[1.6]" />
             <span>Mini</span>

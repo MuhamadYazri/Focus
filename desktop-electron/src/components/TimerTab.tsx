@@ -284,11 +284,11 @@ export function TimerTab({
 
   return (
     <div className="flex h-full min-h-0 w-full overflow-y-auto pr-1">
-      <div className="mx-auto my-auto grid w-full max-w-[1260px] grid-cols-1 items-center gap-6 py-1 lg:grid-cols-[minmax(0,1fr)_396px] lg:gap-12 xl:grid-cols-[minmax(0,1fr)_410px] xl:gap-16">
+      <div className="mx-auto my-auto grid w-full max-w-[980px] grid-cols-1 items-center gap-6 py-1 lg:grid-cols-[minmax(0,480px)_390px] lg:justify-center lg:gap-10 xl:grid-cols-[minmax(0,520px)_400px] xl:gap-12">
         {/* LEFT HERO STAGE: Monumental Desktop Focus Studio */}
         <div className="flex min-w-0 flex-col justify-between gap-5 xl:gap-7">
-          {/* 1. Top Control Strip: Mode Pill Left + Tactile Strict Switch Right */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* 1. Top Control Strip: Mode Pill + Strict Switch adjacent */}
+          <div className="flex flex-wrap items-center justify-start gap-3">
             <div className="relative isolate flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1">
               {MODES.map((m) => {
                 const selected = timer.mode === m.id;
@@ -446,25 +446,25 @@ export function TimerTab({
             )}
           </div>
 
-          {/* 4. Redesigned Hardware Capsule Transport Control Deck */}
+          {/* 4. Minimalist Transport Controls */}
           <div className="flex flex-col items-start gap-3">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-sm">
+            <div className="flex items-center gap-2">
               <motion.button
                 type="button"
                 whileHover={{ scale: 1.015 }}
                 whileTap={{ scale: 0.96 }}
                 onClick={onTogglePlay}
                 aria-label={timer.isRunning ? "Pause" : "Start Focus"}
-                className="inline-flex h-12 min-w-[168px] items-center justify-center gap-2.5 rounded-full bg-[var(--primary)] px-6 text-[14px] font-medium text-[var(--primary-fg)] shadow-xs transition-opacity hover:opacity-92 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/45 xl:h-13 xl:min-w-[180px] xl:text-[15px]"
+                className="inline-flex h-11 min-w-[144px] items-center justify-center gap-2 rounded-full bg-[var(--primary)] px-5 text-[14px] font-medium text-[var(--primary-fg)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/45"
               >
                 {timer.isRunning ? (
                   <>
-                    <Pause className="h-4 w-4 fill-current" />
+                    <Pause className="h-3.5 w-3.5 fill-current" />
                     <span>Pause</span>
                   </>
                 ) : (
                   <>
-                    <Play className="h-4 w-4 fill-current" />
+                    <Play className="h-3.5 w-3.5 fill-current" />
                     <span>
                       {timer.mode === "work" ? "Start Focus" : "Start Break"}
                     </span>
@@ -472,26 +472,26 @@ export function TimerTab({
                 )}
               </motion.button>
 
-              <span className="mx-1 h-6 w-px bg-[var(--border)]" />
-
               <motion.button
                 type="button"
-                whileTap={{ scale: 0.95 }}
+                whileTap={{ scale: 0.94 }}
                 onClick={onRestart}
-                className="inline-flex h-11 items-center gap-2 rounded-full px-4 text-[13.5px] font-medium text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35"
+                title="Restart (R)"
+                aria-label="Restart"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35"
               >
-                <RotateCcw className="h-3.5 w-3.5 stroke-[1.8]" />
-                <span>Restart</span>
+                <RotateCcw className="h-4 w-4 stroke-[1.75]" />
               </motion.button>
 
               <motion.button
                 type="button"
-                whileTap={{ scale: 0.95 }}
+                whileTap={{ scale: 0.94 }}
                 onClick={onSkip}
-                className="inline-flex h-11 items-center gap-2 rounded-full px-4 text-[13.5px] font-medium text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35"
+                title="Skip"
+                aria-label="Skip"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35"
               >
-                <SkipForward className="h-3.5 w-3.5 stroke-[1.8]" />
-                <span>Skip</span>
+                <SkipForward className="h-4 w-4 stroke-[1.75]" />
               </motion.button>
             </div>
 
@@ -560,7 +560,13 @@ export function TimerTab({
                 </span>
               </div>
 
-              <Popover.Root open={pickerOpen} onOpenChange={setPickerOpen}>
+              <Popover.Root
+                open={pickerOpen}
+                onOpenChange={(open) => {
+                  setPickerOpen(open);
+                  if (open) setTaskQuery("");
+                }}
+              >
                 <Popover.Trigger
                   render={
                     <button
@@ -573,7 +579,7 @@ export function TimerTab({
                 />
                 <Popover.Portal>
                   <Popover.Positioner sideOffset={8} align="end">
-                    <Popover.Popup className="z-50 w-[340px] origin-top-right rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2.5 shadow-xl outline-none transition-[opacity,transform] duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
+                    <Popover.Popup className="z-50 w-[340px] origin-top-right transform-gpu rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2.5 shadow-md outline-none will-change-[transform,opacity] [contain:layout_paint] transition-[opacity,transform] duration-100 ease-out data-[starting-style]:-translate-y-1 data-[starting-style]:opacity-0 data-[ending-style]:-translate-y-1 data-[ending-style]:opacity-0">
                       <div className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2">
                         <Search className="h-4 w-4 shrink-0 stroke-[1.6] text-[var(--fg-muted)]" />
                         <input
@@ -630,7 +636,6 @@ export function TimerTab({
                                 onClick={() => {
                                   onSelectTask(t.id);
                                   setPickerOpen(false);
-                                  setTaskQuery("");
                                 }}
                                 className={cn(
                                   "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",

@@ -290,7 +290,7 @@ export function TasksTab({
     <div className="flex h-full w-full justify-center overflow-hidden">
       <div className="flex h-full w-full max-w-[1260px] gap-6 overflow-hidden">
         {/* Left Sidebar (240px) */}
-        <aside className="flex w-60 shrink-0 flex-col overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+        <aside className="flex max-h-full w-60 shrink-0 flex-col self-start overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
           {/* Views */}
           <div className="isolate space-y-1">
             <div className="px-3 pb-1.5 text-[12px] font-medium text-[var(--fg-muted)]">
@@ -537,7 +537,7 @@ export function TasksTab({
                 whileTap={{ scale: 0.96 }}
                 disabled={!quickTitle.trim()}
                 onClick={handleQuickAdd}
-                className="h-8 shrink-0 rounded-lg bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-fg)] transition-opacity disabled:opacity-40"
+                className="h-8 shrink-0 rounded-lg bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-fg)] transition-colors disabled:bg-[var(--surface-elevated)] disabled:text-[var(--fg-muted)]"
               >
                 Add
               </motion.button>
@@ -680,31 +680,35 @@ export function TasksTab({
                                 {scheduleBadge}
                               </span>
                             )}
-                            <span className="tabular-nums">
-                              {task.completedPomos}/{task.estimatedPomos} pomos
-                            </span>
-                            {task.durationMinutes && (
-                              <span className="inline-flex items-center gap-1 tabular-nums">
-                                <Clock className="h-3.5 w-3.5 opacity-75" />
-                                {task.durationMinutes}m
-                              </span>
-                            )}
-                            {subtasks.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => toggleExpand(task.id)}
-                                className="inline-flex items-center gap-1 hover:text-[var(--fg)]"
-                              >
-                                {expanded ? (
-                                  <ChevronDown className="h-3.5 w-3.5" />
-                                ) : (
-                                  <ChevronRight className="h-3.5 w-3.5" />
-                                )}
-                                {subtasks.filter((s) => s.completed).length}/
-                                {subtasks.length} subtasks
-                              </button>
-                            )}
                           </div>
+                        </div>
+
+                        {/* Right-aligned Numeric & Subtask Cluster */}
+                        <div className="hidden shrink-0 items-center gap-3 text-[12px] text-[var(--fg-muted)] sm:flex">
+                          {subtasks.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => toggleExpand(task.id)}
+                              className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 tabular-nums transition-colors hover:text-[var(--fg)]"
+                            >
+                              {expanded ? (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5" />
+                              )}
+                              {subtasks.filter((s) => s.completed).length}/
+                              {subtasks.length}
+                            </button>
+                          )}
+                          {task.durationMinutes && (
+                            <span className="inline-flex items-center gap-1 tabular-nums">
+                              <Clock className="h-3.5 w-3.5 opacity-75" />
+                              {task.durationMinutes}m
+                            </span>
+                          )}
+                          <span className="rounded-md bg-[var(--surface-elevated)] px-2 py-0.5 font-medium tabular-nums text-[var(--fg)]">
+                            {task.completedPomos}/{task.estimatedPomos} pomos
+                          </span>
                         </div>
 
                         {/* Row Actions */}

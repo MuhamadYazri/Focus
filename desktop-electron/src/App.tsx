@@ -580,9 +580,9 @@ export function App() {
             className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20"
           >
             {isDark ? (
-              <Sun className="h-4 w-4 stroke-[1.6]" />
+              <Sun className="h-4 w-4 stroke-[1.8]" />
             ) : (
-              <Moon className="h-4 w-4 stroke-[1.6]" />
+              <Moon className="h-4 w-4 stroke-[1.8]" />
             )}
           </motion.button>
 

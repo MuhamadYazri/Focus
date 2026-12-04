@@ -327,22 +327,37 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
       catTotals.set(cat, (catTotals.get(cat) ?? 0) + s.duration);
     }
 
-    const categories = [...catTotals.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([k, mins], idx) => {
-        const proj = k === UNCAT_KEY ? undefined : projectMap.get(k);
-        const pct = totalMins > 0 ? Math.round((mins / totalMins) * 100) : 0;
-        const safeId = `cat-${idx}`;
-        return {
-          key: k,
-          safeId,
-          name: proj?.name ?? "Uncategorized",
-          color: proj?.color ?? "#737373",
-          mins,
-          pct,
-          fill: `url(#radial-${safeId})`,
-        };
-      });
+    const sortedCats = [...catTotals.entries()].sort((a, b) => b[1] - a[1]);
+    const catTotalSum = sortedCats.reduce((acc, [, mins]) => acc + mins, 0);
+    const pcts = (() => {
+      if (catTotalSum <= 0) return sortedCats.map(() => 0);
+      const exact = sortedCats.map(([, mins]) => (mins / catTotalSum) * 100);
+      const floors = exact.map((v) => Math.floor(v));
+      let rem = 100 - floors.reduce((a, b) => a + b, 0);
+      const order = exact
+        .map((v, i) => ({ i, frac: v - floors[i] }))
+        .sort((a, b) => b.frac - a.frac);
+      for (const { i } of order) {
+        if (rem <= 0) break;
+        floors[i] += 1;
+        rem -= 1;
+      }
+      return floors;
+    })();
+
+    const categories = sortedCats.map(([k, mins], idx) => {
+      const proj = k === UNCAT_KEY ? undefined : projectMap.get(k);
+      const safeId = `cat-${idx}`;
+      return {
+        key: k,
+        safeId,
+        name: proj?.name ?? "Uncategorized",
+        color: proj?.color ?? "#737373",
+        mins,
+        pct: pcts[idx] ?? 0,
+        fill: `url(#radial-${safeId})`,
+      };
+    });
 
     const radialData = [...categories.slice(0, 6)].reverse();
 
@@ -479,7 +494,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
   return (
     <Tooltip.Provider delay={60} closeDelay={30}>
       <div className="h-full w-full overflow-y-auto pr-1">
-        <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-4 pb-4">
+        <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3.5 pb-4">
           {/* Top Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="relative flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
@@ -645,7 +660,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                 </p>
               </div>
 
-              <div className="h-60 w-full flex-1">
+              <div className="h-52 w-full flex-1">
                 {report.totalMins === 0 ? (
                   <div className="flex h-full flex-col items-center justify-center gap-2.5 text-[13px] text-[var(--fg-muted)]">
                     <span>No focus sessions in this period</span>

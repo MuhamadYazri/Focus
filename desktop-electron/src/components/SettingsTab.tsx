@@ -162,12 +162,16 @@ function StepperRow({
         >
           −
         </button>
-        <label className="flex h-7 min-w-16 cursor-text items-center justify-center gap-0.5 rounded-md px-1.5 transition-colors focus-within:bg-[var(--surface-elevated)]">
+        <label
+          title="Click to enter custom value"
+          className="flex h-7 min-w-14 cursor-text items-center justify-center gap-0.5 rounded-md px-1.5 transition-colors hover:bg-[var(--surface-elevated)]/60 focus-within:bg-[var(--surface-elevated)]"
+        >
           <input
             type="text"
             inputMode="numeric"
             aria-label={`${label} custom value`}
             value={draft}
+            style={{ width: `${Math.max(1, draft.length)}ch` }}
             onChange={(e) => setDraft(e.target.value.replace(/[^\d]/g, ""))}
             onFocus={(e) => e.currentTarget.select()}
             onBlur={commit}
@@ -180,7 +184,7 @@ function StepperRow({
                 e.currentTarget.blur();
               }
             }}
-            className="w-9 bg-transparent text-right text-[14px] font-medium tabular-nums text-[var(--fg)] focus:outline-none"
+            className="min-w-[1ch] bg-transparent text-center text-[14px] font-medium tabular-nums text-[var(--fg)] focus:outline-none"
           />
           <span className="text-[13px] font-medium text-[var(--fg-muted)] select-none">
             {unit}
@@ -513,12 +517,7 @@ export const SettingsTab = memo(function SettingsTab({
                 </div>
 
                 <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="text-[15px] font-medium">Intervals</span>
-                    <span className="text-[12px] text-[var(--fg-muted)]">
-                      Click any number to type a custom value
-                    </span>
-                  </div>
+                  <div className="mb-2 text-[15px] font-medium">Intervals</div>
                   <div className="divide-y divide-[var(--border)]">
                     <StepperRow
                       label="Focus duration"
@@ -588,7 +587,7 @@ export const SettingsTab = memo(function SettingsTab({
                     ))}
                     <label
                       className={cn(
-                        "flex h-9 cursor-text items-center justify-center gap-0.5 rounded-[10px] border px-2 text-[13px] font-medium transition-colors focus-within:ring-2 focus-within:ring-[var(--fg)]/25",
+                        "flex h-9 cursor-text items-center justify-center rounded-[10px] border px-2 text-[13px] font-medium transition-colors focus-within:ring-2 focus-within:ring-[var(--fg)]/25",
                         isCustomGoal
                           ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)]"
                           : "border-[var(--border)] bg-[var(--bg)] text-[var(--fg-muted)] hover:text-[var(--fg)]",
@@ -600,6 +599,11 @@ export const SettingsTab = memo(function SettingsTab({
                         aria-label="Custom daily focus goal in hours"
                         placeholder="Custom"
                         value={customGoalDraft}
+                        style={
+                          customGoalDraft
+                            ? { width: `${Math.max(1, customGoalDraft.length)}ch` }
+                            : undefined
+                        }
                         onChange={(e) =>
                           setCustomGoalDraft(
                             e.target.value.replace(/[^\d]/g, ""),
@@ -621,14 +625,15 @@ export const SettingsTab = memo(function SettingsTab({
                           }
                         }}
                         className={cn(
-                          "w-full min-w-0 bg-transparent text-center text-[13px] font-medium tabular-nums focus:outline-none",
+                          "bg-transparent text-center text-[13px] font-medium tabular-nums focus:outline-none",
+                          customGoalDraft ? "min-w-[1ch]" : "w-full min-w-0",
                           isCustomGoal
                             ? "text-[var(--primary-fg)] placeholder:text-[var(--primary-fg)]/60"
                             : "text-[var(--fg)] placeholder:text-[var(--fg-muted)]",
                         )}
                       />
                       {customGoalDraft && (
-                        <span className="shrink-0 text-[12px] opacity-80 select-none">
+                        <span className="text-[13px] font-medium select-none">
                           h
                         </span>
                       )}

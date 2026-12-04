@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "../lib/utils";
+import { DatePicker } from "./DatePicker";
 import { ShredderCard } from "./ShredderCard";
 import { SwipeRow } from "./SwipeRow";
 import {
@@ -1037,12 +1038,7 @@ export const TasksTab = memo(function TasksTab({
                 </div>
 
                 {formSchedule === "date" && (
-                  <input
-                    type="date"
-                    value={formDate}
-                    onChange={(e) => setFormDate(e.target.value)}
-                    className="mt-2 h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[14px] focus:outline-none"
-                  />
+                  <DatePicker value={formDate} onChange={setFormDate} />
                 )}
 
                 {formSchedule === "weekly" && (

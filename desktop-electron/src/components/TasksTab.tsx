@@ -362,7 +362,7 @@ export const TasksTab = memo(function TasksTab({
                 onClick={() => setAddingProject((v) => !v)}
                 title="Add category"
                 aria-label="Add category"
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/30"
+                className="-mr-1.5 flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/30"
               >
                 <FolderPlus className="h-4 w-4 stroke-[1.6]" />
               </motion.button>

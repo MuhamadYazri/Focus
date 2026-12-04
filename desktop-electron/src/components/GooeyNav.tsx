@@ -118,8 +118,8 @@ const THEMES: Record<Palette, Record<string, string>> = {
 
 const PILLS: Record<Palette, { color: string; hover: string; shadow: number }> =
   {
-    dark: { color: "#ffffff", hover: "rgba(255, 255, 255, 0.08)", shadow: 0.25 },
-    light: { color: "#18181b", hover: "rgba(24, 24, 27, 0.06)", shadow: 0.14 },
+    dark: { color: "#f5f5f5", hover: "rgba(255, 255, 255, 0.07)", shadow: 0 },
+    light: { color: "#111111", hover: "rgba(17, 17, 17, 0.06)", shadow: 0 },
   };
 
 const SIZES: Record<Size, Record<string, string>> = {
@@ -239,18 +239,10 @@ void main() {
   float aa = max(fwidth(d), 0.35);
   float body = clamp(0.5 - d / aa, 0.0, 1.0);
 
-  vec2 grad = vec2(dFdx(d), -dFdy(d));
-  vec2 n = length(grad) > 0.0001 ? normalize(grad) : vec2(0.0, 1.0);
-  float rim = (1.0 - smoothstep(0.0, 1.6, -d)) * max(0.0, -n.y) * 0.25;
-  vec3 fill = mix(shape.rgb, vec3(1.0), rim) * (1.0 - 0.05 * max(0.0, n.y) * (1.0 - smoothstep(0.0, 6.0, -d)));
-
-  float lifted = field(p - vec2(0.0, 2.5)).w;
-  float shadow = (1.0 - smoothstep(-2.0, 7.0, lifted)) * uShadow * (1.0 - body);
-
+  vec3 fill = shape.rgb;
   float hover = clamp(0.5 - sdPill(p, uHover) / aa, 0.0, 1.0) * uHoverColor.a;
 
-  vec4 color = vec4(0.0, 0.0, 0.0, shadow);
-  color = vec4(uHoverColor.rgb * hover, hover) + color * (1.0 - hover);
+  vec4 color = vec4(uHoverColor.rgb * hover, hover);
   color = vec4(fill * body, body) + color * (1.0 - body);
   outColor = color;
 }

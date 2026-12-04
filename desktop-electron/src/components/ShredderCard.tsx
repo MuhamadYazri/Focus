@@ -190,6 +190,7 @@ export function ShredderCard({
         raf = requestAnimationFrame(tick);
       } else if (!doneRef.current) {
         doneRef.current = true;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
         onShredComplete();
       }
     };

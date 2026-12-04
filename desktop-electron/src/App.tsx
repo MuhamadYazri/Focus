@@ -543,7 +543,7 @@ export function App() {
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.12, ease: "easeOut" }}
-            className="flex h-full w-full will-change-[opacity,transform]"
+            className="flex h-full w-full"
           >
             <TimerTab
               timer={timer}
@@ -570,7 +570,7 @@ export function App() {
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.12, ease: "easeOut" }}
-            className="flex h-full w-full will-change-[opacity,transform]"
+            className="flex h-full w-full"
           >
             <TasksTab
               tasks={tasks}
@@ -596,7 +596,7 @@ export function App() {
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.12, ease: "easeOut" }}
-            className="flex h-full w-full will-change-[opacity,transform]"
+            className="flex h-full w-full"
           >
             <ReportsTab
               sessions={sessions}
@@ -612,7 +612,7 @@ export function App() {
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.12, ease: "easeOut" }}
-            className="flex h-full w-full will-change-[opacity,transform]"
+            className="flex h-full w-full"
           >
             <SettingsTab
               settings={settings}

@@ -129,7 +129,9 @@ export const SwipeRow: React.FC<SwipeRowProps> = ({
   const commitPoint = () => Math.max(commitAt * w.current, D + A / 2);
   const canCommit = () => fullSwipe && n > 0 && commitPoint() <= w.current;
   const exposed = useTransform(x, (v) => s * v);
-  const surfaceXf = useTransform(x, (v) => `translate3d(${v}px, 0, 0)`);
+  const surfaceXf = useTransform(x, (v) =>
+    Math.abs(v) < 0.25 ? "none" : `translate3d(${Math.round(v)}px, 0, 0)`,
+  );
   const railOpacity = useTransform(exposed, (e: number) =>
     e > 2 ? Math.min(1, e / 24) : 0,
   );
@@ -137,9 +139,8 @@ export const SwipeRow: React.FC<SwipeRowProps> = ({
     [exposed, spread],
     ([e, p]: number[]) => p * Math.max(0, e - A),
   );
-  const blockXf = useTransform(
-    shift,
-    (v) => `translate3d(${s * v}px, 0, 0)`,
+  const blockXf = useTransform(shift, (v) =>
+    Math.abs(v) < 0.25 ? "none" : `translate3d(${Math.round(s * v)}px, 0, 0)`,
   );
 
   const map = (raw: number) => {
@@ -183,7 +184,13 @@ export const SwipeRow: React.FC<SwipeRowProps> = ({
 
   const settle = (target: number, v = 0) => {
     if (reduce) {
-      animate(x, s * target, { duration: 0.16, ease: EASE_OUT });
+      animate(x, s * target, {
+        duration: 0.16,
+        ease: EASE_OUT,
+        onComplete: () => {
+          if (target === 0) x.set(0);
+        },
+      });
       return;
     }
     const flick = Math.abs(v) >= FLICK;
@@ -196,8 +203,17 @@ export const SwipeRow: React.FC<SwipeRowProps> = ({
             duration: 0.36,
             bounce: snapBounce,
             velocity: s * clamp(v, -VMAX, VMAX),
+            onComplete: () => {
+              if (target === 0) x.set(0);
+            },
           }
-        : { ...SPRING_UI, velocity: s * v },
+        : {
+            ...SPRING_UI,
+            velocity: s * v,
+            onComplete: () => {
+              if (target === 0) x.set(0);
+            },
+          },
     );
   };
 
@@ -213,18 +229,14 @@ export const SwipeRow: React.FC<SwipeRowProps> = ({
     settle(0);
   };
 
-  const runAction = (action: SwipeAction, viaFullSwipe: boolean) => {
+  const runAction = (action: SwipeAction) => {
     setOpen(false);
     setSpread(false);
     if (action.dismiss) {
-      if (viaFullSwipe) {
-        onCommit?.(action);
-        action.onSelect?.();
-      } else {
-        settle(0);
-        onCommit?.(action);
-        action.onSelect?.();
-      }
+      x.stop();
+      x.set(0);
+      onCommit?.(action);
+      action.onSelect?.();
       return;
     }
     settle(0);
@@ -289,7 +301,7 @@ export const SwipeRow: React.FC<SwipeRowProps> = ({
       const ex = s * x.get();
       const v = velocityOf(g.hist);
       if (canCommit() && primary && ex >= commitPoint()) {
-        runAction(primary, true);
+        runAction(primary);
         return;
       }
       setSpread(false);
@@ -307,7 +319,7 @@ export const SwipeRow: React.FC<SwipeRowProps> = ({
       style={style}
     >
       {/* Revealed Action Drawer */}
-      {n > 0 && (
+      {n > 0 && !disabled && (
         <motion.div
           style={{ opacity: railOpacity }}
           className="absolute inset-0 flex items-stretch justify-end bg-[var(--surface-elevated)]"
@@ -318,7 +330,7 @@ export const SwipeRow: React.FC<SwipeRowProps> = ({
               <motion.button
                 key={action.id}
                 type="button"
-                onClick={() => runAction(action, false)}
+                onClick={() => runAction(action)}
                 style={{
                   width: A,
                   backgroundColor: action.color ?? "#ef4444",
@@ -338,7 +350,7 @@ export const SwipeRow: React.FC<SwipeRowProps> = ({
       <motion.div
         onPointerDown={onPointerDown}
         style={{ transform: surfaceXf, touchAction: "pan-y" }}
-        className="relative z-10 will-change-transform"
+        className="relative z-10"
       >
         {children}
       </motion.div>

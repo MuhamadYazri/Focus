@@ -117,13 +117,16 @@ export const TasksTab = memo(function TasksTab({
   };
 
   const finishShredTask = async (id: string) => {
-    setShreddingIds((prev) => {
-      if (!prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
-    await onDeleteTask(id);
+    try {
+      await onDeleteTask(id);
+    } finally {
+      setShreddingIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
   };
 
   const [confirmDelete, setConfirmDelete] = useState<
@@ -784,16 +787,16 @@ export const TasksTab = memo(function TasksTab({
                           </span>
                         </div>
 
-                        {/* Row Actions */}
-                        <div className="flex shrink-0 items-center gap-2">
-                          <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                        {/* Row Actions (Edit/Trash smoothly extend open on hover; zero dead gap at rest) */}
+                        <div className="flex shrink-0 items-center">
+                          <div className="flex max-w-0 scale-90 items-center gap-1 overflow-hidden opacity-0 transition-[max-width,opacity,transform,margin] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:mr-2 group-hover:max-w-[72px] group-hover:scale-100 group-hover:opacity-100 group-focus-within:mr-2 group-focus-within:max-w-[72px] group-focus-within:scale-100 group-focus-within:opacity-100">
                             <motion.button
                               type="button"
                               whileTap={{ scale: 0.92 }}
                               onClick={() => openEditModal(task)}
                               title="Edit task"
                               aria-label={`Edit ${task.title}`}
-                              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--fg)]"
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--fg)]"
                             >
                               <Pencil className="h-3.5 w-3.5 stroke-[1.75]" />
                             </motion.button>
@@ -803,7 +806,7 @@ export const TasksTab = memo(function TasksTab({
                               onClick={() => startShredTask(task.id)}
                               title="Shred task"
                               aria-label={`Delete ${task.title}`}
-                              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg)] hover:text-[#ef4444]"
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg)] hover:text-[#ef4444]"
                             >
                               <Trash2 className="h-3.5 w-3.5 stroke-[1.75]" />
                             </motion.button>

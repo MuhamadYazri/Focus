@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { AppToaster, appToast as toast } from "./components/AppToaster";
+import { CommandPalette } from "./components/CommandPalette";
 import { GooeyNav, type GooeyNavItem } from "./components/GooeyNav";
 import { SettingsTab } from "./components/SettingsTab";
 import { TasksTab } from "./components/TasksTab";
@@ -113,6 +114,7 @@ export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [isDark, setIsDark] = useState(true);
   const [miniVisible, setMiniVisible] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [timer, setTimer] = useState<TimerSnapshot>({
     mode: "work",
     timeLeft: 25 * 60,
@@ -273,6 +275,11 @@ export function App() {
         tag === "SELECT" ||
         (e.target as HTMLElement | null)?.isContentEditable;
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "m") {
         e.preventDefault();
         handleToggleMini();
@@ -463,6 +470,23 @@ export function App() {
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]">
       <AppToaster />
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        tasks={tasks}
+        projects={projects}
+        isRunning={timer.isRunning}
+        isDark={isDark}
+        strictMode={settings.strictMode}
+        onNavigate={setActiveTab}
+        onStartTask={handleStartTask}
+        onTogglePlay={handleTogglePlay}
+        onRestart={handleRestart}
+        onSkip={handleSkip}
+        onToggleMini={handleToggleMini}
+        onToggleStrict={handleToggleStrictMode}
+        onToggleTheme={handleToggleTheme}
+      />
 
       <div className="flex h-full min-h-0 w-full flex-col">
         {/* Frameless Custom Titlebar + Top Navigation Bar */}

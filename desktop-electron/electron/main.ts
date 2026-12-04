@@ -5,9 +5,14 @@ import {
   app,
   BrowserWindow,
   dialog,
+  globalShortcut,
   ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
   screen,
   shell,
+  Tray,
   type Rectangle,
 } from "electron";
 import type {
@@ -38,7 +43,14 @@ const MINI_WIN_H = 80;
 
 let mainWin: BrowserWindow | null = null;
 let miniWin: BrowserWindow | null = null;
+let tray: Tray | null = null;
 let lastMiniPos: { x: number; y: number } | null = null;
+let lastTrayRunning: boolean | null = null;
+let lastTrayMode: TimerModeKey | null = null;
+
+function resolveIconPath(): string {
+  return path.join(__dirname, "../assets/icon.png");
+}
 
 const storage = new FocusStorage();
 const syncManager = new FocusSyncManager(storage, () => {
@@ -46,10 +58,28 @@ const syncManager = new FocusSyncManager(storage, () => {
 });
 const timerEngine = new FocusTimerEngine(
   storage,
-  (snap) => broadcast("timer-state", snap),
+  (snap) => {
+    broadcast("timer-state", snap);
+    if (snap.isRunning !== lastTrayRunning || snap.mode !== lastTrayMode) {
+      lastTrayRunning = snap.isRunning;
+      lastTrayMode = snap.mode;
+      updateTrayMenu();
+    }
+  },
   (evt) => {
     broadcast("session-finished", evt);
     broadcast("data-changed", undefined);
+    if (
+      Notification.isSupported() &&
+      (!mainWin || mainWin.isDestroyed() || !mainWin.isVisible() || !mainWin.isFocused())
+    ) {
+      const iconPath = resolveIconPath();
+      new Notification({
+        title: evt.title,
+        body: evt.message,
+        icon: fs.existsSync(iconPath) ? iconPath : undefined,
+      }).show();
+    }
   },
   () => {
     syncManager.markDirtyAndSchedule(false);
@@ -538,13 +568,139 @@ function registerIpc(): void {
         mainWin.show();
         mainWin.focus();
         miniWin.hide();
+        updateTrayMenu();
         return args.visible;
       }
 
       broadcast("mini-visibility-changed", args.visible);
+      updateTrayMenu();
       return args.visible;
     },
   );
+}
+
+function toggleMiniFromSystem(): void {
+  if (!mainWin || mainWin.isDestroyed() || !miniWin || miniWin.isDestroyed()) {
+    return;
+  }
+  const currentlyMini = miniWin.isVisible();
+  if (!currentlyMini) {
+    const mainBounds = mainWin.getBounds();
+    const display = screen.getDisplayMatching(mainBounds);
+    const wa = display.workArea;
+    const targetMini =
+      lastMiniPos &&
+      pointInRect(
+        display.bounds,
+        lastMiniPos.x + MINI_WIN_W / 2,
+        lastMiniPos.y + MINI_WIN_H / 2,
+      )
+        ? lastMiniPos
+        : {
+            x: Math.round(wa.x + (wa.width - MINI_WIN_W) / 2),
+            y: Math.round(wa.y + 16),
+          };
+    miniWin.webContents.send("timer-state", timerEngine.snapshot());
+    miniWin.setAlwaysOnTop(true, "floating");
+    miniWin.setBounds({
+      x: targetMini.x,
+      y: targetMini.y,
+      width: MINI_WIN_W,
+      height: MINI_WIN_H,
+    });
+    miniWin.showInactive();
+    mainWin.hide();
+    broadcast("mini-visibility-changed", true);
+  } else {
+    const miniBounds = miniWin.getBounds();
+    lastMiniPos = { x: miniBounds.x, y: miniBounds.y };
+    const targetDisplay = screen.getDisplayNearestPoint({
+      x: Math.round(miniBounds.x + MINI_WIN_W / 2),
+      y: Math.round(miniBounds.y + MINI_WIN_H / 2),
+    });
+    const wa = targetDisplay.workArea;
+    mainWin.webContents.send("timer-state", timerEngine.snapshot());
+    broadcast("mini-visibility-changed", false);
+    if (mainWin.isMinimized()) mainWin.restore();
+    mainWin.setBounds(wa);
+    mainWin.show();
+    mainWin.focus();
+    miniWin.hide();
+  }
+  updateTrayMenu();
+}
+
+function updateTrayMenu(): void {
+  if (!tray || tray.isDestroyed()) return;
+  const snap = timerEngine.snapshot();
+  const modeLabel =
+    snap.mode === "short_break"
+      ? "Short Break"
+      : snap.mode === "long_break"
+        ? "Long Break"
+        : "Focus";
+  const isMini = Boolean(miniWin && !miniWin.isDestroyed() && miniWin.isVisible());
+
+  const menu = Menu.buildFromTemplate([
+    {
+      label: `${modeLabel} · ${snap.isRunning ? "Running" : "Paused"}`,
+      enabled: false,
+    },
+    { type: "separator" },
+    {
+      label: snap.isRunning ? "Pause" : "Start Focus",
+      click: () => {
+        timerEngine.togglePlay();
+      },
+    },
+    {
+      label: isMini ? "Expand to Full Window" : "Mini Island (Ctrl+Shift+M)",
+      click: () => toggleMiniFromSystem(),
+    },
+    {
+      label: "Show Focus",
+      click: () => {
+        if (isMini) {
+          toggleMiniFromSystem();
+        } else if (mainWin && !mainWin.isDestroyed()) {
+          if (mainWin.isMinimized()) mainWin.restore();
+          mainWin.show();
+          mainWin.focus();
+        }
+      },
+    },
+    { type: "separator" },
+    {
+      label: "Quit Focus",
+      click: () => app.quit(),
+    },
+  ]);
+
+  tray.setToolTip(`Focus · ${modeLabel} (${snap.isRunning ? "Running" : "Paused"})`);
+  tray.setContextMenu(menu);
+}
+
+function createTray(): void {
+  const iconPath = resolveIconPath();
+  if (!fs.existsSync(iconPath)) return;
+  const img = nativeImage
+    .createFromPath(iconPath)
+    .resize({ width: 22, height: 22 });
+  tray = new Tray(img);
+  tray.on("click", () => {
+    if (mainWin && !mainWin.isDestroyed()) {
+      if (miniWin && !miniWin.isDestroyed() && miniWin.isVisible()) {
+        toggleMiniFromSystem();
+      } else if (mainWin.isVisible() && mainWin.isFocused()) {
+        mainWin.minimize();
+      } else {
+        if (mainWin.isMinimized()) mainWin.restore();
+        mainWin.show();
+        mainWin.focus();
+      }
+    }
+  });
+  updateTrayMenu();
 }
 
 app.whenReady().then(() => {
@@ -552,6 +708,23 @@ app.whenReady().then(() => {
   syncManager.startLanServer();
   syncManager.restartSse();
   createWindows();
+  createTray();
+
+  try {
+    globalShortcut.register("CommandOrControl+Shift+M", () => {
+      toggleMiniFromSystem();
+    });
+  } catch {
+    // Ignore if desktop environment already bound Ctrl+Shift+M
+  }
+});
+
+app.on("will-quit", () => {
+  globalShortcut.unregisterAll();
+  if (tray && !tray.isDestroyed()) {
+    tray.destroy();
+    tray = null;
+  }
 });
 
 app.on("before-quit", () => {

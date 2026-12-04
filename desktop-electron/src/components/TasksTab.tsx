@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Clock,
   FolderPlus,
+  Pause,
   Pencil,
   Play,
   Plus,
@@ -39,12 +40,14 @@ interface TasksTabProps {
   tasks: TaskItem[];
   projects: ProjectItem[];
   activeTaskId?: string | null;
+  isTimerRunning?: boolean;
   onCreateTask: (input: TaskInput) => Promise<void>;
   onUpdateTask: (id: string, input: TaskInput) => Promise<void>;
   onToggleCompleted: (id: string) => Promise<void>;
   onToggleSubtask: (taskId: string, subtaskId: string) => Promise<void>;
   onDeleteTask: (id: string) => Promise<void>;
   onStartTask: (id: string) => Promise<void>;
+  onTogglePlay: () => Promise<void>;
   onCreateProject: (name: string, color: string) => Promise<void>;
   onDeleteProject: (id: string) => Promise<void>;
 }
@@ -60,12 +63,14 @@ export const TasksTab = memo(function TasksTab({
   tasks,
   projects,
   activeTaskId,
+  isTimerRunning = false,
   onCreateTask,
   onUpdateTask,
   onToggleCompleted,
   onToggleSubtask,
   onDeleteTask,
   onStartTask,
+  onTogglePlay,
   onCreateProject,
   onDeleteProject,
 }: TasksTabProps) {
@@ -726,17 +731,17 @@ export const TasksTab = memo(function TasksTab({
                         </div>
 
                         {/* Row Actions */}
-                        <div className="flex items-center gap-1.5">
-                          <div className="flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                        <div className="flex shrink-0 items-center gap-2">
+                          <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                             <motion.button
                               type="button"
                               whileTap={{ scale: 0.92 }}
                               onClick={() => openEditModal(task)}
                               title="Edit task"
                               aria-label={`Edit ${task.title}`}
-                              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--fg)]"
                             >
-                              <Pencil className="h-4 w-4 stroke-[1.6]" />
+                              <Pencil className="h-3.5 w-3.5 stroke-[1.75]" />
                             </motion.button>
                             <motion.button
                               type="button"
@@ -750,18 +755,30 @@ export const TasksTab = memo(function TasksTab({
                               }
                               title="Delete task"
                               aria-label={`Delete ${task.title}`}
-                              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[var(--fg-muted)] hover:text-[#ef4444]"
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg)] hover:text-[#ef4444]"
                             >
-                              <Trash2 className="h-4 w-4 stroke-[1.6]" />
+                              <Trash2 className="h-3.5 w-3.5 stroke-[1.75]" />
                             </motion.button>
                           </div>
                           {!task.completed && (
                             <motion.button
                               type="button"
                               whileTap={{ scale: 0.92 }}
-                              onClick={() => onStartTask(task.id)}
-                              title="Start Focus on this task"
-                              aria-label={`Start Focus on ${task.title}`}
+                              onClick={() =>
+                                isActive ? onTogglePlay() : onStartTask(task.id)
+                              }
+                              title={
+                                isActive && isTimerRunning
+                                  ? "Pause Focus"
+                                  : isActive
+                                    ? "Resume Focus"
+                                    : "Start Focus on this task"
+                              }
+                              aria-label={
+                                isActive && isTimerRunning
+                                  ? `Pause Focus on ${task.title}`
+                                  : `Start Focus on ${task.title}`
+                              }
                               className={cn(
                                 "flex h-8 w-8 items-center justify-center rounded-lg transition-[background-color,color,opacity]",
                                 isActive
@@ -769,7 +786,11 @@ export const TasksTab = memo(function TasksTab({
                                   : "bg-[var(--surface-elevated)] text-[var(--fg)] opacity-75 hover:bg-[var(--primary)] hover:text-[var(--primary-fg)] group-hover:bg-[var(--primary)] group-hover:text-[var(--primary-fg)] group-hover:opacity-100",
                               )}
                             >
-                              <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                              {isActive && isTimerRunning ? (
+                                <Pause className="h-3.5 w-3.5 fill-current" />
+                              ) : (
+                                <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                              )}
                             </motion.button>
                           )}
                         </div>

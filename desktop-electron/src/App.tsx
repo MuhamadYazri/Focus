@@ -560,12 +560,14 @@ export function App() {
               tasks={tasks}
               projects={projects}
               activeTaskId={timer.activeTaskId}
+              isTimerRunning={timer.isRunning}
               onCreateTask={handleCreateTask}
               onUpdateTask={handleUpdateTask}
               onToggleCompleted={handleToggleCompleted}
               onToggleSubtask={handleToggleSubtask}
               onDeleteTask={handleDeleteTask}
               onStartTask={handleStartTask}
+              onTogglePlay={handleTogglePlay}
               onCreateProject={handleCreateProject}
               onDeleteProject={handleDeleteProject}
             />

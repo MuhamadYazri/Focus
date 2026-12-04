@@ -18,6 +18,8 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "../lib/utils";
+import { ShredderCard } from "./ShredderCard";
+import { SwipeRow } from "./SwipeRow";
 import {
   CATEGORY_COLORS,
   WEEKDAY_LABELS,
@@ -100,6 +102,29 @@ export const TasksTab = memo(function TasksTab({
   const [formDuration, setFormDuration] = useState<string>("");
   const [formSubtasks, setFormSubtasks] = useState<SubtaskItem[]>([]);
   const [newSubtaskText, setNewSubtaskText] = useState("");
+
+  const [shreddingIds, setShreddingIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+
+  const startShredTask = (id: string) => {
+    setShreddingIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  };
+
+  const finishShredTask = async (id: string) => {
+    setShreddingIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    await onDeleteTask(id);
+  };
 
   const [confirmDelete, setConfirmDelete] = useState<
     | { kind: "task"; id: string; label: string }
@@ -637,14 +662,40 @@ export const TasksTab = memo(function TasksTab({
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0 }}
                       transition={{ duration: 0.12 }}
-                      className={cn(
-                        "group rounded-2xl border bg-[var(--surface)] px-4 py-3 transition-colors hover:bg-[var(--surface-elevated)]/60",
-                        isActive
-                          ? "border-[var(--fg)]/40"
-                          : "border-[var(--border)]",
-                      )}
                     >
-                      <div className="flex items-center gap-3.5">
+                      <ShredderCard
+                        shredding={shreddingIds.has(task.id)}
+                        onShredComplete={() => void finishShredTask(task.id)}
+                      >
+                        <SwipeRow
+                          disabled={shreddingIds.has(task.id)}
+                          actions={[
+                            {
+                              id: "delete",
+                              label: "Shred",
+                              color: "#ef4444",
+                              dismiss: true,
+                              icon: <Trash2 className="h-4 w-4 stroke-[1.8]" />,
+                              onSelect: () => startShredTask(task.id),
+                            },
+                            {
+                              id: "edit",
+                              label: "Edit",
+                              color: "#3f3f46",
+                              icon: <Pencil className="h-4 w-4 stroke-[1.8]" />,
+                              onSelect: () => openEditModal(task),
+                            },
+                          ]}
+                        >
+                          <div
+                            className={cn(
+                              "group rounded-2xl border bg-[var(--surface)] px-4 py-3 transition-colors hover:bg-[var(--surface-elevated)]/60",
+                              isActive
+                                ? "border-[var(--fg)]/40"
+                                : "border-[var(--border)]",
+                            )}
+                          >
+                            <div className="flex items-center gap-3.5">
                         {/* Tactile Checkbox */}
                         <motion.button
                           type="button"
@@ -749,14 +800,8 @@ export const TasksTab = memo(function TasksTab({
                             <motion.button
                               type="button"
                               whileTap={{ scale: 0.92 }}
-                              onClick={() =>
-                                setConfirmDelete({
-                                  kind: "task",
-                                  id: task.id,
-                                  label: task.title,
-                                })
-                              }
-                              title="Delete task"
+                              onClick={() => startShredTask(task.id)}
+                              title="Shred task"
                               aria-label={`Delete ${task.title}`}
                               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg)] hover:text-[#ef4444]"
                             >
@@ -834,6 +879,9 @@ export const TasksTab = memo(function TasksTab({
                           ))}
                         </div>
                       )}
+                          </div>
+                        </SwipeRow>
+                      </ShredderCard>
                     </motion.div>
                   );
                 })}

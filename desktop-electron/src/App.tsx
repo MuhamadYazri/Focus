@@ -11,7 +11,7 @@ import {
   Timer,
   X,
 } from "lucide-react";
-import { Toaster, toast } from "sonner";
+import { AppToaster, appToast as toast } from "./components/AppToaster";
 import { GooeyNav, type GooeyNavItem } from "./components/GooeyNav";
 import { ReportsTab } from "./components/ReportsTab";
 import { SettingsTab } from "./components/SettingsTab";
@@ -361,10 +361,23 @@ export function App() {
     [applyBootstrap],
   );
 
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
+
   const handleToggleCompleted = useCallback(
     async (id: string) => {
       if (!isTauriRuntime()) return;
+      const snap = tasksRef.current.find((t) => t.id === id);
       applyBootstrap(await toggleTaskCompleted(id));
+      if (snap) {
+        toast.success(snap.completed ? "Task reopened" : "Task completed", {
+          description: snap.title,
+          actionLabel: "Undo",
+          onAction: async () => {
+            applyBootstrap(await toggleTaskCompleted(id));
+          },
+        });
+      }
     },
     [applyBootstrap],
   );
@@ -372,8 +385,30 @@ export function App() {
   const handleDeleteTask = useCallback(
     async (id: string) => {
       if (!isTauriRuntime()) return;
+      const snap = tasksRef.current.find((t) => t.id === id);
       applyBootstrap(await deleteTask(id));
-      toast.success("Task deleted");
+      if (snap) {
+        const restoreInput: TaskInput = {
+          title: snap.title,
+          projectId: snap.projectId ?? null,
+          scheduleType: snap.scheduleType,
+          scheduledDate: snap.scheduledDate ?? null,
+          weeklyDaysCsv: snap.weeklyDaysCsv ?? "",
+          priority: snap.priority,
+          estimatedPomos: snap.estimatedPomos,
+          durationMinutes: snap.durationMinutes ?? null,
+          subtasksJson: snap.subtasksJson,
+        };
+        toast.info("Task shredded", {
+          description: snap.title,
+          actionLabel: "Undo",
+          onAction: async () => {
+            applyBootstrap(await createTask(restoreInput));
+          },
+        });
+      } else {
+        toast.info("Task deleted");
+      }
     },
     [applyBootstrap],
   );
@@ -397,7 +432,7 @@ export function App() {
     async (id: string) => {
       if (!isTauriRuntime()) return;
       applyBootstrap(await deleteProject(id));
-      toast.success("Category removed");
+      toast.info("Category removed");
     },
     [applyBootstrap],
   );
@@ -421,11 +456,7 @@ export function App() {
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]">
-      <Toaster
-        position="bottom-right"
-        theme={isDark ? "dark" : "light"}
-        richColors={false}
-      />
+      <AppToaster />
 
       <div className="flex h-full min-h-0 w-full flex-col">
         {/* Frameless Custom Titlebar + Top Navigation Bar */}

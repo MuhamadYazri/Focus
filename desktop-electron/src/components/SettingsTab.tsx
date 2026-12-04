@@ -19,7 +19,7 @@ import {
   Wifi,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
+import { appToast as toast } from "./AppToaster";
 import {
   checkForUpdates,
   cloudSyncNow,

@@ -394,19 +394,21 @@ export const TasksTab = memo(function TasksTab({
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0 }}
                     transition={{ duration: 0.12 }}
+                    onClick={() => setSelectedProjectId(selected ? null : p.id)}
                     className={cn(
-                      "group flex h-9 items-center justify-between rounded-xl px-3 text-[14px] transition-colors",
+                      "group flex h-9 cursor-pointer items-center justify-between rounded-xl px-3 text-[14px] transition-colors",
                       selected
                         ? "bg-[var(--surface-elevated)] font-medium text-[var(--fg)]"
-                        : "text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]",
+                        : "text-[var(--fg-muted)] hover:bg-[var(--surface-elevated)]/60 hover:text-[var(--fg)]",
                     )}
                   >
                     <button
                       type="button"
-                      onClick={() =>
-                        setSelectedProjectId(selected ? null : p.id)
-                      }
-                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left focus-visible:outline-none"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedProjectId(selected ? null : p.id);
+                      }}
+                      className="flex h-full min-w-0 flex-1 items-center gap-2.5 text-left focus-visible:outline-none"
                     >
                       <span
                         className="h-2.5 w-2.5 shrink-0 rounded-full"
@@ -414,22 +416,23 @@ export const TasksTab = memo(function TasksTab({
                       />
                       <span className="truncate">{p.name}</span>
                     </button>
-                    <div className="flex items-center gap-1">
+                    <div className="flex shrink-0 items-center">
                       <span className="tabular-nums text-[12px] opacity-65 group-hover:hidden group-focus-within:hidden">
                         {projectCounts.get(p.id) ?? 0}
                       </span>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setConfirmDelete({
                             kind: "project",
                             id: p.id,
                             label: p.name,
-                          })
-                        }
+                          });
+                        }}
                         title="Delete category"
                         aria-label={`Delete category ${p.name}`}
-                        className="hidden h-6 w-6 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg)] hover:text-[#ef4444] group-hover:flex group-focus-within:flex focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ef4444]/40"
+                        className="-mr-1 hidden h-6 w-6 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg)] hover:text-[#ef4444] group-hover:flex group-focus-within:flex focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ef4444]/40"
                       >
                         <Trash2 className="h-3.5 w-3.5 stroke-[1.6]" />
                       </button>

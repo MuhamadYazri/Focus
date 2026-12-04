@@ -124,6 +124,22 @@ function StepperRow({
   step?: number;
   onChange: (next: number) => void;
 }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = () => {
+    const parsed = parseInt(draft.trim(), 10);
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.max(min, Math.min(max, parsed));
+    setDraft(String(clamped));
+    if (clamped !== value) onChange(clamped);
+  };
+
   const atMin = value <= min;
   const atMax = value >= max;
   return (
@@ -142,20 +158,40 @@ function StepperRow({
           disabled={atMin}
           aria-label={`Decrease ${label}`}
           onClick={() => onChange(Math.max(min, value - step))}
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-[15px] text-[var(--fg)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/25 disabled:cursor-not-allowed disabled:opacity-30"
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[15px] text-[var(--fg)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/25 disabled:cursor-not-allowed disabled:opacity-30"
         >
           −
         </button>
-        <span className="min-w-14 text-center text-[14px] font-medium tabular-nums">
-          {value}
-          {unit}
-        </span>
+        <label className="flex h-7 min-w-16 cursor-text items-center justify-center gap-0.5 rounded-md px-1.5 transition-colors focus-within:bg-[var(--surface-elevated)]">
+          <input
+            type="text"
+            inputMode="numeric"
+            aria-label={`${label} custom value`}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value.replace(/[^\d]/g, ""))}
+            onFocus={(e) => e.currentTarget.select()}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                commit();
+                e.currentTarget.blur();
+              } else if (e.key === "Escape") {
+                setDraft(String(value));
+                e.currentTarget.blur();
+              }
+            }}
+            className="w-9 bg-transparent text-right text-[14px] font-medium tabular-nums text-[var(--fg)] focus:outline-none"
+          />
+          <span className="text-[13px] font-medium text-[var(--fg-muted)] select-none">
+            {unit}
+          </span>
+        </label>
         <button
           type="button"
           disabled={atMax}
           aria-label={`Increase ${label}`}
           onClick={() => onChange(Math.min(max, value + step))}
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-[15px] text-[var(--fg)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/25 disabled:cursor-not-allowed disabled:opacity-30"
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[15px] text-[var(--fg)] transition-colors hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/25 disabled:cursor-not-allowed disabled:opacity-30"
         >
           +
         </button>
@@ -175,6 +211,31 @@ export const SettingsTab = memo(function SettingsTab({
   onApplyBootstrap,
 }: SettingsTabProps) {
   const [section, setSection] = useState<SettingsSection>("timer");
+  const isCustomGoal = !GOAL_PRESETS.includes(settings.dailyGoalHours);
+  const [customGoalDraft, setCustomGoalDraft] = useState(
+    isCustomGoal ? String(settings.dailyGoalHours) : "",
+  );
+
+  useEffect(() => {
+    setCustomGoalDraft(
+      !GOAL_PRESETS.includes(settings.dailyGoalHours)
+        ? String(settings.dailyGoalHours)
+        : "",
+    );
+  }, [settings.dailyGoalHours]);
+
+  const commitCustomGoal = () => {
+    const parsed = parseInt(customGoalDraft.trim(), 10);
+    if (!Number.isFinite(parsed)) {
+      setCustomGoalDraft(isCustomGoal ? String(settings.dailyGoalHours) : "");
+      return;
+    }
+    const clamped = Math.max(1, Math.min(16, parsed));
+    setCustomGoalDraft(!GOAL_PRESETS.includes(clamped) ? String(clamped) : "");
+    if (clamped !== settings.dailyGoalHours) {
+      void patchSettings({ dailyGoalHours: clamped });
+    }
+  };
 
   // Cloud Sync draft state synced with external syncState updates
   const [cloudUrl, setCloudUrl] = useState(syncState.cloudServerUrl ?? "");
@@ -452,15 +513,20 @@ export const SettingsTab = memo(function SettingsTab({
                 </div>
 
                 <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-                  <div className="mb-2 text-[15px] font-medium">Intervals</div>
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[15px] font-medium">Intervals</span>
+                    <span className="text-[12px] text-[var(--fg-muted)]">
+                      Click any number to type a custom value
+                    </span>
+                  </div>
                   <div className="divide-y divide-[var(--border)]">
                     <StepperRow
                       label="Focus duration"
                       description="Default length of each focused work session"
                       value={settings.workDuration}
                       unit="m"
-                      min={5}
-                      max={120}
+                      min={1}
+                      max={180}
                       step={5}
                       onChange={(v) => patchSettings({ workDuration: v })}
                     />
@@ -470,7 +536,7 @@ export const SettingsTab = memo(function SettingsTab({
                       value={settings.shortBreakDuration}
                       unit="m"
                       min={1}
-                      max={30}
+                      max={60}
                       onChange={(v) => patchSettings({ shortBreakDuration: v })}
                     />
                     <StepperRow
@@ -478,8 +544,8 @@ export const SettingsTab = memo(function SettingsTab({
                       description="Extended recharge after completing a full cycle"
                       value={settings.longBreakDuration}
                       unit="m"
-                      min={5}
-                      max={60}
+                      min={1}
+                      max={90}
                       step={5}
                       onChange={(v) => patchSettings({ longBreakDuration: v })}
                     />
@@ -488,8 +554,8 @@ export const SettingsTab = memo(function SettingsTab({
                       description="Number of focus sessions before a long break"
                       value={settings.longBreakInterval}
                       unit="x"
-                      min={2}
-                      max={8}
+                      min={1}
+                      max={12}
                       onChange={(v) => patchSettings({ longBreakInterval: v })}
                     />
                   </div>
@@ -504,14 +570,14 @@ export const SettingsTab = memo(function SettingsTab({
                       {settings.dailyGoalHours}h per day
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-5 gap-2">
                     {GOAL_PRESETS.map((h) => (
                       <motion.button
                         key={h}
                         whileTap={{ scale: 0.96 }}
                         onClick={() => patchSettings({ dailyGoalHours: h })}
                         className={cn(
-                          "h-9 rounded-[10px] border text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20",
+                          "h-9 cursor-pointer rounded-[10px] border text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20",
                           settings.dailyGoalHours === h
                             ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)]"
                             : "border-[var(--border)] bg-[var(--bg)] text-[var(--fg-muted)] hover:text-[var(--fg)]",
@@ -520,6 +586,53 @@ export const SettingsTab = memo(function SettingsTab({
                         {h}h
                       </motion.button>
                     ))}
+                    <label
+                      className={cn(
+                        "flex h-9 cursor-text items-center justify-center gap-0.5 rounded-[10px] border px-2 text-[13px] font-medium transition-colors focus-within:ring-2 focus-within:ring-[var(--fg)]/25",
+                        isCustomGoal
+                          ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)]"
+                          : "border-[var(--border)] bg-[var(--bg)] text-[var(--fg-muted)] hover:text-[var(--fg)]",
+                      )}
+                    >
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        aria-label="Custom daily focus goal in hours"
+                        placeholder="Custom"
+                        value={customGoalDraft}
+                        onChange={(e) =>
+                          setCustomGoalDraft(
+                            e.target.value.replace(/[^\d]/g, ""),
+                          )
+                        }
+                        onFocus={(e) => e.currentTarget.select()}
+                        onBlur={commitCustomGoal}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            commitCustomGoal();
+                            e.currentTarget.blur();
+                          } else if (e.key === "Escape") {
+                            setCustomGoalDraft(
+                              isCustomGoal
+                                ? String(settings.dailyGoalHours)
+                                : "",
+                            );
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        className={cn(
+                          "w-full min-w-0 bg-transparent text-center text-[13px] font-medium tabular-nums focus:outline-none",
+                          isCustomGoal
+                            ? "text-[var(--primary-fg)] placeholder:text-[var(--primary-fg)]/60"
+                            : "text-[var(--fg)] placeholder:text-[var(--fg-muted)]",
+                        )}
+                      />
+                      {customGoalDraft && (
+                        <span className="shrink-0 text-[12px] opacity-80 select-none">
+                          h
+                        </span>
+                      )}
+                    </label>
                   </div>
                 </div>
 

@@ -2,6 +2,13 @@
   "name": "focus-desktop-electron",
   "private": true,
   "version": "1.0.2",
+  "description": "Minimalist Pomodoro & Task Studio",
+  "homepage": "https://github.com/MuhamadYazri/Focus",
+  "desktopName": "focus.desktop",
+  "author": {
+    "name": "Muhamad Yazri",
+    "email": "yazri@focus.local"
+  },
   "main": "dist-electron/main.cjs",
   "type": "module",
   "scripts": {
@@ -33,9 +40,11 @@
       "category": "Utility",
       "icon": "assets/icon.png",
       "desktop": {
-        "Name": "Focus",
-        "Comment": "Minimalist Pomodoro & Task Studio",
-        "Categories": "Utility;Office;"
+        "entry": {
+          "Name": "Focus",
+          "Comment": "Minimalist Pomodoro & Task Studio",
+          "Categories": "Utility;Office;"
+        }
       }
     }
   },

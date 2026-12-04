@@ -141,6 +141,7 @@ interface BarBucket {
 export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
   const [period, setPeriod] = useState<ReportPeriod>("weekly");
   const [offset, setOffset] = useState(0);
+  const [showAllRecent, setShowAllRecent] = useState(false);
   const [isWide, setIsWide] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth >= 980 : true,
   );
@@ -676,17 +677,17 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                           <stop
                             offset="0%"
                             stopColor="var(--fg)"
-                            stopOpacity={0.82}
+                            stopOpacity={0.92}
                           />
                           <stop
-                            offset="55%"
+                            offset="65%"
                             stopColor="var(--fg)"
-                            stopOpacity={0.42}
+                            stopOpacity={0.68}
                           />
                           <stop
                             offset="100%"
                             stopColor="var(--fg)"
-                            stopOpacity={0.14}
+                            stopOpacity={0.38}
                           />
                         </linearGradient>
                       </defs>
@@ -763,6 +764,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                       />
                       <Bar
                         dataKey="total"
+                        maxBarSize={36}
                         isAnimationActive={false}
                         shape={<GradientBarShape />}
                         className={canDrillBar ? "cursor-pointer" : undefined}
@@ -780,7 +782,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
 
             {/* ReUI c-chart-25 Radial Categories Chart */}
             <div className="flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 lg:col-span-5">
-              <div className="mb-1">
+              <div className="mb-2">
                 <div className="text-[15px] font-medium">Category share</div>
                 <p className="mt-0.5 text-[13px] text-[var(--fg-muted)]">
                   Top categories by focus share
@@ -792,13 +794,13 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                   No category data in this period
                 </div>
               ) : (
-                <div className="flex flex-1 flex-col items-center justify-between">
-                  <div className="h-48 w-full">
+                <div className="flex flex-1 flex-col items-center justify-between gap-4 sm:flex-row">
+                  <div className="relative h-52 w-52 shrink-0">
                     <ResponsiveContainer width="100%" height="100%">
                       <RadialBarChart
                         data={report.radialData}
-                        innerRadius="28%"
-                        outerRadius="96%"
+                        innerRadius="42%"
+                        outerRadius="98%"
                         barSize={12}
                         startAngle={90}
                         endAngle={-270}
@@ -816,7 +818,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                               <stop
                                 offset="0%"
                                 stopColor={cat.color}
-                                stopOpacity={0.55}
+                                stopOpacity={0.65}
                               />
                               <stop
                                 offset="100%"
@@ -866,25 +868,41 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                         />
                       </RadialBarChart>
                     </ResponsiveContainer>
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                      <span className="tabular-nums text-[16px] font-semibold tracking-tight text-[var(--fg)]">
+                        {formatHoursMinutes(report.totalMins)}
+                      </span>
+                      <span className="text-[11px] text-[var(--fg-muted)]">
+                        {report.categories.length}{" "}
+                        {report.categories.length === 1
+                          ? "category"
+                          : "categories"}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="mt-2 grid w-full grid-cols-2 gap-x-4 gap-y-1.5 border-t border-[var(--border)]/70 pt-3">
+                  <div className="flex w-full min-w-0 flex-1 flex-col gap-2">
                     {report.categories.slice(0, 6).map((cat) => (
                       <div
                         key={cat.key}
-                        className="flex items-center justify-between gap-2 text-[12px]"
+                        className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-[13px] transition-colors hover:bg-[var(--bg)]"
                       >
-                        <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="flex min-w-0 items-center gap-2">
                           <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
                             style={{ backgroundColor: cat.color }}
                           />
-                          <span className="truncate text-[var(--fg)]">
+                          <span className="truncate font-medium text-[var(--fg)]">
                             {cat.name}
                           </span>
                         </span>
-                        <span className="shrink-0 tabular-nums text-[var(--fg-muted)]">
-                          {formatHoursMinutes(cat.mins)} · {cat.pct}%
+                        <span className="flex shrink-0 items-center gap-2 tabular-nums">
+                          <span className="text-[12px] text-[var(--fg-muted)]">
+                            {formatHoursMinutes(cat.mins)}
+                          </span>
+                          <span className="w-10 rounded-md bg-[var(--surface-elevated)] py-0.5 text-center text-[11px] font-semibold text-[var(--fg)]">
+                            {cat.pct}%
+                          </span>
                         </span>
                       </div>
                     ))}
@@ -1007,21 +1025,37 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
             </div>
           </div>
 
-          {/* Row 4: Recent Sessions (3-column clean 2-line rows) */}
+          {/* Row 4: Recent Sessions (3-column clean 2-line rows, no nested scroll) */}
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-            <div className="mb-3 flex items-center justify-between">
-              <span className="text-[15px] font-medium">Recent sessions</span>
-              <span className="text-[12px] text-[var(--fg-muted)]">
-                Latest {recentSessions.length}
-              </span>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[15px] font-medium">Recent sessions</span>
+                <span className="rounded-md bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-[var(--fg-muted)]">
+                  {recentSessions.length}
+                </span>
+              </div>
+              {recentSessions.length > 6 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllRecent((v) => !v)}
+                  className="h-7 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)]"
+                >
+                  {showAllRecent
+                    ? "Show less"
+                    : `Show all (${recentSessions.length})`}
+                </button>
+              )}
             </div>
             {recentSessions.length === 0 ? (
               <p className="py-6 text-center text-[13px] text-[var(--fg-muted)]">
                 Completed focus sessions will appear here
               </p>
             ) : (
-              <div className="grid max-h-60 grid-cols-1 gap-3 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3">
-                {recentSessions.map((s) => {
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {(showAllRecent
+                  ? recentSessions
+                  : recentSessions.slice(0, 6)
+                ).map((s) => {
                   const proj = s.projectId
                     ? projectMap.get(s.projectId)
                     : undefined;

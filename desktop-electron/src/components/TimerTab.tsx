@@ -284,12 +284,12 @@ export function TimerTab({
 
   return (
     <div className="flex h-full min-h-0 w-full overflow-y-auto pr-1">
-      <div className="mx-auto my-auto grid w-full max-w-[1260px] grid-cols-1 items-stretch gap-6 py-1 lg:grid-cols-[minmax(0,1fr)_396px] lg:gap-12 xl:grid-cols-[minmax(0,1fr)_410px] xl:gap-16">
+      <div className="mx-auto my-auto grid w-full max-w-[1260px] grid-cols-1 items-center gap-6 py-1 lg:grid-cols-[minmax(0,1fr)_396px] lg:gap-12 xl:grid-cols-[minmax(0,1fr)_410px] xl:gap-16">
         {/* LEFT HERO STAGE: Monumental Desktop Focus Studio */}
-        <div className="flex min-w-0 flex-col justify-between gap-6 xl:gap-8">
+        <div className="flex min-w-0 flex-col justify-between gap-5 xl:gap-7">
           {/* 1. Top Control Strip: Mode Pill Left + Tactile Strict Switch Right */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1">
+            <div className="relative isolate flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1">
               {MODES.map((m) => {
                 const selected = timer.mode === m.id;
                 return (
@@ -365,14 +365,14 @@ export function TimerTab({
               <div className="h-px w-full bg-[var(--border)]" />
 
               {/* Tier 1: Minutes (bottom ~30% cropped into middle hairline) */}
-              <div className="relative flex h-[clamp(80px,13.6vh,154px)] items-start overflow-hidden pr-10 pt-0.5">
+              <div className="relative flex h-[clamp(80px,13.6vh,154px)] items-start overflow-hidden pr-10 pt-1">
                 <div className="-mt-[0.06em]">
                   <OverlappedRollingDigits
                     value={mins}
                     colorClass="text-[var(--clock-min)]"
                   />
                 </div>
-                <span className="absolute top-3 right-0 text-[13px] leading-normal font-medium text-[var(--clock-min)]">
+                <span className="absolute top-2.5 right-0 text-[12px] leading-none font-medium text-[var(--clock-min)]">
                   min
                 </span>
               </div>
@@ -380,14 +380,14 @@ export function TimerTab({
               <div className="h-px w-full bg-[var(--border)]" />
 
               {/* Tier 2: Seconds (full height) */}
-              <div className="relative flex h-[clamp(114px,19vh,220px)] items-center overflow-hidden pr-10">
+              <div className="relative flex h-[clamp(114px,19vh,220px)] items-center overflow-hidden pr-10 pt-1">
                 <div className="-mt-[0.04em]">
                   <OverlappedRollingDigits
                     value={secs}
                     colorClass="text-[var(--clock-sec)]"
                   />
                 </div>
-                <span className="absolute top-3.5 right-0 text-[13px] leading-normal font-medium text-[var(--clock-sec)]">
+                <span className="absolute top-3 right-0 text-[12px] leading-none font-medium text-[var(--clock-sec)]">
                   sec
                 </span>
               </div>

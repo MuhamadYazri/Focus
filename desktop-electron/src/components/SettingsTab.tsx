@@ -107,6 +107,7 @@ function ToggleRow({
 
 function StepperRow({
   label,
+  description,
   value,
   unit,
   min,
@@ -115,6 +116,7 @@ function StepperRow({
   onChange,
 }: {
   label: string;
+  description?: string;
   value: number;
   unit: string;
   min: number;
@@ -125,8 +127,15 @@ function StepperRow({
   const atMin = value <= min;
   const atMax = value >= max;
   return (
-    <div className="flex items-center justify-between py-2">
-      <span className="text-[14px] font-medium text-[var(--fg)]">{label}</span>
+    <div className="flex items-center justify-between gap-6 py-2.5">
+      <div className="max-w-[440px]">
+        <div className="text-[14px] font-medium text-[var(--fg)]">{label}</div>
+        {description && (
+          <div className="mt-0.5 text-[12.5px] leading-snug text-[var(--fg-muted)]">
+            {description}
+          </div>
+        )}
+      </div>
       <div className="flex items-center gap-1 rounded-[10px] border border-[var(--border)] bg-[var(--bg)] p-1">
         <button
           type="button"
@@ -379,48 +388,50 @@ export function SettingsTab({
   ];
 
   return (
-    <div className="flex h-full w-full gap-6 overflow-hidden">
-      {/* Left Sidebar Navigation (240px, matching TasksTab) */}
-      <aside className="flex w-60 shrink-0 flex-col space-y-1">
-        <div className="px-3 pb-2 text-[12px] font-medium text-[var(--fg-muted)]">
-          Settings
-        </div>
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = section === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => setSection(item.id)}
-              className={cn(
-                "relative flex h-9 w-full items-center justify-between rounded-[10px] px-3 text-[14px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20",
-                active
-                  ? "text-[var(--primary-fg)]"
-                  : "text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]",
-              )}
-            >
-              {active && (
-                <motion.span
-                  layoutId="settings-sidebar-pill"
-                  transition={SPRING}
-                  className="absolute inset-0 -z-10 rounded-[10px] bg-[var(--primary)]"
-                />
-              )}
-              <span className="flex items-center gap-2.5">
-                <Icon className="h-4 w-4 stroke-[1.6]" />
-                <span>{item.label}</span>
-              </span>
-              {item.dot && (
-                <span className={cn("h-2 w-2 rounded-full", item.dot)} />
-              )}
-            </button>
-          );
-        })}
-      </aside>
+    <div className="flex h-full w-full justify-center overflow-hidden">
+      <div className="flex h-full w-full max-w-[1040px] items-start gap-6 overflow-hidden">
+        {/* Left Sidebar Navigation (240px, elevated card matching TasksTab) */}
+        <aside className="isolate flex w-60 shrink-0 flex-col space-y-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3">
+          <div className="px-3 pb-1.5 text-[12px] font-medium text-[var(--fg-muted)]">
+            Settings
+          </div>
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSection(item.id)}
+                className={cn(
+                  "relative z-10 flex h-9 w-full items-center justify-between rounded-[10px] px-3 text-[14px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20",
+                  active
+                    ? "text-[var(--primary-fg)]"
+                    : "text-[var(--fg-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)]",
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="settings-sidebar-pill"
+                    transition={SPRING}
+                    className="absolute inset-0 -z-10 rounded-[10px] bg-[var(--primary)] shadow-xs"
+                  />
+                )}
+                <span className="flex items-center gap-2.5">
+                  <Icon className="h-4 w-4 stroke-[1.6]" />
+                  <span>{item.label}</span>
+                </span>
+                {item.dot && (
+                  <span className={cn("h-2 w-2 rounded-full", item.dot)} />
+                )}
+              </button>
+            );
+          })}
+        </aside>
 
-      {/* Right Content Area */}
-      <section className="min-w-0 flex-1 overflow-y-auto pr-1">
-        <div className="max-w-[700px]">
+        {/* Right Content Area */}
+        <section className="h-full min-w-0 flex-1 overflow-y-auto pr-1">
+          <div className="max-w-[740px]">
           <AnimatePresence mode="wait">
             {section === "timer" && (
               <motion.div
@@ -445,6 +456,7 @@ export function SettingsTab({
                   <div className="divide-y divide-[var(--border)]">
                     <StepperRow
                       label="Focus duration"
+                      description="Default length of each focused work session"
                       value={settings.workDuration}
                       unit="m"
                       min={5}
@@ -454,6 +466,7 @@ export function SettingsTab({
                     />
                     <StepperRow
                       label="Short break"
+                      description="Quick recovery pause between focus sessions"
                       value={settings.shortBreakDuration}
                       unit="m"
                       min={1}
@@ -462,6 +475,7 @@ export function SettingsTab({
                     />
                     <StepperRow
                       label="Long break"
+                      description="Extended recharge after completing a full cycle"
                       value={settings.longBreakDuration}
                       unit="m"
                       min={5}
@@ -471,6 +485,7 @@ export function SettingsTab({
                     />
                     <StepperRow
                       label="Long break interval"
+                      description="Number of focus sessions before a long break"
                       value={settings.longBreakInterval}
                       unit="x"
                       min={2}
@@ -513,6 +528,7 @@ export function SettingsTab({
                   <div className="divide-y divide-[var(--border)]">
                     <ToggleRow
                       label="Auto-start breaks"
+                      description="Begin break countdown automatically after finishing a focus session"
                       checked={settings.autoStartBreaks}
                       onCheckedChange={(v) =>
                         patchSettings({ autoStartBreaks: v })
@@ -520,6 +536,7 @@ export function SettingsTab({
                     />
                     <ToggleRow
                       label="Auto-start pomodoros"
+                      description="Start the next focus session automatically when a break ends"
                       checked={settings.autoStartPomodoros}
                       onCheckedChange={(v) =>
                         patchSettings({ autoStartPomodoros: v })
@@ -527,6 +544,7 @@ export function SettingsTab({
                     />
                     <ToggleRow
                       label="Always on top (main window)"
+                      description="Keep the full Focus window above other desktop apps"
                       checked={settings.alwaysOnTop}
                       onCheckedChange={(v) => patchSettings({ alwaysOnTop: v })}
                     />
@@ -840,6 +858,7 @@ export function SettingsTab({
           </AnimatePresence>
         </div>
       </section>
+      </div>
 
       {/* QR Code Modal */}
       <Dialog.Root

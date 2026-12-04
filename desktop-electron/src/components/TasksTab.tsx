@@ -288,12 +288,12 @@ export function TasksTab({
 
   return (
     <div className="flex h-full w-full justify-center overflow-hidden">
-      <div className="flex h-full w-full max-w-[1440px] gap-6 overflow-hidden">
+      <div className="flex h-full w-full max-w-[1260px] gap-6 overflow-hidden">
         {/* Left Sidebar (240px) */}
-        <aside className="flex w-60 shrink-0 flex-col overflow-y-auto pr-1">
+        <aside className="flex w-60 shrink-0 flex-col overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
           {/* Views */}
-          <div className="space-y-1">
-            <div className="px-3 pb-2 text-[12px] font-medium text-[var(--fg-muted)]">
+          <div className="isolate space-y-1">
+            <div className="px-3 pb-1.5 text-[12px] font-medium text-[var(--fg-muted)]">
               Views
             </div>
             {FILTER_TABS.map((tab) => {
@@ -304,17 +304,17 @@ export function TasksTab({
                   type="button"
                   onClick={() => setFilterTab(tab.id)}
                   className={cn(
-                    "relative flex h-9 w-full items-center justify-between rounded-xl px-3 text-[14px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/30",
+                    "relative z-10 flex h-9 w-full items-center justify-between rounded-xl px-3 text-[14px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/30",
                     active
                       ? "text-[var(--primary-fg)]"
-                      : "text-[var(--fg-muted)] hover:bg-[var(--surface)] hover:text-[var(--fg)]",
+                      : "text-[var(--fg-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--fg)]",
                   )}
                 >
                   {active && (
                     <motion.span
                       layoutId="tasks-sidebar-pill"
                       transition={SPRING}
-                      className="absolute inset-0 -z-10 rounded-xl bg-[var(--primary)]"
+                      className="absolute inset-0 -z-10 rounded-xl bg-[var(--primary)] shadow-xs"
                     />
                   )}
                   <span>{tab.label}</span>

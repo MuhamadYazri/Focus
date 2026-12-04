@@ -609,7 +609,13 @@ export const ReportsTab = memo(function ReportsTab({
               <div className="text-[13px] font-medium text-[var(--fg-muted)]">
                 Total focus time
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-2.5">
+              <motion.div
+                key={`total-${period}-${offset}`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                className="mt-2 flex flex-wrap items-center gap-2.5"
+              >
                 <span className="tabular-nums text-[30px] leading-none font-medium tracking-tight">
                   {formatHoursMinutes(report.totalMins)}
                 </span>
@@ -631,7 +637,7 @@ export const ReportsTab = memo(function ReportsTab({
                     {report.deltaPct}% {deltaSuffix}
                   </span>
                 )}
-              </div>
+              </motion.div>
               <div className="mt-2 text-[12px] text-[var(--fg-muted)]">
                 {report.rangeLabel}
               </div>
@@ -641,9 +647,19 @@ export const ReportsTab = memo(function ReportsTab({
               <div className="text-[13px] font-medium text-[var(--fg-muted)]">
                 Sessions
               </div>
-              <div className="mt-2 tabular-nums text-[30px] leading-none font-medium tracking-tight">
+              <motion.div
+                key={`sessions-${period}-${offset}`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: 0.22,
+                  delay: 0.04,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="mt-2 tabular-nums text-[30px] leading-none font-medium tracking-tight"
+              >
                 {report.sessionCount.toLocaleString()}
-              </div>
+              </motion.div>
               <div className="mt-2 text-[12px] text-[var(--fg-muted)]">
                 {report.avgMins > 0
                   ? `Avg ${report.avgMins}m per session · ${sessions.length.toLocaleString()} all-time`
@@ -667,9 +683,11 @@ export const ReportsTab = memo(function ReportsTab({
                 </span>
               </div>
               <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
-                <div
-                  className="h-full rounded-full bg-[var(--fg)] transition-[width] duration-200"
-                  style={{ width: `${dailyGoalPct}%` }}
+                <motion.div
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: dailyGoalPct / 100 }}
+                  transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
+                  className="h-full w-full origin-left rounded-full bg-[var(--fg)]"
                 />
               </div>
             </div>
@@ -803,9 +821,12 @@ export const ReportsTab = memo(function ReportsTab({
                         }}
                       />
                       <Bar
+                        key={`bar-${period}-${offset}`}
                         dataKey="total"
                         maxBarSize={36}
-                        isAnimationActive={false}
+                        isAnimationActive={true}
+                        animationDuration={420}
+                        animationEasing="ease-out"
                         shape={GradientBarShape}
                         className={canDrillBar ? "cursor-pointer" : undefined}
                         onClick={(entry) => {
@@ -901,14 +922,23 @@ export const ReportsTab = memo(function ReportsTab({
                           }}
                         />
                         <RadialBar
+                          key={`radial-${period}-${offset}`}
                           dataKey="pct"
-                          isAnimationActive={false}
+                          isAnimationActive={true}
+                          animationDuration={480}
+                          animationEasing="ease-out"
                           background={{ fill: "var(--surface-elevated)" }}
                           cornerRadius={10}
                         />
                       </RadialBarChart>
                     </ResponsiveContainer>
-                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                    <motion.div
+                      key={`radial-center-${period}-${offset}`}
+                      initial={{ opacity: 0, scale: 0.92 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                      className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center"
+                    >
                       <span className="tabular-nums text-[16px] font-semibold tracking-tight text-[var(--fg)]">
                         {formatHoursMinutes(report.totalMins)}
                       </span>
@@ -918,13 +948,23 @@ export const ReportsTab = memo(function ReportsTab({
                           ? "category"
                           : "categories"}
                       </span>
-                    </div>
+                    </motion.div>
                   </div>
 
-                  <div className="flex w-full min-w-0 flex-1 flex-col gap-2">
-                    {report.categories.slice(0, 6).map((cat) => (
-                      <div
+                  <div
+                    key={`cat-legend-${period}-${offset}`}
+                    className="flex w-full min-w-0 flex-1 flex-col gap-2"
+                  >
+                    {report.categories.slice(0, 6).map((cat, idx) => (
+                      <motion.div
                         key={cat.key}
+                        initial={{ opacity: 0, x: 8 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{
+                          duration: 0.24,
+                          delay: Math.min(idx * 0.045, 0.24),
+                          ease: [0.22, 1, 0.36, 1],
+                        }}
                         className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-[13px] transition-colors hover:bg-[var(--bg)]"
                       >
                         <span className="flex min-w-0 items-center gap-2">
@@ -944,7 +984,7 @@ export const ReportsTab = memo(function ReportsTab({
                             {cat.pct}%
                           </span>
                         </span>
-                      </div>
+                      </motion.div>
                     ))}
                   </div>
                 </div>

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { motion } from "motion/react";
 import {
   BarChart3,
@@ -13,10 +21,13 @@ import {
 } from "lucide-react";
 import { AppToaster, appToast as toast } from "./components/AppToaster";
 import { GooeyNav, type GooeyNavItem } from "./components/GooeyNav";
-import { ReportsTab } from "./components/ReportsTab";
 import { SettingsTab } from "./components/SettingsTab";
 import { TasksTab } from "./components/TasksTab";
 import { TimerTab } from "./components/TimerTab";
+
+const ReportsTab = lazy(() =>
+  import("./components/ReportsTab").then((m) => ({ default: m.ReportsTab })),
+);
 import { playCompletionChime, syncSoundscapeAudio } from "./lib/audio";
 import {
   createProject,
@@ -212,8 +223,7 @@ export function App() {
 
   const handleSkip = useCallback(async () => {
     if (!isTauriRuntime()) {
-      const next: TimerModeKey =
-        timer.mode === "work" ? "short_break" : "work";
+      const next: TimerModeKey = timer.mode === "work" ? "short_break" : "work";
       const secs = next === "work" ? 25 * 60 : 5 * 60;
       setTimer((t) => ({
         ...t,
@@ -321,17 +331,13 @@ export function App() {
   const handleSetSoundscape = useCallback(async (s: string) => {
     if (!isTauriRuntime()) return;
     const nextSettings = await setSoundscape(s);
-    setBootstrap((prev) =>
-      prev ? { ...prev, settings: nextSettings } : prev,
-    );
+    setBootstrap((prev) => (prev ? { ...prev, settings: nextSettings } : prev));
   }, []);
 
   const handleSetSoundVolume = useCallback(async (v: number) => {
     if (!isTauriRuntime()) return;
     const nextSettings = await setSoundVolume(v);
-    setBootstrap((prev) =>
-      prev ? { ...prev, settings: nextSettings } : prev,
-    );
+    setBootstrap((prev) => (prev ? { ...prev, settings: nextSettings } : prev));
   }, []);
 
   const handleToggleStrictMode = useCallback(async () => {
@@ -462,171 +468,178 @@ export function App() {
         {/* Frameless Custom Titlebar + Top Navigation Bar */}
         <header className="relative z-20 flex h-15 shrink-0 items-center justify-between border-b border-[var(--border)] px-5 select-none">
           <div className="flex items-center gap-2.5">
-            <div className="h-2.5 w-2.5 rounded-full bg-[var(--accent-orange)]" />
             <span className="text-[16px] font-semibold tracking-tight">
               Focus
             </span>
           </div>
 
-        <GooeyNav
-          items={GOOEY_NAV_ITEMS}
-          activeIndex={Math.max(0, TAB_IDS.indexOf(activeTab))}
-          onChange={handleGooeyTabChange}
-          theme={isDark ? "dark" : "light"}
-          size="sm"
-          spread={0}
-          animationTime={200}
-          timeVariance={600}
-          gooeyness={1}
-        />
+          <GooeyNav
+            items={GOOEY_NAV_ITEMS}
+            activeIndex={Math.max(0, TAB_IDS.indexOf(activeTab))}
+            onChange={handleGooeyTabChange}
+            theme={isDark ? "dark" : "light"}
+            size="sm"
+            spread={0}
+            animationTime={200}
+            timeVariance={600}
+            gooeyness={1}
+          />
 
-        <div className="flex items-center gap-2">
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.96 }}
-            onClick={handleToggleMini}
-            title="Mini Island (Ctrl+M)"
-            className="flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20"
-          >
-            <PictureInPicture2 className="h-4 w-4 stroke-[1.6]" />
-            <span>Mini</span>
-          </motion.button>
-
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.94 }}
-            onClick={handleToggleTheme}
-            aria-label="Toggle theme"
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20"
-          >
-            {isDark ? (
-              <Sun className="h-4 w-4 stroke-[1.8]" />
-            ) : (
-              <Moon className="h-4 w-4 stroke-[1.8]" />
-            )}
-          </motion.button>
-
-          <span className="mx-1 h-4 w-px bg-[var(--border)]" />
-
-          <div className="flex items-center gap-0.5">
-            <button
+          <div className="flex items-center gap-2">
+            <motion.button
               type="button"
-              title="Hide"
-              aria-label="Hide"
-              onClick={() => {
-                if (isTauriRuntime()) void windowMinimize();
-              }}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--fg)]"
+              whileTap={{ scale: 0.96 }}
+              onClick={handleToggleMini}
+              title="Mini Island (Ctrl+M)"
+              className="flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20"
             >
-              <Minus className="h-3.5 w-3.5 stroke-[1.6]" />
-            </button>
-            <button
+              <PictureInPicture2 className="h-4 w-4 stroke-[1.6]" />
+              <span>Mini</span>
+            </motion.button>
+
+            <motion.button
               type="button"
-              title="Close"
-              aria-label="Close"
-              onClick={() => {
-                if (isTauriRuntime()) void windowClose();
-              }}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[#ef4444]/15 hover:text-[#ef4444]"
+              whileTap={{ scale: 0.94 }}
+              onClick={handleToggleTheme}
+              aria-label="Toggle theme"
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20"
             >
-              <X className="h-4 w-4 stroke-[1.6]" />
-            </button>
+              {isDark ? (
+                <Sun className="h-4 w-4 stroke-[1.8]" />
+              ) : (
+                <Moon className="h-4 w-4 stroke-[1.8]" />
+              )}
+            </motion.button>
+
+            <span className="mx-1 h-4 w-px bg-[var(--border)]" />
+
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                title="Hide"
+                aria-label="Hide"
+                onClick={() => {
+                  if (isTauriRuntime()) void windowMinimize();
+                }}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--fg)]"
+              >
+                <Minus className="h-3.5 w-3.5 stroke-[1.6]" />
+              </button>
+              <button
+                type="button"
+                title="Close"
+                aria-label="Close"
+                onClick={() => {
+                  if (isTauriRuntime()) void windowClose();
+                }}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[#ef4444]/15 hover:text-[#ef4444]"
+              >
+                <X className="h-4 w-4 stroke-[1.6]" />
+              </button>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
 
-      {/* Main Content */}
-      <main className="relative flex min-h-0 flex-1 overflow-hidden p-6">
-        {activeTab === "timer" && (
-          <motion.div
-            key="timer"
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.12, ease: "easeOut" }}
-            className="flex h-full w-full"
-          >
-            <TimerTab
-              timer={timer}
-              settings={settings}
-              tasks={tasks}
-              projects={projects}
-              sessions={sessions}
-              onTogglePlay={handleTogglePlay}
-              onRestart={handleRestart}
-              onSkip={handleSkip}
-              onModeChange={handleModeChange}
-              onSelectTask={handleSelectTask}
-              onToggleSubtask={handleToggleSubtask}
-              onSetSoundscape={handleSetSoundscape}
-              onSetSoundVolume={handleSetSoundVolume}
-              onToggleStrictMode={handleToggleStrictMode}
-            />
-          </motion.div>
-        )}
+        {/* Main Content */}
+        <main className="relative flex min-h-0 flex-1 overflow-hidden p-6">
+          {activeTab === "timer" && (
+            <motion.div
+              key="timer"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.12, ease: "easeOut" }}
+              className="flex h-full w-full"
+            >
+              <TimerTab
+                timer={timer}
+                settings={settings}
+                tasks={tasks}
+                projects={projects}
+                sessions={sessions}
+                onTogglePlay={handleTogglePlay}
+                onRestart={handleRestart}
+                onSkip={handleSkip}
+                onModeChange={handleModeChange}
+                onSelectTask={handleSelectTask}
+                onToggleSubtask={handleToggleSubtask}
+                onSetSoundscape={handleSetSoundscape}
+                onSetSoundVolume={handleSetSoundVolume}
+                onToggleStrictMode={handleToggleStrictMode}
+              />
+            </motion.div>
+          )}
 
-        {activeTab === "tasks" && (
-          <motion.div
-            key="tasks"
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.12, ease: "easeOut" }}
-            className="flex h-full w-full"
-          >
-            <TasksTab
-              tasks={tasks}
-              projects={projects}
-              activeTaskId={timer.activeTaskId}
-              isTimerRunning={timer.isRunning}
-              onCreateTask={handleCreateTask}
-              onUpdateTask={handleUpdateTask}
-              onToggleCompleted={handleToggleCompleted}
-              onToggleSubtask={handleToggleSubtask}
-              onDeleteTask={handleDeleteTask}
-              onStartTask={handleStartTask}
-              onTogglePlay={handleTogglePlay}
-              onCreateProject={handleCreateProject}
-              onDeleteProject={handleDeleteProject}
-            />
-          </motion.div>
-        )}
+          {activeTab === "tasks" && (
+            <motion.div
+              key="tasks"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.12, ease: "easeOut" }}
+              className="flex h-full w-full"
+            >
+              <TasksTab
+                tasks={tasks}
+                projects={projects}
+                activeTaskId={timer.activeTaskId}
+                isTimerRunning={timer.isRunning}
+                onCreateTask={handleCreateTask}
+                onUpdateTask={handleUpdateTask}
+                onToggleCompleted={handleToggleCompleted}
+                onToggleSubtask={handleToggleSubtask}
+                onDeleteTask={handleDeleteTask}
+                onStartTask={handleStartTask}
+                onTogglePlay={handleTogglePlay}
+                onCreateProject={handleCreateProject}
+                onDeleteProject={handleDeleteProject}
+              />
+            </motion.div>
+          )}
 
-        {activeTab === "reports" && (
-          <motion.div
-            key="reports"
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.12, ease: "easeOut" }}
-            className="flex h-full w-full"
-          >
-            <ReportsTab
-              sessions={sessions}
-              projects={projects}
-              settings={settings}
-            />
-          </motion.div>
-        )}
+          {activeTab === "reports" && (
+            <motion.div
+              key="reports"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.12, ease: "easeOut" }}
+              className="flex h-full w-full"
+            >
+              <Suspense
+                fallback={
+                  <div className="flex h-full w-full items-center justify-center text-[13px] text-[var(--fg-muted)]">
+                    Loading reports…
+                  </div>
+                }
+              >
+                <ReportsTab
+                  sessions={sessions}
+                  projects={projects}
+                  settings={settings}
+                />
+              </Suspense>
+            </motion.div>
+          )}
 
-        {activeTab === "settings" && (
-          <motion.div
-            key="settings"
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.12, ease: "easeOut" }}
-            className="flex h-full w-full"
-          >
-            <SettingsTab
-              settings={settings}
-              syncState={syncState}
-              cloudStatus={bootstrap?.cloudStatus ?? "disabled"}
-              lanIp={bootstrap?.lanIp ?? "127.0.0.1"}
-              deviceName={bootstrap?.deviceName ?? "Focus Desktop"}
-              appVersion={bootstrap?.appVersion ?? "1.0.2"}
-              onUpdateSettings={handleUpdateSettings}
-              onApplyBootstrap={applyBootstrap}
-            />
-          </motion.div>
-        )}
-      </main>
+          {activeTab === "settings" && (
+            <motion.div
+              key="settings"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.12, ease: "easeOut" }}
+              className="flex h-full w-full"
+            >
+              <SettingsTab
+                settings={settings}
+                syncState={syncState}
+                cloudStatus={bootstrap?.cloudStatus ?? "disabled"}
+                lanIp={bootstrap?.lanIp ?? "127.0.0.1"}
+                deviceName={bootstrap?.deviceName ?? "Focus Desktop"}
+                appVersion={bootstrap?.appVersion ?? "1.0.2"}
+                onUpdateSettings={handleUpdateSettings}
+                onApplyBootstrap={applyBootstrap}
+              />
+            </motion.div>
+          )}
+        </main>
       </div>
     </div>
   );

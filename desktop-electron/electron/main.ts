@@ -105,6 +105,7 @@ function createWindows(): void {
   const wa = display.workArea;
 
   const bgHex = storage.settings.isDarkTheme ? "#0c0c0c" : "#f5f5f7";
+  const iconPath = path.join(__dirname, "../assets/icon.png");
 
   mainWin = new BrowserWindow({
     x: wa.x,
@@ -116,6 +117,7 @@ function createWindows(): void {
     frame: false,
     transparent: false,
     backgroundColor: bgHex,
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
     show: false,
     title: "Focus",
     webPreferences: {

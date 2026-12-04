@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { LayoutGroup, motion } from "motion/react";
 import {
   BarChart3,
   CheckSquare,
@@ -55,7 +55,11 @@ import { cn, rbSpringEasing } from "./lib/utils";
 import type {
   BootstrapPayload,
   DesktopSettings,
+  ProjectItem,
+  SessionItem,
+  SyncStateItem,
   TaskInput,
+  TaskItem,
   TimerModeKey,
   TimerSnapshot,
 } from "./types";
@@ -70,6 +74,17 @@ const TABS: { id: TabId; label: string; icon: typeof Timer }[] = [
 ];
 
 const SPRING = { type: "spring" as const, stiffness: 460, damping: 34 };
+
+const EMPTY_TASKS: TaskItem[] = [];
+const EMPTY_PROJECTS: ProjectItem[] = [];
+const EMPTY_SESSIONS: SessionItem[] = [];
+const DEFAULT_SYNC_STATE: SyncStateItem = {
+  cloudSyncEnabled: false,
+  cloudDirty: false,
+  cloudLastServerRev: 0,
+  cloudDatasetEpoch: 0,
+  cloudPendingReplace: false,
+};
 
 const DEFAULT_SETTINGS: DesktopSettings = {
   workDuration: 25,
@@ -120,8 +135,11 @@ export function App() {
 
     if (payload.phase === "idle") {
       el.style.clipPath = "";
-      el.style.backgroundColor = "";
-      if (contentEl) contentEl.style.opacity = "";
+      el.style.willChange = "";
+      if (contentEl) {
+        contentEl.style.opacity = "";
+        contentEl.style.willChange = "";
+      }
       if (pillEl) pillEl.style.opacity = "0";
       return;
     }
@@ -132,17 +150,13 @@ export function App() {
     }
 
     if (payload.phase === "to-mini") {
-      el.animate(
-        [
-          { clipPath: fullClip, backgroundColor: "var(--bg)" },
-          { clipPath: pillClip, backgroundColor: "var(--surface)" },
-        ],
-        {
-          duration: 210,
-          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-          fill: "forwards",
-        },
-      );
+      el.style.willChange = "clip-path";
+      if (contentEl) contentEl.style.willChange = "opacity";
+      el.animate([{ clipPath: fullClip }, { clipPath: pillClip }], {
+        duration: 210,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "forwards",
+      });
       contentEl?.animate([{ opacity: 1 }, { opacity: 0 }], {
         duration: 130,
         easing: "ease-out",
@@ -157,22 +171,21 @@ export function App() {
         },
       );
     } else if (payload.phase === "from-mini") {
+      el.style.willChange = "clip-path";
       el.style.clipPath = pillClip;
-      el.style.backgroundColor = "var(--surface)";
-      if (contentEl) contentEl.style.opacity = "0";
+      if (contentEl) {
+        contentEl.style.willChange = "opacity";
+        contentEl.style.opacity = "0";
+      }
       if (pillEl) pillEl.style.opacity = "1";
 
       requestAnimationFrame(() => {
         el.style.clipPath = "";
-        el.style.backgroundColor = "";
         if (contentEl) contentEl.style.opacity = "";
         if (pillEl) pillEl.style.opacity = "0";
 
         const anim = el.animate(
-          [
-            { clipPath: pillClip, backgroundColor: "var(--surface)" },
-            { clipPath: fullClip, backgroundColor: "var(--bg)" },
-          ],
+          [{ clipPath: pillClip }, { clipPath: fullClip }],
           {
             duration: 460,
             easing: rbSpringEasing(),
@@ -191,8 +204,11 @@ export function App() {
         );
         anim.onfinish = () => {
           el.style.clipPath = "";
-          el.style.backgroundColor = "";
-          if (contentEl) contentEl.style.opacity = "";
+          el.style.willChange = "";
+          if (contentEl) {
+            contentEl.style.opacity = "";
+            contentEl.style.willChange = "";
+          }
           if (pillEl) pillEl.style.opacity = "0";
         };
       });
@@ -395,9 +411,118 @@ export function App() {
   };
 
   const settings = bootstrap?.settings ?? DEFAULT_SETTINGS;
-  const tasks = bootstrap?.tasks ?? [];
-  const projects = bootstrap?.projects ?? [];
-  const sessions = bootstrap?.sessions ?? [];
+  const tasks = bootstrap?.tasks ?? EMPTY_TASKS;
+  const projects = bootstrap?.projects ?? EMPTY_PROJECTS;
+  const sessions = bootstrap?.sessions ?? EMPTY_SESSIONS;
+  const syncState = bootstrap?.syncState ?? DEFAULT_SYNC_STATE;
+
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  const handleSelectTask = useCallback(async (id: string | null) => {
+    if (!isTauriRuntime()) return;
+    setTimer(await timerSelectTask(id));
+  }, []);
+
+  const handleToggleSubtask = useCallback(
+    async (taskId: string, subId: string) => {
+      if (!isTauriRuntime()) return;
+      applyBootstrap(await toggleSubtask(taskId, subId));
+    },
+    [applyBootstrap],
+  );
+
+  const handleSetSoundscape = useCallback(async (s: string) => {
+    if (!isTauriRuntime()) return;
+    const nextSettings = await setSoundscape(s);
+    setBootstrap((prev) =>
+      prev ? { ...prev, settings: nextSettings } : prev,
+    );
+  }, []);
+
+  const handleSetSoundVolume = useCallback(async (v: number) => {
+    if (!isTauriRuntime()) return;
+    const nextSettings = await setSoundVolume(v);
+    setBootstrap((prev) =>
+      prev ? { ...prev, settings: nextSettings } : prev,
+    );
+  }, []);
+
+  const handleToggleStrictMode = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    const cur = settingsRef.current;
+    applyBootstrap(
+      await updateSettings({
+        ...cur,
+        strictMode: !cur.strictMode,
+      }),
+    );
+  }, [applyBootstrap]);
+
+  const handleCreateTask = useCallback(
+    async (input: TaskInput) => {
+      if (!isTauriRuntime()) return;
+      applyBootstrap(await createTask(input));
+    },
+    [applyBootstrap],
+  );
+
+  const handleUpdateTask = useCallback(
+    async (id: string, input: TaskInput) => {
+      if (!isTauriRuntime()) return;
+      applyBootstrap(await updateTask(id, input));
+    },
+    [applyBootstrap],
+  );
+
+  const handleToggleCompleted = useCallback(
+    async (id: string) => {
+      if (!isTauriRuntime()) return;
+      applyBootstrap(await toggleTaskCompleted(id));
+    },
+    [applyBootstrap],
+  );
+
+  const handleDeleteTask = useCallback(
+    async (id: string) => {
+      if (!isTauriRuntime()) return;
+      applyBootstrap(await deleteTask(id));
+      toast.success("Task deleted");
+    },
+    [applyBootstrap],
+  );
+
+  const handleStartTask = useCallback(async (id: string) => {
+    if (!isTauriRuntime()) return;
+    setTimer(await timerStartTask(id));
+    setActiveTab("timer");
+  }, []);
+
+  const handleCreateProject = useCallback(
+    async (name: string, color: string) => {
+      if (!isTauriRuntime()) return;
+      applyBootstrap(await createProject(name, color));
+      toast.success(`Category "${name}" added`);
+    },
+    [applyBootstrap],
+  );
+
+  const handleDeleteProject = useCallback(
+    async (id: string) => {
+      if (!isTauriRuntime()) return;
+      applyBootstrap(await deleteProject(id));
+      toast.success("Category removed");
+    },
+    [applyBootstrap],
+  );
+
+  const handleUpdateSettings = useCallback(
+    async (next: DesktopSettings) => {
+      if (!isTauriRuntime()) return;
+      applyBootstrap(await updateSettings(next));
+    },
+    [applyBootstrap],
+  );
 
   useEffect(() => {
     syncSoundscapeAudio(settings.soundscape, settings.soundVolume);
@@ -525,35 +650,37 @@ export function App() {
             </span>
           </div>
 
-        <nav className="relative flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  "relative z-10 flex h-8 items-center gap-2 rounded-lg px-3.5 text-[13.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20",
-                  active
-                    ? "text-[var(--primary-fg)]"
-                    : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
-                )}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="top-nav-pill"
-                    transition={SPRING}
-                    className="absolute inset-0 -z-10 rounded-lg bg-[var(--primary)] shadow-xs"
-                  />
-                )}
-                <Icon className="h-4 w-4 stroke-[1.6]" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        <LayoutGroup id="top-nav">
+          <nav className="relative isolate flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
+            {TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    "relative z-10 flex h-8 items-center gap-2 rounded-lg px-3.5 text-[13.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20",
+                    active
+                      ? "text-[var(--primary-fg)]"
+                      : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="top-nav-pill"
+                      transition={SPRING}
+                      className="absolute inset-0 -z-10 rounded-lg bg-[var(--primary)] shadow-xs"
+                    />
+                  )}
+                  <Icon className="h-4 w-4 stroke-[1.6]" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </LayoutGroup>
 
         <div className="flex items-center gap-2">
           <motion.button
@@ -617,164 +744,93 @@ export function App() {
 
       {/* Main Content */}
       <main className="relative flex min-h-0 flex-1 overflow-hidden p-6">
-        <AnimatePresence mode="wait">
-          {activeTab === "timer" && (
-            <motion.div
-              key="timer"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.16, ease: "easeOut" }}
-              className="flex h-full w-full"
-            >
-              <TimerTab
-                timer={timer}
-                settings={settings}
-                tasks={tasks}
-                projects={projects}
-                sessions={sessions}
-                onTogglePlay={handleTogglePlay}
-                onRestart={handleRestart}
-                onSkip={handleSkip}
-                onModeChange={handleModeChange}
-                onSelectTask={async (id) => {
-                  if (!isTauriRuntime()) return;
-                  setTimer(await timerSelectTask(id));
-                }}
-                onToggleSubtask={async (taskId, subId) => {
-                  if (!isTauriRuntime()) return;
-                  applyBootstrap(await toggleSubtask(taskId, subId));
-                }}
-                onSetSoundscape={async (s) => {
-                  if (!isTauriRuntime()) return;
-                  const nextSettings = await setSoundscape(s);
-                  setBootstrap((prev) =>
-                    prev ? { ...prev, settings: nextSettings } : prev,
-                  );
-                }}
-                onSetSoundVolume={async (v) => {
-                  if (!isTauriRuntime()) return;
-                  const nextSettings = await setSoundVolume(v);
-                  setBootstrap((prev) =>
-                    prev ? { ...prev, settings: nextSettings } : prev,
-                  );
-                }}
-                onToggleStrictMode={async () => {
-                  if (!isTauriRuntime()) return;
-                  applyBootstrap(
-                    await updateSettings({
-                      ...settings,
-                      strictMode: !settings.strictMode,
-                    }),
-                  );
-                }}
-              />
-            </motion.div>
-          )}
+        {activeTab === "timer" && (
+          <motion.div
+            key="timer"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.12, ease: "easeOut" }}
+            className="flex h-full w-full will-change-[opacity,transform]"
+          >
+            <TimerTab
+              timer={timer}
+              settings={settings}
+              tasks={tasks}
+              projects={projects}
+              sessions={sessions}
+              onTogglePlay={handleTogglePlay}
+              onRestart={handleRestart}
+              onSkip={handleSkip}
+              onModeChange={handleModeChange}
+              onSelectTask={handleSelectTask}
+              onToggleSubtask={handleToggleSubtask}
+              onSetSoundscape={handleSetSoundscape}
+              onSetSoundVolume={handleSetSoundVolume}
+              onToggleStrictMode={handleToggleStrictMode}
+            />
+          </motion.div>
+        )}
 
-          {activeTab === "tasks" && (
-            <motion.div
-              key="tasks"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.16, ease: "easeOut" }}
-              className="flex h-full w-full"
-            >
-              <TasksTab
-                tasks={tasks}
-                projects={projects}
-                activeTaskId={timer.activeTaskId}
-                onCreateTask={async (input: TaskInput) => {
-                  if (!isTauriRuntime()) return;
-                  applyBootstrap(await createTask(input));
-                }}
-                onUpdateTask={async (id: string, input: TaskInput) => {
-                  if (!isTauriRuntime()) return;
-                  applyBootstrap(await updateTask(id, input));
-                }}
-                onToggleCompleted={async (id: string) => {
-                  if (!isTauriRuntime()) return;
-                  applyBootstrap(await toggleTaskCompleted(id));
-                }}
-                onToggleSubtask={async (taskId: string, subId: string) => {
-                  if (!isTauriRuntime()) return;
-                  applyBootstrap(await toggleSubtask(taskId, subId));
-                }}
-                onDeleteTask={async (id: string) => {
-                  if (!isTauriRuntime()) return;
-                  applyBootstrap(await deleteTask(id));
-                  toast.success("Task deleted");
-                }}
-                onStartTask={async (id: string) => {
-                  if (!isTauriRuntime()) return;
-                  setTimer(await timerStartTask(id));
-                  setActiveTab("timer");
-                }}
-                onCreateProject={async (name: string, color: string) => {
-                  if (!isTauriRuntime()) return;
-                  applyBootstrap(await createProject(name, color));
-                  toast.success(`Category "${name}" added`);
-                }}
-                onDeleteProject={async (id: string) => {
-                  if (!isTauriRuntime()) return;
-                  applyBootstrap(await deleteProject(id));
-                  toast.success("Category removed");
-                }}
-              />
-            </motion.div>
-          )}
+        {activeTab === "tasks" && (
+          <motion.div
+            key="tasks"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.12, ease: "easeOut" }}
+            className="flex h-full w-full will-change-[opacity,transform]"
+          >
+            <TasksTab
+              tasks={tasks}
+              projects={projects}
+              activeTaskId={timer.activeTaskId}
+              onCreateTask={handleCreateTask}
+              onUpdateTask={handleUpdateTask}
+              onToggleCompleted={handleToggleCompleted}
+              onToggleSubtask={handleToggleSubtask}
+              onDeleteTask={handleDeleteTask}
+              onStartTask={handleStartTask}
+              onCreateProject={handleCreateProject}
+              onDeleteProject={handleDeleteProject}
+            />
+          </motion.div>
+        )}
 
-          {activeTab === "reports" && (
-            <motion.div
-              key="reports"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.16, ease: "easeOut" }}
-              className="flex h-full w-full"
-            >
-              <ReportsTab
-                sessions={sessions}
-                projects={projects}
-                settings={settings}
-              />
-            </motion.div>
-          )}
+        {activeTab === "reports" && (
+          <motion.div
+            key="reports"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.12, ease: "easeOut" }}
+            className="flex h-full w-full will-change-[opacity,transform]"
+          >
+            <ReportsTab
+              sessions={sessions}
+              projects={projects}
+              settings={settings}
+            />
+          </motion.div>
+        )}
 
-          {activeTab === "settings" && (
-            <motion.div
-              key="settings"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.16, ease: "easeOut" }}
-              className="flex h-full w-full"
-            >
-              <SettingsTab
-                settings={settings}
-                syncState={
-                  bootstrap?.syncState ?? {
-                    cloudSyncEnabled: false,
-                    cloudDirty: false,
-                    cloudLastServerRev: 0,
-                    cloudDatasetEpoch: 0,
-                    cloudPendingReplace: false,
-                  }
-                }
-                cloudStatus={bootstrap?.cloudStatus ?? "disabled"}
-                lanIp={bootstrap?.lanIp ?? "127.0.0.1"}
-                deviceName={bootstrap?.deviceName ?? "Focus Desktop"}
-                appVersion={bootstrap?.appVersion ?? "1.0.2"}
-                onUpdateSettings={async (next) => {
-                  if (!isTauriRuntime()) return;
-                  applyBootstrap(await updateSettings(next));
-                }}
-                onApplyBootstrap={applyBootstrap}
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {activeTab === "settings" && (
+          <motion.div
+            key="settings"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.12, ease: "easeOut" }}
+            className="flex h-full w-full will-change-[opacity,transform]"
+          >
+            <SettingsTab
+              settings={settings}
+              syncState={syncState}
+              cloudStatus={bootstrap?.cloudStatus ?? "disabled"}
+              lanIp={bootstrap?.lanIp ?? "127.0.0.1"}
+              deviceName={bootstrap?.deviceName ?? "Focus Desktop"}
+              appVersion={bootstrap?.appVersion ?? "1.0.2"}
+              onUpdateSettings={handleUpdateSettings}
+              onApplyBootstrap={applyBootstrap}
+            />
+          </motion.div>
+        )}
       </main>
       </div>
     </div>

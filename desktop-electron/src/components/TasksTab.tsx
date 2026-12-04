@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { Dialog } from "@base-ui/react/dialog";
 import { AnimatePresence, motion } from "motion/react";
@@ -56,7 +56,7 @@ const FILTER_TABS: { id: TaskFilterTab; label: string }[] = [
   { id: "all", label: "All" },
 ];
 
-export function TasksTab({
+export const TasksTab = memo(function TasksTab({
   tasks,
   projects,
   activeTaskId,
@@ -103,6 +103,20 @@ export function TasksTab({
   >(null);
 
   const todayIso = getTodayIso();
+
+  const taskMetaMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { subtasks: SubtaskItem[]; scheduleBadge: string | null }
+    >();
+    for (const t of tasks) {
+      map.set(t.id, {
+        subtasks: parseSubtasks(t.subtasksJson),
+        scheduleBadge: formatScheduleBadge(t),
+      });
+    }
+    return map;
+  }, [tasks]);
 
   const activeProjects = useMemo(
     () => projects.filter((p) => !p.isDeleted),
@@ -371,10 +385,10 @@ export function TasksTab({
                 return (
                   <motion.div
                     key={p.id}
-                    layout
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, height: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.12 }}
                     className={cn(
                       "group flex h-9 items-center justify-between rounded-xl px-3 text-[14px] transition-colors",
                       selected
@@ -570,7 +584,7 @@ export function TasksTab({
           </div>
 
           {/* Task List */}
-          <div className="flex-1 space-y-2 overflow-y-auto pr-1 pb-4">
+          <div className="flex-1 space-y-2 overflow-y-auto pr-1 pb-4 [contain:layout_paint]">
             {visibleTasks.length === 0 ? (
               <div className="flex h-60 flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border)] px-6 text-center">
                 <p className="text-[15px] font-medium text-[var(--fg)]">
@@ -602,19 +616,19 @@ export function TasksTab({
                   const proj = task.projectId
                     ? projectMap.get(task.projectId)
                     : undefined;
-                  const subtasks = parseSubtasks(task.subtasksJson);
+                  const meta = taskMetaMap.get(task.id);
+                  const subtasks = meta?.subtasks ?? [];
                   const expanded = expandedTaskIds.has(task.id);
-                  const scheduleBadge = formatScheduleBadge(task);
+                  const scheduleBadge = meta?.scheduleBadge ?? null;
                   const isActive = task.id === activeTaskId;
 
                   return (
                     <motion.div
                       key={task.id}
-                      layout
-                      initial={{ opacity: 0, y: 6 }}
+                      initial={{ opacity: 0, y: 4 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, scale: 0.98 }}
-                      transition={{ duration: 0.16 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.12 }}
                       className={cn(
                         "group rounded-2xl border bg-[var(--surface)] px-4 py-3 transition-colors hover:bg-[var(--surface-elevated)]/60",
                         isActive
@@ -749,7 +763,7 @@ export function TasksTab({
                               title="Start Focus on this task"
                               aria-label={`Start Focus on ${task.title}`}
                               className={cn(
-                                "flex h-8 w-8 items-center justify-center rounded-lg transition-all",
+                                "flex h-8 w-8 items-center justify-center rounded-lg transition-[background-color,color,opacity]",
                                 isActive
                                   ? "bg-[var(--accent-orange)] text-white"
                                   : "bg-[var(--surface-elevated)] text-[var(--fg)] opacity-75 hover:bg-[var(--primary)] hover:text-[var(--primary-fg)] group-hover:bg-[var(--primary)] group-hover:text-[var(--primary-fg)] group-hover:opacity-100",
@@ -762,51 +776,40 @@ export function TasksTab({
                       </div>
 
                       {/* Expandable Subtasks */}
-                      <AnimatePresence>
-                        {expanded && subtasks.length > 0 && (
-                          <motion.div
-                            initial={{ opacity: 0, height: 0 }}
-                            animate={{ opacity: 1, height: "auto" }}
-                            exit={{ opacity: 0, height: 0 }}
-                            className="overflow-hidden"
-                          >
-                            <div className="mt-3 ml-8 space-y-1.5 border-t border-[var(--border)] pt-2.5">
-                              {subtasks.map((sub) => (
-                                <button
-                                  key={sub.id}
-                                  type="button"
-                                  onClick={() =>
-                                    onToggleSubtask(task.id, sub.id)
-                                  }
-                                  className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-[var(--bg)]"
-                                >
-                                  <span
-                                    className={cn(
-                                      "flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border",
-                                      sub.completed
-                                        ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)]"
-                                        : "border-[var(--border)] bg-[var(--bg)]",
-                                    )}
-                                  >
-                                    {sub.completed && (
-                                      <Check className="h-3 w-3 stroke-[2.5]" />
-                                    )}
-                                  </span>
-                                  <span
-                                    className={cn(
-                                      sub.completed
-                                        ? "text-[var(--fg-muted)] line-through opacity-70"
-                                        : "text-[var(--fg)]",
-                                    )}
-                                  >
-                                    {sub.title}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
+                      {expanded && subtasks.length > 0 && (
+                        <div className="mt-3 ml-8 space-y-1.5 border-t border-[var(--border)] pt-2.5">
+                          {subtasks.map((sub) => (
+                            <button
+                              key={sub.id}
+                              type="button"
+                              onClick={() => onToggleSubtask(task.id, sub.id)}
+                              className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-[var(--bg)]"
+                            >
+                              <span
+                                className={cn(
+                                  "flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border",
+                                  sub.completed
+                                    ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)]"
+                                    : "border-[var(--border)] bg-[var(--bg)]",
+                                )}
+                              >
+                                {sub.completed && (
+                                  <Check className="h-3 w-3 stroke-[2.5]" />
+                                )}
+                              </span>
+                              <span
+                                className={cn(
+                                  sub.completed
+                                    ? "text-[var(--fg-muted)] line-through opacity-70"
+                                    : "text-[var(--fg)]",
+                                )}
+                              >
+                                {sub.title}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </motion.div>
                   );
                 })}
@@ -819,7 +822,7 @@ export function TasksTab({
       {/* Task Create / Edit Modal */}
       <Dialog.Root open={modalOpen} onOpenChange={setModalOpen}>
         <Dialog.Portal>
-          <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
+          <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/55 transition-opacity duration-100 ease-out will-change-[opacity] data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
           <Dialog.Popup
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -827,7 +830,7 @@ export function TasksTab({
                 handleSaveModal();
               }
             }}
-            className="fixed top-1/2 left-1/2 z-50 max-h-[85vh] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-6 text-[var(--fg)] shadow-2xl outline-none transition-[opacity,transform] duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0"
+            className="fixed top-1/2 left-1/2 z-50 max-h-[85vh] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 transform-gpu overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-6 text-[var(--fg)] shadow-lg outline-none will-change-[transform,opacity] [contain:layout_paint] transition-[opacity,transform] duration-100 ease-out data-[starting-style]:scale-[0.98] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0"
           >
             <div className="mb-5 flex items-center justify-between">
               <Dialog.Title className="text-[16px] font-medium">
@@ -1135,8 +1138,8 @@ export function TasksTab({
         }}
       >
         <AlertDialog.Portal>
-          <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
-          <AlertDialog.Popup className="fixed top-1/2 left-1/2 z-50 w-full max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-6 text-[var(--fg)] shadow-2xl outline-none transition-[opacity,transform] duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
+          <AlertDialog.Backdrop className="fixed inset-0 z-40 bg-black/55 transition-opacity duration-100 ease-out will-change-[opacity] data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
+          <AlertDialog.Popup className="fixed top-1/2 left-1/2 z-50 w-full max-w-sm -translate-x-1/2 -translate-y-1/2 transform-gpu rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-6 text-[var(--fg)] shadow-lg outline-none will-change-[transform,opacity] [contain:layout_paint] transition-[opacity,transform] duration-100 ease-out data-[starting-style]:scale-[0.98] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0">
             <AlertDialog.Title className="text-[16px] font-medium">
               Delete {confirmDelete?.kind === "project" ? "category" : "task"}?
             </AlertDialog.Title>
@@ -1173,4 +1176,4 @@ export function TasksTab({
       </AlertDialog.Root>
     </div>
   );
-}
+});

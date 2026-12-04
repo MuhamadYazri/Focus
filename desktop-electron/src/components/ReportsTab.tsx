@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState, type SVGProps } from "react";
-import { Tooltip } from "@base-ui/react/tooltip";
+import { memo, useEffect, useMemo, useRef, useState, type SVGProps } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronLeft, ChevronRight, TrendingDown, TrendingUp } from "lucide-react";
 import {
@@ -28,6 +27,25 @@ const PERIODS: { id: ReportPeriod; label: string }[] = [
 
 const SPRING = { type: "spring" as const, stiffness: 460, damping: 34 };
 const UNCAT_KEY = "__uncategorized__";
+
+const SHORT_DATE_FMT = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+});
+const FULL_DATE_FMT = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+const MONTH_FMT = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  year: "numeric",
+});
+const TIME_FMT = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+});
 
 interface ReportsTabProps {
   sessions: SessionItem[];
@@ -68,28 +86,17 @@ function formatHoursMinutes(totalMins: number): string {
 function formatShortDate(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   if (!y || !m || !d) return iso;
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
+  return SHORT_DATE_FMT.format(new Date(y, m - 1, d));
 }
 
 function formatFullDate(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   if (!y || !m || !d) return iso;
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+  return FULL_DATE_FMT.format(new Date(y, m - 1, d));
 }
 
 function formatMonthLabel(year: number, monthIdx: number): string {
-  return new Date(year, monthIdx, 1).toLocaleDateString(undefined, {
-    month: "short",
-    year: "numeric",
-  });
+  return MONTH_FMT.format(new Date(year, monthIdx, 1));
 }
 
 function formatYAxisTick(mins: number): string {
@@ -107,14 +114,13 @@ function diffIsoDays(baseDate: Date, targetIso: string): number {
   return Math.round((target.getTime() - baseDate.getTime()) / msPerDay);
 }
 
-function GradientBarShape(
-  props: SVGProps<SVGRectElement> & { payload?: { total?: number } },
-) {
+function GradientBarShape(rawProps: unknown) {
+  const props = rawProps as SVGProps<SVGRectElement>;
   const x = Number(props.x ?? 0);
   const y = Number(props.y ?? 0);
   const width = Math.max(0, Number(props.width ?? 0));
   const height = Math.max(0, Number(props.height ?? 0));
-  if (height <= 0 || width <= 0) return null;
+  if (height <= 0 || width <= 0) return <g />;
 
   return (
     <rect
@@ -138,18 +144,37 @@ interface BarBucket {
   breakdown: { name: string; color: string; mins: number }[];
 }
 
-export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
+interface HoveredHeatmapCell {
+  iso: string;
+  mins: number;
+  count: number;
+  future: boolean;
+  x: number;
+  y: number;
+}
+
+export const ReportsTab = memo(function ReportsTab({
+  sessions,
+  projects,
+  settings,
+}: ReportsTabProps) {
   const [period, setPeriod] = useState<ReportPeriod>("weekly");
   const [offset, setOffset] = useState(0);
   const [showAllRecent, setShowAllRecent] = useState(false);
+  const [hoveredCell, setHoveredCell] = useState<HoveredHeatmapCell | null>(
+    null,
+  );
+  const heatmapGridRef = useRef<HTMLDivElement>(null);
   const [isWide, setIsWide] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth >= 980 : true,
   );
 
   useEffect(() => {
-    const onResize = () => setIsWide(window.innerWidth >= 980);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const mq = window.matchMedia("(min-width: 980px)");
+    const onChange = (e: MediaQueryListEvent) => setIsWide(e.matches);
+    setIsWide(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
   }, []);
 
   const projectMap = useMemo(() => {
@@ -492,61 +517,61 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
   };
 
   return (
-    <Tooltip.Provider delay={60} closeDelay={30}>
-      <div className="h-full w-full overflow-y-auto pr-1">
-        <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3.5 pb-4">
-          {/* Top Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
-              {PERIODS.map((p) => {
-                const active = period === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      setPeriod(p.id);
-                      setOffset(0);
-                    }}
-                    className={cn(
-                      "relative z-10 h-8 rounded-lg px-3.5 text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/40",
-                      active
-                        ? "text-[var(--primary-fg)]"
-                        : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
-                    )}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="reports-period-pill"
-                        transition={SPRING}
-                        className="absolute inset-0 -z-10 rounded-lg bg-[var(--primary)]"
-                      />
-                    )}
-                    {p.label}
-                  </button>
-                );
-              })}
-            </div>
+    <div className="h-full w-full overflow-y-auto pr-1 [contain:layout_paint]">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3.5 pb-4">
+        {/* Top Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative isolate flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
+            {PERIODS.map((p) => {
+              const active = period === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    setPeriod(p.id);
+                    setOffset(0);
+                  }}
+                  className={cn(
+                    "relative z-10 h-8 rounded-lg px-3.5 text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/40",
+                    active
+                      ? "text-[var(--primary-fg)]"
+                      : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="reports-period-pill"
+                      transition={SPRING}
+                      className="absolute inset-0 -z-10 rounded-lg bg-[var(--primary)]"
+                    />
+                  )}
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
 
-            <div className="flex items-center gap-2.5">
-              <AnimatePresence>
-                {period !== "all" && offset !== 0 && (
-                  <motion.button
-                    type="button"
-                    initial={{ opacity: 0, width: 0 }}
-                    animate={{ opacity: 1, width: "auto" }}
-                    exit={{ opacity: 0, width: 0 }}
-                    onClick={() => setOffset(0)}
-                    className="h-8 overflow-hidden whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/40"
-                  >
-                    {period === "daily"
-                      ? "Today"
-                      : period === "weekly"
-                        ? "This week"
-                        : "This month"}
-                  </motion.button>
-                )}
-              </AnimatePresence>
+          <div className="flex items-center gap-2.5">
+            <AnimatePresence>
+              {period !== "all" && offset !== 0 && (
+                <motion.button
+                  type="button"
+                  initial={{ opacity: 0, scale: 0.94 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.94 }}
+                  transition={{ duration: 0.12 }}
+                  onClick={() => setOffset(0)}
+                  className="h-8 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--fg)] hover:bg-[var(--surface-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/40"
+                >
+                  {period === "daily"
+                    ? "Today"
+                    : period === "weekly"
+                      ? "This week"
+                      : "This month"}
+                </motion.button>
+              )}
+            </AnimatePresence>
 
               <span className="text-right text-[13px] font-medium text-[var(--fg-muted)] tabular-nums">
                 {report.rangeLabel}
@@ -735,7 +760,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                           if (!active || !payload?.length) return null;
                           const bucket = payload[0].payload as BarBucket;
                           return (
-                            <div className="min-w-48 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-[13px] shadow-xl">
+                            <div className="min-w-48 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-[13px] shadow-md">
                               <div className="mb-2 flex items-center justify-between border-b border-[var(--border)]/70 pb-1.5">
                                 <span className="font-medium text-[var(--fg)]">
                                   {bucket.tooltipTitle}
@@ -781,7 +806,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                         dataKey="total"
                         maxBarSize={36}
                         isAnimationActive={false}
-                        shape={<GradientBarShape />}
+                        shape={GradientBarShape}
                         className={canDrillBar ? "cursor-pointer" : undefined}
                         onClick={(entry) => {
                           if (!canDrillBar) return;
@@ -855,7 +880,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                             const item =
                               payload[0].payload as (typeof report.radialData)[number];
                             return (
-                              <div className="min-w-44 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-[13px] shadow-xl">
+                              <div className="min-w-44 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-[13px] shadow-md">
                                 <div className="flex items-center justify-between gap-3">
                                   <span className="flex items-center gap-2 text-[var(--fg-muted)]">
                                     <span
@@ -985,7 +1010,9 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                 </div>
 
                 <div
-                  className="grid flex-1 gap-1"
+                  ref={heatmapGridRef}
+                  onMouseLeave={() => setHoveredCell(null)}
+                  className="relative grid flex-1 gap-1"
                   style={{
                     gridTemplateColumns: `repeat(${heatmap.numWeeks}, minmax(0, 1fr))`,
                   }}
@@ -995,46 +1022,75 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                       {week.map((cell) => {
                         const isToday = cell.iso === todayIso;
                         return (
-                          <Tooltip.Root key={cell.iso}>
-                            <Tooltip.Trigger
-                              render={
-                                <button
-                                  type="button"
-                                  disabled={cell.future}
-                                  aria-label={`${formatFullDate(cell.iso)}: ${cell.future ? "Upcoming" : cell.mins > 0 ? formatHoursMinutes(cell.mins) : "No sessions"}`}
-                                  onClick={() => drillToDate(cell.iso)}
-                                  className={cn(
-                                    "aspect-square w-full rounded-[4px] transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/60",
-                                    !cell.future &&
-                                      "cursor-pointer hover:ring-1 hover:ring-[var(--fg)]/70",
-                                    isToday &&
-                                      "ring-1 ring-[var(--fg)] ring-offset-1 ring-offset-[var(--surface)]",
-                                    heatmapCellClass(cell.mins, cell.future),
-                                  )}
-                                />
-                              }
-                            />
-                            <Tooltip.Portal>
-                              <Tooltip.Positioner sideOffset={6}>
-                                <Tooltip.Popup className="z-50 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12px] text-[var(--fg)] shadow-lg transition-[opacity,transform] duration-100 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
-                                  <div className="font-medium">
-                                    {formatFullDate(cell.iso)}
-                                  </div>
-                                  <div className="mt-0.5 text-[var(--fg-muted)]">
-                                    {cell.future
-                                      ? "Upcoming"
-                                      : cell.mins > 0
-                                        ? `${formatHoursMinutes(cell.mins)} · ${cell.count} ${cell.count === 1 ? "session" : "sessions"}`
-                                        : "No sessions"}
-                                  </div>
-                                </Tooltip.Popup>
-                              </Tooltip.Positioner>
-                            </Tooltip.Portal>
-                          </Tooltip.Root>
+                          <button
+                            key={cell.iso}
+                            type="button"
+                            disabled={cell.future}
+                            onClick={() => drillToDate(cell.iso)}
+                            onMouseEnter={(e) => {
+                              const grid = heatmapGridRef.current;
+                              if (!grid) return;
+                              const gRect = grid.getBoundingClientRect();
+                              const cRect =
+                                e.currentTarget.getBoundingClientRect();
+                              setHoveredCell({
+                                iso: cell.iso,
+                                mins: cell.mins,
+                                count: cell.count,
+                                future: cell.future,
+                                x: cRect.left - gRect.left + cRect.width / 2,
+                                y: cRect.top - gRect.top,
+                              });
+                            }}
+                            onFocus={(e) => {
+                              const grid = heatmapGridRef.current;
+                              if (!grid) return;
+                              const gRect = grid.getBoundingClientRect();
+                              const cRect =
+                                e.currentTarget.getBoundingClientRect();
+                              setHoveredCell({
+                                iso: cell.iso,
+                                mins: cell.mins,
+                                count: cell.count,
+                                future: cell.future,
+                                x: cRect.left - gRect.left + cRect.width / 2,
+                                y: cRect.top - gRect.top,
+                              });
+                            }}
+                            onBlur={() => setHoveredCell(null)}
+                            className={cn(
+                              "aspect-square w-full rounded-[4px] transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/60",
+                              !cell.future &&
+                                "cursor-pointer hover:ring-1 hover:ring-[var(--fg)]/70",
+                              isToday &&
+                                "ring-1 ring-[var(--fg)] ring-offset-1 ring-offset-[var(--surface)]",
+                              heatmapCellClass(cell.mins, cell.future),
+                            )}
+                          />
                         );
                       })}
                     </div>
                   ))}
+
+                  {hoveredCell && (
+                    <div
+                      style={{
+                        transform: `translate3d(${hoveredCell.x}px, ${hoveredCell.y - 8}px, 0) translate(-50%, -100%)`,
+                      }}
+                      className="pointer-events-none absolute top-0 left-0 z-50 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12px] text-[var(--fg)] shadow-md will-change-transform"
+                    >
+                      <div className="font-medium">
+                        {formatFullDate(hoveredCell.iso)}
+                      </div>
+                      <div className="mt-0.5 text-[var(--fg-muted)]">
+                        {hoveredCell.future
+                          ? "Upcoming"
+                          : hoveredCell.mins > 0
+                            ? `${formatHoursMinutes(hoveredCell.mins)} · ${hoveredCell.count} ${hoveredCell.count === 1 ? "session" : "sessions"}`
+                            : "No sessions"}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1074,10 +1130,7 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
                   const proj = s.projectId
                     ? projectMap.get(s.projectId)
                     : undefined;
-                  const timeStr = new Date(s.completedAt).toLocaleTimeString(
-                    undefined,
-                    { hour: "2-digit", minute: "2-digit" },
-                  );
+                  const timeStr = TIME_FMT.format(new Date(s.completedAt));
                   return (
                     <div
                       key={s.id}
@@ -1108,6 +1161,5 @@ export function ReportsTab({ sessions, projects, settings }: ReportsTabProps) {
           </div>
         </div>
       </div>
-    </Tooltip.Provider>
   );
-}
+});

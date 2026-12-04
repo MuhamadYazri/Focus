@@ -169,7 +169,7 @@ export function MiniIsland() {
             ? "opacity 550ms ease-out"
             : "opacity 180ms ease-out",
         }}
-        className="app-drag flex h-full w-full cursor-grab items-center justify-between gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 pr-2 pl-3.5 text-[var(--fg)] shadow-[0_4px_10px_rgba(0,0,0,0.10)] backdrop-blur-md active:cursor-grabbing dark:shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+        className="app-drag flex h-full w-full cursor-grab items-center justify-between gap-2.5 rounded-full border border-[var(--border)] bg-[var(--surface)] pr-2 pl-3.5 text-[var(--fg)] shadow-[0_4px_10px_rgba(0,0,0,0.12)] will-change-[opacity] transform-gpu active:cursor-grabbing dark:shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
       >
         {/* Left: Status dot + static-width Clash Display countdown + subtle context label */}
         <div

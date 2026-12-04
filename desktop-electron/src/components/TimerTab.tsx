@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Popover } from "@base-ui/react/popover";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import {
   Check,
   CloudRain,
@@ -17,6 +17,7 @@ import {
   Waves,
   X,
 } from "lucide-react";
+import { syncSoundscapeAudio } from "../lib/audio";
 import { cn } from "../lib/utils";
 import {
   classifyTaskSchedule,
@@ -32,6 +33,11 @@ import {
 
 const SPRING = { type: "spring" as const, stiffness: 460, damping: 34 };
 const ROLL_SPRING = { type: "spring" as const, stiffness: 360, damping: 30 };
+const WEEKDAY_FMT = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+const DATE_FMT = new Intl.DateTimeFormat("en-US", {
+  day: "numeric",
+  month: "short",
+});
 
 const MODES: { id: TimerModeKey; label: string }[] = [
   { id: "work", label: "Focus" },
@@ -72,8 +78,8 @@ function formatHoursMinutes(totalMins: number): string {
   return `${h}h ${m}m`;
 }
 
-/** Single rolling digit with vertical filmstrip spring transition. */
-function RollingSingleDigit({
+/** Single rolling digit with zero-layout GPU filmstrip spring transition. */
+const RollingSingleDigit = memo(function RollingSingleDigit({
   digit,
   className,
 }: {
@@ -82,21 +88,24 @@ function RollingSingleDigit({
 }) {
   return (
     <span className="relative inline-flex h-[1em] w-[0.68em] items-center justify-center overflow-visible">
-      <AnimatePresence mode="popLayout" initial={false}>
+      <AnimatePresence mode="sync" initial={false}>
         <motion.span
           key={digit}
           initial={{ y: "-38%", opacity: 0 }}
           animate={{ y: "0%", opacity: 1 }}
           exit={{ y: "38%", opacity: 0 }}
           transition={ROLL_SPRING}
-          className={cn("inline-block leading-none", className)}
+          className={cn(
+            "absolute inset-0 flex items-center justify-center leading-none transform-gpu will-change-[transform,opacity]",
+            className,
+          )}
         >
           {digit}
         </motion.span>
       </AnimatePresence>
     </span>
   );
-}
+});
 
 /**
  * Exact mobile RollingTwoDigits signature scaled for monumental desktop presence:
@@ -149,7 +158,7 @@ function formatEditorialLines(
   return ["Focus", "Session"];
 }
 
-export function TimerTab({
+export const TimerTab = memo(function TimerTab({
   timer,
   settings,
   tasks,
@@ -238,13 +247,14 @@ export function TimerTab({
   const mins = Math.floor(timer.timeLeft / 60);
   const secs = timer.timeLeft % 60;
 
-  // Date & vertical cycle drum values
-  const now = new Date();
-  const dayShort = now.toLocaleDateString("en-US", { weekday: "short" }) + ",";
-  const dateShort = now.toLocaleDateString("en-US", {
-    day: "numeric",
-    month: "short",
-  });
+  // Date & vertical cycle drum values (memoized per day so 1Hz ticks don't reformat)
+  const { dayShort, dateShort } = useMemo(() => {
+    const now = new Date();
+    return {
+      dayShort: WEEKDAY_FMT.format(now) + ",",
+      dateShort: DATE_FMT.format(now),
+    };
+  }, [todayIso]);
 
   const totalCycles = activeTask
     ? Math.max(1, activeTask.estimatedPomos)
@@ -278,44 +288,50 @@ export function TimerTab({
   const isSoundActive = currentSound !== "none";
   const soundLabel =
     SOUNDSCAPES.find((s) => s.id === currentSound)?.label ?? "Silent";
-  const soundVolPct = Math.round((settings.soundVolume ?? 0.6) * 100);
+  const [localVolume, setLocalVolume] = useState(settings.soundVolume ?? 0.6);
+  useEffect(() => {
+    setLocalVolume(settings.soundVolume ?? 0.6);
+  }, [settings.soundVolume]);
+  const soundVolPct = Math.round(localVolume * 100);
 
   const completedSubtaskCount = activeSubtasks.filter((s) => s.completed).length;
 
   return (
-    <div className="flex h-full min-h-0 w-full overflow-y-auto pr-1">
+    <div className="flex h-full min-h-0 w-full overflow-y-auto pr-1 [contain:layout_paint]">
       <div className="mx-auto my-auto grid w-full max-w-[980px] grid-cols-1 items-center gap-6 py-1 lg:grid-cols-[minmax(0,480px)_390px] lg:justify-center lg:gap-10 xl:grid-cols-[minmax(0,520px)_400px] xl:gap-12">
         {/* LEFT HERO STAGE: Monumental Desktop Focus Studio */}
         <div className="flex min-w-0 flex-col justify-between gap-5 xl:gap-7">
           {/* 1. Top Control Strip: Mode Pill + Strict Switch adjacent */}
           <div className="flex flex-wrap items-center justify-start gap-3">
-            <div className="relative isolate flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1">
-              {MODES.map((m) => {
-                const selected = timer.mode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => onModeChange(m.id)}
-                    className={cn(
-                      "relative z-10 min-w-[70px] rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35",
-                      selected
-                        ? "text-[var(--primary-fg)]"
-                        : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
-                    )}
-                  >
-                    {selected && (
-                      <motion.span
-                        layoutId="timer-mode-pill"
-                        transition={SPRING}
-                        className="absolute inset-0 -z-10 rounded-full bg-[var(--primary)] shadow-xs"
-                      />
-                    )}
-                    {m.label}
-                  </button>
-                );
-              })}
-            </div>
+            <LayoutGroup id="timer-mode">
+              <div className="relative isolate flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1">
+                {MODES.map((m) => {
+                  const selected = timer.mode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onModeChange(m.id)}
+                      className={cn(
+                        "relative z-10 min-w-[70px] rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/35",
+                        selected
+                          ? "text-[var(--primary-fg)]"
+                          : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
+                      )}
+                    >
+                      {selected && (
+                        <motion.span
+                          layoutId="timer-mode-pill"
+                          transition={SPRING}
+                          className="absolute inset-0 -z-10 rounded-full bg-[var(--primary)] shadow-xs"
+                        />
+                      )}
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </LayoutGroup>
 
             <motion.button
               type="button"
@@ -345,13 +361,14 @@ export function TimerTab({
                 )}
               >
                 <motion.span
-                  layout
+                  initial={false}
+                  animate={{ x: settings.strictMode ? 16 : 0 }}
                   transition={SPRING}
                   className={cn(
-                    "h-4 w-4 rounded-full shadow-xs",
+                    "h-4 w-4 rounded-full shadow-xs will-change-transform",
                     settings.strictMode
-                      ? "ml-auto bg-[var(--primary-fg)]"
-                      : "ml-0 bg-[var(--fg-muted)]/60 group-hover:bg-[var(--fg)]/75",
+                      ? "bg-[var(--primary-fg)]"
+                      : "bg-[var(--fg-muted)]/60 group-hover:bg-[var(--fg)]/75",
                   )}
                 />
               </span>
@@ -542,8 +559,8 @@ export function TimerTab({
 
             <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]">
               <div
-                className="h-full rounded-full bg-[var(--fg)] transition-[width] duration-300"
-                style={{ width: `${dailyGoalPct}%` }}
+                className="h-full w-full origin-left rounded-full bg-[var(--fg)] transition-transform duration-300 will-change-transform"
+                style={{ transform: `scaleX(${dailyGoalPct / 100})` }}
               />
             </div>
           </div>
@@ -847,7 +864,14 @@ export function TimerTab({
                 max={100}
                 disabled={!isSoundActive}
                 value={soundVolPct}
-                onChange={(e) => onSetSoundVolume(Number(e.target.value) / 100)}
+                onChange={(e) => {
+                  const nextVol = Number(e.target.value) / 100;
+                  setLocalVolume(nextVol);
+                  syncSoundscapeAudio(currentSound, nextVol);
+                }}
+                onPointerUp={() => onSetSoundVolume(localVolume)}
+                onKeyUp={() => onSetSoundVolume(localVolume)}
+                onBlur={() => onSetSoundVolume(localVolume)}
                 aria-label="Soundscape volume"
                 className="h-1 w-full cursor-pointer accent-[var(--fg)] disabled:cursor-not-allowed"
               />
@@ -860,4 +884,4 @@ export function TimerTab({
       </div>
     </div>
   );
-}
+});

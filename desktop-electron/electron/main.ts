@@ -27,8 +27,11 @@ import {
 } from "./sync";
 import { FocusTimerEngine } from "./timer";
 
-// Enable transparent window compositing cleanly on Linux X11/Wayland
+// Enable transparent window compositing + hardware GPU rasterization on Linux
 app.commandLine.appendSwitch("enable-transparent-visuals");
+app.commandLine.appendSwitch("ignore-gpu-blocklist");
+app.commandLine.appendSwitch("enable-gpu-rasterization");
+app.commandLine.appendSwitch("enable-zero-copy");
 
 const PILL_PAD = 18;
 const PILL_W = 260;
@@ -58,8 +61,10 @@ const timerEngine = new FocusTimerEngine(
 );
 
 function broadcast(channel: string, payload: unknown): void {
+  const skipHidden = channel === "timer-state";
   for (const win of [mainWin, miniWin]) {
     if (win && !win.isDestroyed()) {
+      if (skipHidden && !win.isVisible()) continue;
       win.webContents.send(channel, payload);
     }
   }
@@ -217,7 +222,6 @@ function registerIpc(): void {
     };
     storage.saveSettings(next);
     syncManager.markDirtyAndSchedule(false);
-    broadcast("data-changed", undefined);
     return next;
   });
 
@@ -528,6 +532,7 @@ function registerIpc(): void {
         broadcast("window-morph", { phase: "to-mini", ...insets });
 
         await sleep(195);
+        miniWin.webContents.send("timer-state", timerEngine.snapshot());
         miniWin.setAlwaysOnTop(true, "floating");
         miniWin.setBounds({
           x: targetMini.x,
@@ -557,6 +562,7 @@ function registerIpc(): void {
         });
         const wa = targetDisplay.workArea;
 
+        mainWin.webContents.send("timer-state", timerEngine.snapshot());
         mainWin.setBounds(wa);
         await sleep(16);
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { LayoutGroup, motion } from "motion/react";
+import { motion } from "motion/react";
 import {
   BarChart3,
   CheckSquare,
@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { Toaster, toast } from "sonner";
+import { GooeyNav, type GooeyNavItem } from "./components/GooeyNav";
 import { ReportsTab } from "./components/ReportsTab";
 import { SettingsTab } from "./components/SettingsTab";
 import { TasksTab } from "./components/TasksTab";
@@ -46,7 +47,6 @@ import {
   windowClose,
   windowMinimize,
 } from "./lib/tauri";
-import { cn } from "./lib/utils";
 import type {
   BootstrapPayload,
   DesktopSettings,
@@ -61,14 +61,14 @@ import type {
 
 type TabId = "timer" | "tasks" | "reports" | "settings";
 
-const TABS: { id: TabId; label: string; icon: typeof Timer }[] = [
-  { id: "timer", label: "Timer", icon: Timer },
-  { id: "tasks", label: "Tasks", icon: CheckSquare },
-  { id: "reports", label: "Reports", icon: BarChart3 },
-  { id: "settings", label: "Settings", icon: Settings },
-];
+const TAB_IDS: TabId[] = ["timer", "tasks", "reports", "settings"];
 
-const SPRING = { type: "spring" as const, stiffness: 460, damping: 34 };
+const GOOEY_NAV_ITEMS: GooeyNavItem[] = [
+  { label: "Timer", icon: <Timer className="stroke-[1.7]" /> },
+  { label: "Tasks", icon: <CheckSquare className="stroke-[1.7]" /> },
+  { label: "Reports", icon: <BarChart3 className="stroke-[1.7]" /> },
+  { label: "Settings", icon: <Settings className="stroke-[1.7]" /> },
+];
 
 const EMPTY_TASKS: TaskItem[] = [];
 const EMPTY_PROJECTS: ProjectItem[] = [];
@@ -410,6 +410,11 @@ export function App() {
     [applyBootstrap],
   );
 
+  const handleGooeyTabChange = useCallback((index: number) => {
+    const next = TAB_IDS[index];
+    if (next) setActiveTab(next);
+  }, []);
+
   useEffect(() => {
     syncSoundscapeAudio(settings.soundscape, settings.soundVolume);
   }, [settings.soundscape, settings.soundVolume]);
@@ -424,7 +429,7 @@ export function App() {
 
       <div className="flex h-full min-h-0 w-full flex-col">
         {/* Frameless Custom Titlebar + Top Navigation Bar */}
-        <header className="flex h-15 shrink-0 items-center justify-between border-b border-[var(--border)] px-5 select-none">
+        <header className="relative z-20 flex h-15 shrink-0 items-center justify-between border-b border-[var(--border)] px-5 select-none">
           <div className="flex items-center gap-2.5">
             <div className="h-2.5 w-2.5 rounded-full bg-[var(--accent-orange)]" />
             <span className="text-[16px] font-semibold tracking-tight">
@@ -432,37 +437,17 @@ export function App() {
             </span>
           </div>
 
-        <LayoutGroup id="top-nav">
-          <nav className="relative isolate flex items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
-            {TABS.map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={cn(
-                    "relative z-10 flex h-8 items-center gap-2 rounded-lg px-3.5 text-[13.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fg)]/20",
-                    active
-                      ? "text-[var(--primary-fg)]"
-                      : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
-                  )}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="top-nav-pill"
-                      transition={SPRING}
-                      className="absolute inset-0 -z-10 rounded-lg bg-[var(--primary)] shadow-xs"
-                    />
-                  )}
-                  <Icon className="h-4 w-4 stroke-[1.6]" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </LayoutGroup>
+        <GooeyNav
+          items={GOOEY_NAV_ITEMS}
+          activeIndex={Math.max(0, TAB_IDS.indexOf(activeTab))}
+          onChange={handleGooeyTabChange}
+          theme={isDark ? "dark" : "light"}
+          size="sm"
+          spread={0}
+          animationTime={200}
+          timeVariance={600}
+          gooeyness={1}
+        />
 
         <div className="flex items-center gap-2">
           <motion.button

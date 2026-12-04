@@ -33,9 +33,6 @@ app.commandLine.appendSwitch("ignore-gpu-blocklist");
 app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("enable-zero-copy");
 
-const PILL_PAD = 18;
-const PILL_W = 260;
-const PILL_H = 44;
 const MINI_WIN_W = 296;
 const MINI_WIN_H = 80;
 
@@ -68,26 +65,6 @@ function broadcast(channel: string, payload: unknown): void {
       win.webContents.send(channel, payload);
     }
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function computePillInsets(
-  mainBounds: Rectangle,
-  pillX: number,
-  pillY: number,
-): { top: number; right: number; bottom: number; left: number } {
-  const mw = mainBounds.width;
-  const mh = mainBounds.height;
-  const pw = Math.min(PILL_W, mw);
-  const ph = Math.min(PILL_H, mh);
-  const left = Math.max(0, Math.min(mw - pw, pillX - mainBounds.x));
-  const top = Math.max(0, Math.min(mh - ph, pillY - mainBounds.y));
-  const right = Math.max(0, mw - left - pw);
-  const bottom = Math.max(0, mh - top - ph);
-  return { top, right, bottom, left };
 }
 
 function pointInRect(r: Rectangle, x: number, y: number): boolean {

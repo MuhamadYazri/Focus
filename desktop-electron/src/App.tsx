@@ -3,12 +3,9 @@ import { LayoutGroup, motion } from "motion/react";
 import {
   BarChart3,
   CheckSquare,
-  Maximize2,
   Minus,
   Moon,
-  Pause,
   PictureInPicture2,
-  Play,
   Settings,
   Sun,
   Timer,
@@ -32,7 +29,6 @@ import {
   onSessionFinished,
   onThemeChanged,
   onTimerState,
-  onWindowMorph,
   setDarkTheme,
   setMiniIslandVisible,
   setSoundVolume,
@@ -49,9 +45,8 @@ import {
   updateTask,
   windowClose,
   windowMinimize,
-  type WindowMorphPayload,
 } from "./lib/tauri";
-import { cn, rbSpringEasing } from "./lib/utils";
+import { cn } from "./lib/utils";
 import type {
   BootstrapPayload,
   DesktopSettings,
@@ -107,9 +102,6 @@ export function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [isDark, setIsDark] = useState(true);
   const [miniVisible, setMiniVisible] = useState(false);
-  const shellRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const pillOverlayRef = useRef<HTMLDivElement>(null);
   const [timer, setTimer] = useState<TimerSnapshot>({
     mode: "work",
     timeLeft: 25 * 60,
@@ -119,101 +111,6 @@ export function App() {
     activeTaskId: null,
     activeTaskTitle: null,
   });
-
-  const runClipMorph = useCallback((payload: WindowMorphPayload) => {
-    const el = shellRef.current;
-    const contentEl = contentRef.current;
-    const pillEl = pillOverlayRef.current;
-    if (!el || typeof el.animate !== "function") return;
-
-    [el, contentEl, pillEl].forEach((node) =>
-      node?.getAnimations().forEach((a) => a.cancel()),
-    );
-
-    const pillClip = `inset(${payload.top}px ${payload.right}px ${payload.bottom}px ${payload.left}px round 22px)`;
-    const fullClip = "inset(0px 0px 0px 0px round 0px)";
-
-    if (payload.phase === "idle") {
-      el.style.clipPath = "";
-      el.style.willChange = "";
-      if (contentEl) {
-        contentEl.style.opacity = "";
-        contentEl.style.willChange = "";
-      }
-      if (pillEl) pillEl.style.opacity = "0";
-      return;
-    }
-
-    if (pillEl) {
-      pillEl.style.left = `${payload.left}px`;
-      pillEl.style.top = `${payload.top}px`;
-    }
-
-    if (payload.phase === "to-mini") {
-      el.style.willChange = "clip-path";
-      if (contentEl) contentEl.style.willChange = "opacity";
-      el.animate([{ clipPath: fullClip }, { clipPath: pillClip }], {
-        duration: 210,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-        fill: "forwards",
-      });
-      contentEl?.animate([{ opacity: 1 }, { opacity: 0 }], {
-        duration: 130,
-        easing: "ease-out",
-        fill: "forwards",
-      });
-      pillEl?.animate(
-        [{ opacity: 0 }, { opacity: 1, offset: 0.5 }, { opacity: 1 }],
-        {
-          duration: 200,
-          easing: "ease-out",
-          fill: "forwards",
-        },
-      );
-    } else if (payload.phase === "from-mini") {
-      el.style.willChange = "clip-path";
-      el.style.clipPath = pillClip;
-      if (contentEl) {
-        contentEl.style.willChange = "opacity";
-        contentEl.style.opacity = "0";
-      }
-      if (pillEl) pillEl.style.opacity = "1";
-
-      requestAnimationFrame(() => {
-        el.style.clipPath = "";
-        if (contentEl) contentEl.style.opacity = "";
-        if (pillEl) pillEl.style.opacity = "0";
-
-        const anim = el.animate(
-          [{ clipPath: pillClip }, { clipPath: fullClip }],
-          {
-            duration: 460,
-            easing: rbSpringEasing(),
-          },
-        );
-        pillEl?.animate([{ opacity: 1 }, { opacity: 0 }], {
-          duration: 140,
-          easing: "ease-out",
-        });
-        contentEl?.animate(
-          [{ opacity: 0 }, { opacity: 0, offset: 0.22 }, { opacity: 1 }],
-          {
-            duration: 380,
-            easing: "ease-out",
-          },
-        );
-        anim.onfinish = () => {
-          el.style.clipPath = "";
-          el.style.willChange = "";
-          if (contentEl) {
-            contentEl.style.opacity = "";
-            contentEl.style.willChange = "";
-          }
-          if (pillEl) pillEl.style.opacity = "0";
-        };
-      });
-    }
-  }, []);
 
   const applyBootstrap = useCallback((data: BootstrapPayload) => {
     setBootstrap(data);
@@ -234,7 +131,6 @@ export function App() {
     let unlistenFinished: (() => void) | undefined;
     let unlistenTheme: (() => void) | undefined;
     let unlistenMini: (() => void) | undefined;
-    let unlistenMorph: (() => void) | undefined;
 
     refreshBootstrap();
 
@@ -260,11 +156,6 @@ export function App() {
     }).then((fn) => {
       unlistenMini = fn;
     });
-    onWindowMorph((payload) => {
-      runClipMorph(payload);
-    }).then((fn) => {
-      unlistenMorph = fn;
-    });
 
     return () => {
       unlistenTimer?.();
@@ -272,9 +163,8 @@ export function App() {
       unlistenFinished?.();
       unlistenTheme?.();
       unlistenMini?.();
-      unlistenMorph?.();
     };
-  }, [refreshBootstrap, runClipMorph]);
+  }, [refreshBootstrap]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -359,10 +249,6 @@ export function App() {
       const result = await setMiniIslandVisible(next);
       setMiniVisible(result);
     } catch (err) {
-      if (shellRef.current) {
-        shellRef.current.getAnimations().forEach((a) => a.cancel());
-        shellRef.current.style.clipPath = "";
-      }
       toast.error(String(err));
     }
   }, [miniVisible]);
@@ -528,119 +414,15 @@ export function App() {
     syncSoundscapeAudio(settings.soundscape, settings.soundVolume);
   }, [settings.soundscape, settings.soundVolume]);
 
-  const morphMins = String(Math.floor(timer.timeLeft / 60)).padStart(2, "0");
-  const morphSecs = String(timer.timeLeft % 60).padStart(2, "0");
-  const morphLabel =
-    (timer.activeTaskId
-      ? tasks.find((t) => t.id === timer.activeTaskId && !t.isDeleted)?.title
-      : undefined) ||
-    (timer.mode === "short_break"
-      ? "Short break"
-      : timer.mode === "long_break"
-        ? "Long break"
-        : "Focus");
-  const morphAccent = timer.isRunning
-    ? timer.mode === "work"
-      ? "#f97316"
-      : "#10b981"
-    : "var(--fg-muted)";
-  const morphProgress =
-    timer.totalSecs > 0
-      ? Math.max(0, Math.min(1, 1 - timer.timeLeft / timer.totalSecs))
-      : 0;
-  const morphRingR = 14.5;
-  const morphRingCirc = 2 * Math.PI * morphRingR;
-  const morphRingOffset = morphRingCirc * (1 - morphProgress);
-
   return (
-    <div
-      ref={shellRef}
-      className="relative flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]"
-    >
-
-      {/* Dynamic Island Pill Morph Overlay (border-transparent matches MiniIsland 1px border-box without drawing a double ring) */}
-      <div
-        ref={pillOverlayRef}
-        style={{ opacity: 0 }}
-        className="pointer-events-none absolute z-40 flex h-[44px] w-[260px] items-center justify-between gap-2.5 rounded-full border border-transparent pr-2 pl-3.5 text-[var(--fg)] select-none"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <span
-            className="h-2 w-2 shrink-0 rounded-full"
-            style={{ backgroundColor: morphAccent }}
-          />
-          <div className="font-clash flex shrink-0 items-center text-[18px] leading-none font-semibold">
-            <span className="inline-block w-[0.68em] text-center">
-              {morphMins[0]}
-            </span>
-            <span className="inline-block w-[0.68em] text-center">
-              {morphMins[1]}
-            </span>
-            <span className="inline-block w-[0.34em] text-center text-[15px] opacity-45">
-              :
-            </span>
-            <span className="inline-block w-[0.68em] text-center">
-              {morphSecs[0]}
-            </span>
-            <span className="inline-block w-[0.68em] text-center">
-              {morphSecs[1]}
-            </span>
-          </div>
-          <span className="h-3.5 w-px shrink-0 bg-[var(--border)]" />
-          <span className="truncate text-[12px] font-medium text-[var(--fg-muted)]">
-            {morphLabel}
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          <div className="relative flex h-8 w-8 items-center justify-center">
-            <svg
-              className="pointer-events-none absolute inset-0 -rotate-90"
-              width="32"
-              height="32"
-              viewBox="0 0 32 32"
-            >
-              <circle
-                cx="16"
-                cy="16"
-                r={morphRingR}
-                fill="none"
-                stroke="var(--border)"
-                strokeWidth="1.75"
-              />
-              <circle
-                cx="16"
-                cy="16"
-                r={morphRingR}
-                fill="none"
-                stroke={morphAccent}
-                strokeWidth="1.75"
-                strokeLinecap="round"
-                strokeDasharray={morphRingCirc}
-                strokeDashoffset={morphRingOffset}
-              />
-            </svg>
-            <span className="relative z-10 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--primary-fg)]">
-              {timer.isRunning ? (
-                <Pause className="h-3 w-3 fill-current" />
-              ) : (
-                <Play className="ml-0.5 h-3 w-3 fill-current" />
-              )}
-            </span>
-          </div>
-          <span className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--fg-muted)]">
-            <Maximize2 className="h-3.5 w-3.5 stroke-[1.6]" />
-          </span>
-        </div>
-      </div>
-
+    <div className="relative flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]">
       <Toaster
         position="bottom-right"
         theme={isDark ? "dark" : "light"}
         richColors={false}
       />
 
-      <div ref={contentRef} className="flex h-full min-h-0 w-full flex-col">
+      <div className="flex h-full min-h-0 w-full flex-col">
         {/* Frameless Custom Titlebar + Top Navigation Bar */}
         <header className="flex h-15 shrink-0 items-center justify-between border-b border-[var(--border)] px-5 select-none">
           <div className="flex items-center gap-2.5">

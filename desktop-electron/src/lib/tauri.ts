@@ -121,6 +121,11 @@ export const snoozeTaskReminder = (taskId: string, minutes = 10) =>
   invoke<void>("snooze_task_reminder", { taskId, minutes });
 export const completeTaskFromReminder = (taskId: string) =>
   invoke<BootstrapPayload>("complete_task_from_reminder", { taskId });
+export const reminderRunTask = (taskId: string) =>
+  invoke<void>("reminder_run_task", { taskId });
+export const hideReminderWindow = () => invoke<void>("hide_reminder_window");
+export const resizeReminderWindow = (height: number) =>
+  invoke<void>("resize_reminder_window", { height });
 
 export const createProject = (name: string, color: string) =>
   invoke<BootstrapPayload>("create_project", { name, color });
@@ -240,4 +245,10 @@ export async function onTaskReminder(
   cb: (payload: TaskReminderEvent) => void,
 ): Promise<UnlistenFn> {
   return listen<TaskReminderEvent>("task-reminder", cb);
+}
+
+export async function onNavigateTab(
+  cb: (tab: "timer" | "tasks" | "reports" | "settings") => void,
+): Promise<UnlistenFn> {
+  return listen<"timer" | "tasks" | "reports" | "settings">("navigate-tab", cb);
 }

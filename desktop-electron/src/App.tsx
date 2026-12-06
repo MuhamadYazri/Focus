@@ -7,17 +7,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import {
   BarChart3,
-  Bell,
-  Check,
   CheckSquare,
-  Clock,
   Minus,
   Moon,
   PictureInPicture2,
-  Play,
   Settings,
   Sun,
   Timer,
@@ -35,7 +31,6 @@ const ReportsTab = lazy(() =>
 );
 import { playCompletionChime, syncSoundscapeAudio } from "./lib/audio";
 import {
-  completeTaskFromReminder,
   createProject,
   createTask,
   deleteProject,
@@ -44,15 +39,14 @@ import {
   isTauriRuntime,
   onDataChanged,
   onMiniVisibilityChanged,
+  onNavigateTab,
   onSessionFinished,
-  onTaskReminder,
   onThemeChanged,
   onTimerState,
   setDarkTheme,
   setMiniIslandVisible,
   setSoundVolume,
   setSoundscape,
-  snoozeTaskReminder,
   timerRestart,
   timerSelectTask,
   timerSetMode,
@@ -74,7 +68,6 @@ import type {
   SyncStateItem,
   TaskInput,
   TaskItem,
-  TaskReminderEvent,
   TimerModeKey,
   TimerSnapshot,
 } from "./types";
@@ -123,9 +116,6 @@ export function App() {
   const [isDark, setIsDark] = useState(true);
   const [miniVisible, setMiniVisible] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [pendingReminders, setPendingReminders] = useState<TaskReminderEvent[]>(
-    [],
-  );
   const [timer, setTimer] = useState<TimerSnapshot>({
     mode: "work",
     timeLeft: 25 * 60,
@@ -155,7 +145,7 @@ export function App() {
     let unlistenFinished: (() => void) | undefined;
     let unlistenTheme: (() => void) | undefined;
     let unlistenMini: (() => void) | undefined;
-    let unlistenReminder: (() => void) | undefined;
+    let unlistenNav: (() => void) | undefined;
 
     refreshBootstrap();
 
@@ -181,14 +171,10 @@ export function App() {
     }).then((fn) => {
       unlistenMini = fn;
     });
-    onTaskReminder((evt) => {
-      playCompletionChime();
-      setPendingReminders((prev) => [
-        evt,
-        ...prev.filter((item) => item.taskId !== evt.taskId),
-      ]);
+    onNavigateTab((tab) => {
+      setActiveTab(tab);
     }).then((fn) => {
-      unlistenReminder = fn;
+      unlistenNav = fn;
     });
 
     return () => {
@@ -197,42 +183,9 @@ export function App() {
       unlistenFinished?.();
       unlistenTheme?.();
       unlistenMini?.();
-      unlistenReminder?.();
+      unlistenNav?.();
     };
   }, [refreshBootstrap]);
-
-  const handleReminderRun = useCallback(async (evt: TaskReminderEvent) => {
-    setPendingReminders((prev) =>
-      prev.filter((item) => item.taskId !== evt.taskId),
-    );
-    if (isTauriRuntime()) {
-      setTimer(await timerSelectTask(evt.taskId));
-    }
-    setActiveTab("timer");
-  }, []);
-
-  const handleReminderSnooze = useCallback(async (evt: TaskReminderEvent) => {
-    setPendingReminders((prev) =>
-      prev.filter((item) => item.taskId !== evt.taskId),
-    );
-    if (isTauriRuntime()) {
-      await snoozeTaskReminder(evt.taskId, 10);
-    }
-    toast.info("Snoozed for 10 minutes", { description: evt.title });
-  }, []);
-
-  const handleReminderOkay = useCallback(
-    async (evt: TaskReminderEvent) => {
-      setPendingReminders((prev) =>
-        prev.filter((item) => item.taskId !== evt.taskId),
-      );
-      if (isTauriRuntime()) {
-        applyBootstrap(await completeTaskFromReminder(evt.taskId));
-      }
-      toast.success("Task completed", { description: evt.title });
-    },
-    [applyBootstrap],
-  );
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -525,71 +478,6 @@ export function App() {
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]">
       <AppToaster />
-      <div className="pointer-events-none fixed top-16 right-5 z-50 flex w-[340px] max-w-[calc(100vw-2.5rem)] flex-col gap-2.5">
-        <AnimatePresence initial={false}>
-          {pendingReminders.map((rem) => (
-            <motion.div
-              key={rem.taskId}
-              initial={{ opacity: 0, y: -12, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.96 }}
-              transition={{ type: "spring", stiffness: 460, damping: 32 }}
-              className="pointer-events-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-lg"
-            >
-              <div className="flex items-start gap-3">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-elevated)] text-[var(--fg)]">
-                  <Bell className="h-4 w-4 stroke-[1.8]" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-[12px] text-[var(--fg-muted)]">
-                    <span className="font-medium text-[var(--fg)]">
-                      {rem.isSnoozed ? "Snoozed reminder" : "Reminder"}
-                    </span>
-                    {rem.reminderTime && (
-                      <span className="tabular-nums">· {rem.reminderTime}</span>
-                    )}
-                    {rem.categoryName && (
-                      <span className="truncate">· {rem.categoryName}</span>
-                    )}
-                  </div>
-                  <p className="mt-0.5 truncate text-[14px] font-medium text-[var(--fg)]">
-                    {rem.title}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-3 flex items-center justify-end gap-1.5">
-                {rem.isFocusTask && (
-                  <button
-                    type="button"
-                    onClick={() => void handleReminderRun(rem)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 text-[12px] font-medium text-[var(--primary-fg)] transition-opacity hover:opacity-90"
-                  >
-                    <Play className="h-3 w-3 fill-current" />
-                    Run
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void handleReminderSnooze(rem)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)]"
-                >
-                  <Clock className="h-3 w-3" />
-                  Snooze 10m
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleReminderOkay(rem)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-[12px] font-medium text-[var(--fg)] transition-colors hover:bg-[var(--primary)] hover:text-[var(--primary-fg)]"
-                >
-                  <Check className="h-3.5 w-3.5 stroke-[2.2]" />
-                  Okay
-                </button>
-              </div>
-            </motion.div>
-          ))}
-        </AnimatePresence>
-      </div>
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}

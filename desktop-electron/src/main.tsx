@@ -3,10 +3,18 @@ import { createRoot } from "react-dom/client";
 import "./index.css";
 import { App } from "./App";
 import { MiniIsland } from "./MiniIsland";
+import { ReminderPopup } from "./ReminderPopup";
 
-const isMini =
-  new URLSearchParams(window.location.search).get("window") === "mini";
+const winMode = new URLSearchParams(window.location.search).get("window");
 
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>{isMini ? <MiniIsland /> : <App />}</StrictMode>,
+  <StrictMode>
+    {winMode === "mini" ? (
+      <MiniIsland />
+    ) : winMode === "reminder" ? (
+      <ReminderPopup />
+    ) : (
+      <App />
+    )}
+  </StrictMode>,
 );

@@ -42,9 +42,12 @@ app.commandLine.appendSwitch("enable-zero-copy");
 
 const MINI_WIN_W = 296;
 const MINI_WIN_H = 80;
+const REMINDER_WIN_W = 368;
+const REMINDER_WIN_H = 144;
 
 let mainWin: BrowserWindow | null = null;
 let miniWin: BrowserWindow | null = null;
+let reminderWin: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let lastMiniPos: { x: number; y: number } | null = null;
 let lastTrayRunning: boolean | null = null;
@@ -127,7 +130,11 @@ const timerEngine = new FocusTimerEngine(
 
 function broadcast(channel: string, payload: unknown): void {
   const skipHidden = channel === "timer-state";
-  for (const win of [mainWin, miniWin]) {
+  const targets =
+    channel === "theme-changed"
+      ? [mainWin, miniWin, reminderWin]
+      : [mainWin, miniWin];
+  for (const win of targets) {
     if (win && !win.isDestroyed()) {
       if (skipHidden && !win.isVisible()) continue;
       win.webContents.send(channel, payload);
@@ -214,8 +221,28 @@ function createWindows(): void {
     },
   });
 
+  reminderWin = new BrowserWindow({
+    width: REMINDER_WIN_W,
+    height: REMINDER_WIN_H,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    show: false,
+    title: "Focus Reminder",
+    webPreferences: {
+      preload,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
   loadWindowUrl(mainWin);
   loadWindowUrl(miniWin, "?window=mini");
+  loadWindowUrl(reminderWin, "?window=reminder");
 
   mainWin.once("ready-to-show", () => {
     if (!mainWin || mainWin.isDestroyed()) return;
@@ -228,6 +255,9 @@ function createWindows(): void {
     mainWin = null;
     if (miniWin && !miniWin.isDestroyed()) {
       miniWin.close();
+    }
+    if (reminderWin && !reminderWin.isDestroyed()) {
+      reminderWin.close();
     }
   });
 }
@@ -444,6 +474,42 @@ function registerIpc(): void {
       syncManager.markDirtyAndSchedule(false);
       broadcast("data-changed", undefined);
       return buildBootstrap();
+    },
+  );
+
+  ipcMain.handle("reminder_run_task", (_e, args: { taskId: string }) => {
+    snoozedReminders.delete(args.taskId);
+    timerEngine.selectTask(args.taskId);
+    if (miniWin && !miniWin.isDestroyed() && miniWin.isVisible()) {
+      toggleMiniFromSystem();
+    } else if (mainWin && !mainWin.isDestroyed()) {
+      if (mainWin.isMinimized()) mainWin.restore();
+      mainWin.show();
+      mainWin.focus();
+    }
+    if (mainWin && !mainWin.isDestroyed()) {
+      mainWin.webContents.send("navigate-tab", "timer");
+    }
+  });
+
+  ipcMain.handle("hide_reminder_window", () => {
+    if (reminderWin && !reminderWin.isDestroyed() && reminderWin.isVisible()) {
+      reminderWin.hide();
+    }
+  });
+
+  ipcMain.handle(
+    "resize_reminder_window",
+    (_e, args: { height: number }) => {
+      if (!reminderWin || reminderWin.isDestroyed()) return;
+      const clampedH = Math.max(120, Math.min(440, Math.round(args.height)));
+      const b = reminderWin.getBounds();
+      reminderWin.setBounds({
+        x: b.x,
+        y: b.y,
+        width: REMINDER_WIN_W,
+        height: clampedH,
+      });
     },
   );
 
@@ -824,34 +890,22 @@ function fireTaskReminder(task: TaskItem, isSnoozed: boolean): void {
     isSnoozed,
   };
 
-  if (mainWin && !mainWin.isDestroyed()) {
-    mainWin.webContents.send("task-reminder", payload);
-  }
-
-  if (
-    Notification.isSupported() &&
-    (!mainWin || mainWin.isDestroyed() || !mainWin.isVisible() || !mainWin.isFocused())
-  ) {
-    const iconPath = resolveIconPath();
-    const parts = [
-      isSnoozed ? "Snoozed reminder" : isFocusTask ? "Focus reminder" : "Task reminder",
-      project?.name,
-    ].filter(Boolean);
-    const notif = new Notification({
-      title: task.title,
-      body: `${parts.join(" · ")} — click to act`,
-      icon: fs.existsSync(iconPath) ? iconPath : undefined,
+  if (reminderWin && !reminderWin.isDestroyed()) {
+    const cursor = screen.getCursorScreenPoint();
+    const display = screen.getDisplayNearestPoint(cursor);
+    const wa = display.workArea;
+    const x = Math.round(wa.x + wa.width - REMINDER_WIN_W - 14);
+    const y = Math.round(wa.y + 14);
+    const curBounds = reminderWin.getBounds();
+    reminderWin.setAlwaysOnTop(true, "floating");
+    reminderWin.setBounds({
+      x,
+      y,
+      width: REMINDER_WIN_W,
+      height: Math.max(REMINDER_WIN_H, curBounds.height),
     });
-    notif.on("click", () => {
-      if (miniWin && !miniWin.isDestroyed() && miniWin.isVisible()) {
-        toggleMiniFromSystem();
-      } else if (mainWin && !mainWin.isDestroyed()) {
-        if (mainWin.isMinimized()) mainWin.restore();
-        mainWin.show();
-        mainWin.focus();
-      }
-    });
-    notif.show();
+    reminderWin.webContents.send("task-reminder", payload);
+    reminderWin.showInactive();
   }
 }
 

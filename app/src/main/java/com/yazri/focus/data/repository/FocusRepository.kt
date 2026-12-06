@@ -127,29 +127,54 @@ class FocusRepository(
             return false // Already rolled over today
         }
 
+        val now = System.currentTimeMillis()
         val currentDayOfWeek = LocalDate.now().dayOfWeek.value % 7
         val allTasks = taskDao.getAllTasksOnce()
         val updatedTasks = mutableListOf<TaskEntity>()
 
         allTasks.forEach { task ->
+            val sched = task.scheduleType.lowercase()
             if (task.completed) {
-                // Completed recurring tasks rollover to incomplete on new day
-                val compDate = task.completedDateStr ?: task.completedAt?.substringBefore("T")
-                val shouldRollover = when (task.scheduleType) {
-                    "daily" -> true
-                    "weekly" -> task.weeklyDays.contains(currentDayOfWeek)
-                    else -> false
-                }
-                if (shouldRollover && compDate != null && compDate != todayStr) {
+                val compDate = task.completedDateStr
+                    ?: task.completedAt?.substringBefore("T")
+                    ?: task.updatedAt.takeIf { it > 0L }?.let {
+                        java.time.Instant.ofEpochMilli(it)
+                            .atZone(java.time.ZoneId.systemDefault())
+                            .toLocalDate()
+                            .toString()
+                    }
+                if (compDate == todayStr) return@forEach
+
+                if (sched == "today") {
                     updatedTasks.add(
                         task.copy(
-                            completed = false,
-                            completedPomos = 0,
-                            completedDateStr = null,
-                            completedAt = null,
-                            subtasksJson = uncheckSubtasksJson(task.subtasksJson)
+                            isDeleted = true,
+                            updatedAt = now
                         )
                     )
+                } else {
+                    val matchesWeekly = if (currentDayOfWeek == 0) {
+                        task.weeklyDays.contains(0) || task.weeklyDays.contains(7)
+                    } else {
+                        task.weeklyDays.contains(currentDayOfWeek)
+                    }
+                    val shouldRollover = when (sched) {
+                        "daily" -> true
+                        "weekly" -> matchesWeekly
+                        else -> false
+                    }
+                    if (shouldRollover) {
+                        updatedTasks.add(
+                            task.copy(
+                                completed = false,
+                                completedPomos = 0,
+                                completedDateStr = null,
+                                completedAt = null,
+                                subtasksJson = uncheckSubtasksJson(task.subtasksJson),
+                                updatedAt = now
+                            )
+                        )
+                    }
                 }
             } else {
                 // Unfinished tasks: reset completed pomodoros and uncheck subtasks each new day
@@ -159,7 +184,8 @@ class FocusRepository(
                     updatedTasks.add(
                         task.copy(
                             completedPomos = 0,
-                            subtasksJson = uncheckSubtasksJson(task.subtasksJson)
+                            subtasksJson = uncheckSubtasksJson(task.subtasksJson),
+                            updatedAt = now
                         )
                     )
                 }
@@ -168,6 +194,7 @@ class FocusRepository(
 
         if (updatedTasks.isNotEmpty()) {
             taskDao.insertAll(updatedTasks)
+            onDataChanged?.invoke()
         }
 
         settingsDataStore.setLastRolloverDate(todayStr)

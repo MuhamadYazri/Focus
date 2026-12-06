@@ -744,7 +744,22 @@ function createTray(): void {
   updateTrayMenu();
 }
 
+let rolloverTimer: NodeJS.Timeout | null = null;
+
+function runDailyRollover(): void {
+  const { changed, deletedIds } = storage.performDailyRolloverIfNeeded();
+  if (!changed) return;
+  const activeId = timerEngine.snapshot().activeTaskId;
+  if (activeId && deletedIds.includes(activeId)) {
+    timerEngine.selectTask(null);
+  }
+  syncManager.markDirtyAndSchedule(false);
+  broadcast("data-changed", undefined);
+}
+
 app.whenReady().then(() => {
+  runDailyRollover();
+  rolloverTimer = setInterval(runDailyRollover, 60_000);
   registerIpc();
   syncManager.startLanServer();
   syncManager.restartSse();
@@ -772,6 +787,10 @@ app.on("will-quit", () => {
 });
 
 app.on("before-quit", () => {
+  if (rolloverTimer) {
+    clearInterval(rolloverTimer);
+    rolloverTimer = null;
+  }
   timerEngine.dispose();
   syncManager.dispose();
 });

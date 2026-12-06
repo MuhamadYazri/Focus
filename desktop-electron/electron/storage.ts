@@ -175,4 +175,111 @@ export class FocusStorage {
     this.saveSessions(sessions);
     this.saveSettings(settings);
   }
+
+  public performDailyRolloverIfNeeded(): {
+    changed: boolean;
+    deletedIds: string[];
+  } {
+    const todayStr = localDateStr(new Date());
+    const rolloverPath = path.join(this.dataDir, "rollover.json");
+    const state = readJson<{ lastRolloverDate?: string | null }>(
+      rolloverPath,
+      {},
+    );
+    if (state.lastRolloverDate === todayStr) {
+      return { changed: false, deletedIds: [] };
+    }
+
+    const now = Date.now();
+    const todayDow = new Date().getDay(); // 0=Sun, 1=Mon..6=Sat
+    let changed = false;
+    const deletedIds: string[] = [];
+
+    const nextTasks = this.tasks.map((task) => {
+      if (task.isDeleted) return task;
+      const sched = (task.scheduleType || "").toLowerCase();
+
+      if (task.completed) {
+        const compDate =
+          task.updatedAt > 0 ? localDateStr(new Date(task.updatedAt)) : null;
+        if (compDate === todayStr) return task;
+
+        if (sched === "today") {
+          changed = true;
+          deletedIds.push(task.id);
+          return { ...task, isDeleted: true, updatedAt: now };
+        }
+
+        const weeklyDays = (task.weeklyDaysCsv || "")
+          .split(",")
+          .map((s) => parseInt(s.trim(), 10))
+          .filter((n) => !Number.isNaN(n));
+        const matchesWeekly =
+          todayDow === 0
+            ? weeklyDays.includes(0) || weeklyDays.includes(7)
+            : weeklyDays.includes(todayDow);
+        const shouldRollover =
+          sched === "daily" || (sched === "weekly" && matchesWeekly);
+
+        if (shouldRollover) {
+          changed = true;
+          const { json } = uncheckSubtasksJson(task.subtasksJson);
+          return {
+            ...task,
+            completed: false,
+            completedPomos: 0,
+            subtasksJson: json,
+            updatedAt: now,
+          };
+        }
+        return task;
+      } else {
+        const { changed: subsChanged, json } = uncheckSubtasksJson(
+          task.subtasksJson,
+        );
+        if (task.completedPomos > 0 || subsChanged) {
+          changed = true;
+          return {
+            ...task,
+            completedPomos: 0,
+            subtasksJson: json,
+            updatedAt: now,
+          };
+        }
+        return task;
+      }
+    });
+
+    if (changed) {
+      this.saveTasks(nextTasks);
+    }
+    writeJsonAtomic(rolloverPath, { lastRolloverDate: todayStr });
+    return { changed, deletedIds };
+  }
+}
+
+function localDateStr(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function uncheckSubtasksJson(raw: string): { changed: boolean; json: string } {
+  if (!raw || raw === "[]") return { changed: false, json: raw || "[]" };
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return { changed: false, json: raw };
+    let changed = false;
+    const next = parsed.map((item) => {
+      if (item && typeof item === "object" && item.completed) {
+        changed = true;
+        return { ...item, completed: false };
+      }
+      return item;
+    });
+    return { changed, json: changed ? JSON.stringify(next) : raw };
+  } catch {
+    return { changed: false, json: raw };
+  }
 }

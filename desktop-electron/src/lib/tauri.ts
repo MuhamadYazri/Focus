@@ -126,6 +126,8 @@ export const reminderRunTask = (taskId: string) =>
 export const hideReminderWindow = () => invoke<void>("hide_reminder_window");
 export const resizeReminderWindow = (height: number) =>
   invoke<void>("resize_reminder_window", { height });
+export const getPendingReminders = () =>
+  invoke<TaskReminderEvent[]>("get_pending_reminders");
 
 export const createProject = (name: string, color: string) =>
   invoke<BootstrapPayload>("create_project", { name, color });

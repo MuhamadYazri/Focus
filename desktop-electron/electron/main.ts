@@ -221,28 +221,8 @@ function createWindows(): void {
     },
   });
 
-  reminderWin = new BrowserWindow({
-    width: REMINDER_WIN_W,
-    height: REMINDER_WIN_H,
-    frame: false,
-    transparent: true,
-    backgroundColor: "#00000000",
-    hasShadow: false,
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    resizable: false,
-    show: false,
-    title: "Focus Reminder",
-    webPreferences: {
-      preload,
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
-
   loadWindowUrl(mainWin);
   loadWindowUrl(miniWin, "?window=mini");
-  loadWindowUrl(reminderWin, "?window=reminder");
 
   mainWin.once("ready-to-show", () => {
     if (!mainWin || mainWin.isDestroyed()) return;
@@ -493,9 +473,20 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("hide_reminder_window", () => {
-    if (reminderWin && !reminderWin.isDestroyed() && reminderWin.isVisible()) {
-      reminderWin.hide();
+    if (reminderWin && !reminderWin.isDestroyed()) {
+      reminderWin.destroy();
     }
+    reminderWin = null;
+    reminderWinReady = false;
+  });
+
+  ipcMain.handle("get_pending_reminders", () => {
+    reminderWinReady = true;
+    const items = pendingReminderPayloads.splice(0, pendingReminderPayloads.length);
+    if (items.length > 0 && reminderWin && !reminderWin.isDestroyed()) {
+      reminderWin.showInactive();
+    }
+    return items;
   });
 
   ipcMain.handle(
@@ -876,6 +867,50 @@ function isTaskDueToday(task: TaskItem, todayStr: string, todayDow: number): boo
   return false;
 }
 
+let reminderWinReady = false;
+const pendingReminderPayloads: TaskReminderEvent[] = [];
+
+function ensureReminderWindow(): BrowserWindow {
+  if (reminderWin && !reminderWin.isDestroyed()) {
+    return reminderWin;
+  }
+  const preload = path.join(__dirname, "preload.cjs");
+  const cursor = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(cursor);
+  const wa = display.workArea;
+  const x = Math.round(wa.x + wa.width - REMINDER_WIN_W - 14);
+  const y = Math.round(wa.y + 14);
+
+  reminderWinReady = false;
+  reminderWin = new BrowserWindow({
+    x,
+    y,
+    width: REMINDER_WIN_W,
+    height: REMINDER_WIN_H,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    show: false,
+    title: "Focus Reminder",
+    webPreferences: {
+      preload,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  reminderWin.setAlwaysOnTop(true, "floating");
+  reminderWin.on("closed", () => {
+    reminderWin = null;
+    reminderWinReady = false;
+  });
+  loadWindowUrl(reminderWin, "?window=reminder");
+  return reminderWin;
+}
+
 function fireTaskReminder(task: TaskItem, isSnoozed: boolean): void {
   const project = task.projectId
     ? storage.projects.find((p) => p.id === task.projectId && !p.isDeleted)
@@ -890,7 +925,7 @@ function fireTaskReminder(task: TaskItem, isSnoozed: boolean): void {
     isSnoozed,
   };
 
-  if (reminderWin && !reminderWin.isDestroyed()) {
+  if (reminderWin && !reminderWin.isDestroyed() && reminderWinReady) {
     const cursor = screen.getCursorScreenPoint();
     const display = screen.getDisplayNearestPoint(cursor);
     const wa = display.workArea;
@@ -906,6 +941,13 @@ function fireTaskReminder(task: TaskItem, isSnoozed: boolean): void {
     });
     reminderWin.webContents.send("task-reminder", payload);
     reminderWin.showInactive();
+  } else {
+    const idx = pendingReminderPayloads.findIndex(
+      (p) => p.taskId === payload.taskId,
+    );
+    if (idx >= 0) pendingReminderPayloads.splice(idx, 1);
+    pendingReminderPayloads.unshift(payload);
+    ensureReminderWindow();
   }
 }
 

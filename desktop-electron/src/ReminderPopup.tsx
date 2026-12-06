@@ -5,6 +5,7 @@ import { playCompletionChime } from "./lib/audio";
 import {
   completeTaskFromReminder,
   getBootstrap,
+  getPendingReminders,
   hideReminderWindow,
   onTaskReminder,
   onThemeChanged,
@@ -21,6 +22,7 @@ const PAD_Y = 16;
 export function ReminderPopup() {
   const [isDark, setIsDark] = useState(true);
   const [reminders, setReminders] = useState<TaskReminderEvent[]>([]);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     document.documentElement.style.background = "transparent";
@@ -31,6 +33,22 @@ export function ReminderPopup() {
       .then((b) => setIsDark(b.settings.isDarkTheme))
       .catch(() => {});
 
+    getPendingReminders()
+      .then((initial) => {
+        if (initial.length > 0) {
+          playCompletionChime();
+          setReminders((prev) => {
+            const ids = new Set(prev.map((x) => x.taskId));
+            return [...prev, ...initial.filter((x) => !ids.has(x.taskId))].slice(
+              0,
+              3,
+            );
+          });
+        }
+        setReady(true);
+      })
+      .catch(() => setReady(true));
+
     let unlistenTheme: (() => void) | undefined;
     let unlistenReminder: (() => void) | undefined;
 
@@ -39,10 +57,9 @@ export function ReminderPopup() {
     });
     onTaskReminder((evt) => {
       playCompletionChime();
-      setReminders((prev) => [
-        evt,
-        ...prev.filter((item) => item.taskId !== evt.taskId),
-      ].slice(0, 3));
+      setReminders((prev) =>
+        [evt, ...prev.filter((item) => item.taskId !== evt.taskId)].slice(0, 3),
+      );
     }).then((fn) => {
       unlistenReminder = fn;
     });
@@ -58,6 +75,7 @@ export function ReminderPopup() {
   }, [isDark]);
 
   useEffect(() => {
+    if (!ready) return;
     if (reminders.length === 0) {
       const t = window.setTimeout(() => {
         void hideReminderWindow();
@@ -69,7 +87,7 @@ export function ReminderPopup() {
       Math.max(0, reminders.length - 1) * CARD_GAP +
       PAD_Y;
     void resizeReminderWindow(targetH);
-  }, [reminders.length]);
+  }, [ready, reminders.length]);
 
   const dismiss = useCallback((taskId: string) => {
     setReminders((prev) => prev.filter((item) => item.taskId !== taskId));

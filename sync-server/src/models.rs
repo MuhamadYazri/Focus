@@ -158,7 +158,7 @@ where
     D: serde::Deserializer<'de>,
 {
     let val = deserialize_flexible_i32(deserializer)?;
-    Ok(if val <= 0 { 1 } else { val })
+    Ok(val.max(0))
 }
 
 pub fn deserialize_flexible_opt_i32<'de, D>(deserializer: D) -> Result<Option<i32>, D::Error>
@@ -440,6 +440,12 @@ pub struct TaskItem {
         skip_serializing_if = "Option::is_none"
     )]
     pub duration_minutes: Option<i32>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_flexible_opt_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reminder_time: Option<String>,
     #[serde(default = "now_ms", deserialize_with = "deserialize_flexible_i64")]
     pub updated_at: i64,
     #[serde(default, deserialize_with = "deserialize_flexible_bool")]

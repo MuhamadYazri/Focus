@@ -314,6 +314,7 @@ mod tests {
             subtasks_json: "[]".to_string(),
             created_at: 1000,
             duration_minutes: Some(25),
+            reminder_time: None,
             updated_at,
             is_deleted,
         }

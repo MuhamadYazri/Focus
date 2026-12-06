@@ -27,6 +27,7 @@ data class AppSettings(
     val keepAwake: Boolean = true,
     val dailyGoalHours: Float = 4.0f,
     val liveNotification: Boolean = true,
+    val taskRemindersEnabled: Boolean = true,
     val seeded: Boolean = false,
     val dailyGoalsHistoryJson: String = "{}",
     val themeMode: String = "system" // system, light, dark
@@ -65,6 +66,7 @@ class SettingsDataStore(private val context: Context) {
         val KEEP_AWAKE = booleanPreferencesKey("keep_awake")
         val DAILY_GOAL_HOURS = floatPreferencesKey("daily_goal_hours")
         val LIVE_NOTIFICATION = booleanPreferencesKey("live_notification")
+        val TASK_REMINDERS_ENABLED = booleanPreferencesKey("task_reminders_enabled")
         val SEEDED = booleanPreferencesKey("seeded")
         val DAILY_GOALS_HISTORY = stringPreferencesKey("daily_goals_history")
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -85,6 +87,7 @@ class SettingsDataStore(private val context: Context) {
             keepAwake = prefs[Keys.KEEP_AWAKE] ?: true,
             dailyGoalHours = prefs[Keys.DAILY_GOAL_HOURS] ?: 4.0f,
             liveNotification = prefs[Keys.LIVE_NOTIFICATION] ?: true,
+            taskRemindersEnabled = prefs[Keys.TASK_REMINDERS_ENABLED] ?: true,
             seeded = prefs[Keys.SEEDED] ?: false,
             dailyGoalsHistoryJson = prefs[Keys.DAILY_GOALS_HISTORY] ?: "{}",
             themeMode = prefs[Keys.THEME_MODE] ?: "system"
@@ -123,6 +126,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.KEEP_AWAKE] = settings.keepAwake
             prefs[Keys.DAILY_GOAL_HOURS] = settings.dailyGoalHours
             prefs[Keys.LIVE_NOTIFICATION] = settings.liveNotification
+            prefs[Keys.TASK_REMINDERS_ENABLED] = settings.taskRemindersEnabled
             prefs[Keys.SEEDED] = true
             prefs[Keys.DAILY_GOALS_HISTORY] = updatedHist
             prefs[Keys.THEME_MODE] = settings.themeMode

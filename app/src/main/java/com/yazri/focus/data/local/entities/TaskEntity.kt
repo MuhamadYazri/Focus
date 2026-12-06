@@ -28,6 +28,7 @@ data class TaskEntity(
     val subtasksJson: String = "[]",
     val createdAt: String,
     val durationMinutes: Int? = null,
+    val reminderTime: String? = null,     // HH:mm (24h local time)
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false
 ) {

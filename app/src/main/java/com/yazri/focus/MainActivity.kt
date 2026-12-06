@@ -143,10 +143,31 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    private fun handleReminderIntent(intent: Intent?) {
+        val runTaskId = intent?.getStringExtra(com.yazri.focus.service.TaskReminderScheduler.EXTRA_RUN_TASK_ID)
+            ?.takeIf { it.isNotBlank() } ?: return
+        intent.removeExtra(com.yazri.focus.service.TaskReminderScheduler.EXTRA_RUN_TASK_ID)
+        val app = application as FocusApp
+        app.appScope.launch {
+            val task = app.database.taskDao().getAllTasksOnce().firstOrNull { it.id == runTaskId && !it.isDeleted }
+            if (task != null) {
+                viewModel.selectActiveTask(task)
+                viewModel.selectTab("timer")
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleReminderIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        handleReminderIntent(intent)
 
         val cachedTheme = SettingsDataStore.getCachedThemeMode(this)
         val isSystemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES

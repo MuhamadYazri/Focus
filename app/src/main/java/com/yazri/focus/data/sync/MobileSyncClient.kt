@@ -372,6 +372,7 @@ class MobileSyncClient(
             obj.put("subtasksJson", t.subtasksJson)
             obj.put("createdAt", t.createdAt)
             obj.put("durationMinutes", t.durationMinutes)
+            obj.put("reminderTime", t.reminderTime)
             obj.put("updatedAt", t.updatedAt)
             obj.put("isDeleted", t.isDeleted)
             tasksArr.put(obj)
@@ -448,7 +449,7 @@ class MobileSyncClient(
                             "proj-1"
                         },
                         completed = obj.optBoolean("completed", false),
-                        estimatedPomos = obj.optInt("estimatedPomos", 1).coerceAtLeast(1),
+                        estimatedPomos = obj.optInt("estimatedPomos", 0).coerceAtLeast(0),
                         completedPomos = obj.optInt("completedPomos", 0).coerceAtLeast(0),
                         priority = normalizeAndroidPriority(obj.optString("priority", "NONE")),
                         scheduleType = obj.optString("scheduleType", "today").lowercase().ifBlank { "today" },
@@ -462,6 +463,11 @@ class MobileSyncClient(
                         createdAt = SyncReviewStateHelper.formatEpochMsToIso(createdAtMs),
                         durationMinutes = if (obj.has("durationMinutes") && !obj.isNull("durationMinutes")) {
                             obj.getInt("durationMinutes")
+                        } else {
+                            null
+                        },
+                        reminderTime = if (obj.has("reminderTime") && !obj.isNull("reminderTime")) {
+                            obj.optString("reminderTime", "").trim().ifBlank { null }
                         } else {
                             null
                         },

@@ -316,6 +316,9 @@ class FocusRepository(
                 if (t.durationMinutes != null && t.durationMinutes > 0) {
                     put("durationMinutes", t.durationMinutes)
                 }
+                if (!t.reminderTime.isNullOrBlank()) {
+                    put("reminderTime", t.reminderTime)
+                }
             })
         }
         root.put("tasks", tasksArr)
@@ -390,7 +393,7 @@ class FocusRepository(
                         id = obj.optString("id", "task-${i + 1}"),
                         title = obj.optString("title", "Untitled"),
                         projectId = obj.optString("projectId", "proj-1"),
-                        estimatedPomos = obj.optInt("estimatedPomos", 1),
+                        estimatedPomos = obj.optInt("estimatedPomos", 0).coerceAtLeast(0),
                         completedPomos = obj.optInt("completedPomos", 0),
                         completed = obj.optBoolean("completed", false),
                         completedDateStr = obj.optString("completedDateStr").takeIf { it.isNotBlank() && it != "null" },
@@ -401,7 +404,8 @@ class FocusRepository(
                         weeklyDaysCsv = wkDays.joinToString(","),
                         subtasksJson = subArr?.toString() ?: "[]",
                         createdAt = obj.optString("createdAt", Instant.now().toString()),
-                        durationMinutes = if (obj.has("durationMinutes")) obj.optInt("durationMinutes").takeIf { it > 0 } else null
+                        durationMinutes = if (obj.has("durationMinutes")) obj.optInt("durationMinutes").takeIf { it > 0 } else null,
+                        reminderTime = obj.optString("reminderTime").takeIf { it.isNotBlank() && it != "null" }
                     )
                 )
             }

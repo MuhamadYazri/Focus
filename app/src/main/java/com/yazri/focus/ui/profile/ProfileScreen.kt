@@ -503,6 +503,13 @@ fun ProfileScreen(
                 checked = settings.liveNotification,
                 onCheckedChange = { onUpdateSettings(settings.copy(liveNotification = it)) }
             )
+            HorizontalDivider(thickness = 1.dp, color = BorderHairline.copy(alpha = 0.5f))
+            SettingToggleRow(
+                title = "Task Reminders",
+                subtitle = "Send scheduled notifications for tasks with a reminder time",
+                checked = settings.taskRemindersEnabled,
+                onCheckedChange = { onUpdateSettings(settings.copy(taskRemindersEnabled = it)) }
+            )
         }
 
         // ── 3. SOUND & ATMOSPHERE ──

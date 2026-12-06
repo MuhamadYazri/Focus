@@ -91,6 +91,7 @@ class FocusApp : Application() {
         // Trigger cloud sync when synced timer/goal settings change locally on Android
         appScope.launch {
             var lastSyncedKey: String? = null
+            var lastRemindersEnabled: Boolean? = null
             settingsDataStore.settingsFlow.collect { s ->
                 val key = "${s.workDuration}|${s.shortBreakDuration}|${s.longBreakDuration}|" +
                     "${s.autoStartBreaks}|${s.autoStartPomodoros}|${s.longBreakInterval}|" +
@@ -99,6 +100,27 @@ class FocusApp : Application() {
                     syncClient.markCloudDirtyAndSchedule(appScope)
                 }
                 lastSyncedKey = key
+
+                if (lastRemindersEnabled != s.taskRemindersEnabled) {
+                    lastRemindersEnabled = s.taskRemindersEnabled
+                    com.yazri.focus.service.TaskReminderScheduler.syncAll(
+                        this@FocusApp,
+                        database,
+                        settingsDataStore
+                    )
+                }
+            }
+        }
+
+        // Keep AlarmManager task reminders synced whenever Room tasks change (local edit, rollover, or Cloud Sync)
+        appScope.launch {
+            database.taskDao().getAllTasks().collect { tasks ->
+                val enabled = settingsDataStore.getSettingsOnce().taskRemindersEnabled
+                com.yazri.focus.service.TaskReminderScheduler.scheduleAll(
+                    this@FocusApp,
+                    tasks,
+                    enabled
+                )
             }
         }
     }

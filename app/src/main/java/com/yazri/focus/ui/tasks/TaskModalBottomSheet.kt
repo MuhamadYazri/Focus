@@ -53,13 +53,19 @@ fun TaskModalBottomSheet(
         mutableStateOf(taskToEdit?.projectId ?: projects.firstOrNull()?.id ?: "proj-1")
     }
     var showNewCategoryDialog by remember { mutableStateOf(false) }
-    var pomoTotal by remember(taskToEdit) { mutableIntStateOf(taskToEdit?.estimatedPomos ?: 1) }
+    var isFocusTask by remember(taskToEdit) {
+        mutableStateOf((taskToEdit?.estimatedPomos ?: 0) > 0)
+    }
+    var pomoTotal by remember(taskToEdit) {
+        mutableIntStateOf((taskToEdit?.estimatedPomos ?: 1).coerceAtLeast(1))
+    }
     var useCustomDuration by remember(taskToEdit) {
         mutableStateOf(taskToEdit?.durationMinutes != null && taskToEdit.durationMinutes > 0)
     }
     var customDurationMinutes by remember(taskToEdit, defaultWorkDuration) {
         mutableIntStateOf(taskToEdit?.durationMinutes ?: defaultWorkDuration)
     }
+    var reminderTime by remember(taskToEdit) { mutableStateOf(taskToEdit?.reminderTime) }
     var showTags by remember { mutableStateOf(false) }
     var subtasks by remember(taskToEdit) { mutableStateOf(taskToEdit?.subtasks ?: emptyList()) }
     var newSubtaskTitle by remember { mutableStateOf("") }
@@ -71,6 +77,7 @@ fun TaskModalBottomSheet(
         mutableStateOf(taskToEdit?.scheduledDate ?: LocalDate.now().toString())
     }
     var weeklyDays by remember(taskToEdit) { mutableStateOf(taskToEdit?.weeklyDays ?: emptyList()) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
 
     val selectedProject = projects.find { it.id == projectId }
         ?: projects.firstOrNull()
@@ -477,6 +484,181 @@ fun TaskModalBottomSheet(
                 }
             }
 
+            // ── REMINDER TIME ──
+            if (scheduleType != "none") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "REMINDER",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.2.sp,
+                            color = MossSecondary
+                        )
+                        if (!reminderTime.isNullOrBlank()) {
+                            Text(
+                                text = "Clear",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MossSecondary,
+                                modifier = Modifier.clickable { reminderTime = null }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Native TimePicker trigger
+                        Box(
+                            modifier = Modifier
+                                .height(40.dp)
+                                .then(
+                                    if (!reminderTime.isNullOrBlank()) {
+                                        Modifier
+                                            .raisedDark(RoundedCornerShape(12.dp), InkDark, elevation = 3.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    } else {
+                                        Modifier
+                                            .raised(RoundedCornerShape(12.dp), SurfaceWhite, elevation = 2.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    }
+                                )
+                                .clickable {
+                                    val parsed = com.yazri.focus.service.TaskReminderScheduler.parseReminderTime(reminderTime)
+                                    val initHour = parsed?.hour ?: 16
+                                    val initMin = parsed?.minute ?: 0
+                                    android.app.TimePickerDialog(
+                                        ctx,
+                                        { _, h, m ->
+                                            reminderTime = String.format(Locale.US, "%02d:%02d", h, m)
+                                        },
+                                        initHour,
+                                        initMin,
+                                        true
+                                    ).show()
+                                }
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = reminderTime ?: "Set time",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (!reminderTime.isNullOrBlank()) TextOnDark else InkDark
+                            )
+                        }
+
+                        // Quick time presets
+                        listOf("09:00", "13:00", "16:00", "20:00").forEach { preset ->
+                            val isSel = reminderTime == preset
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .then(
+                                        if (isSel) {
+                                            Modifier
+                                                .raisedDark(RoundedCornerShape(12.dp), InkDark, elevation = 3.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                        } else {
+                                            Modifier
+                                                .raised(RoundedCornerShape(12.dp), SurfaceWhite, elevation = 2.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                        }
+                                    )
+                                    .clickable {
+                                        reminderTime = if (isSel) null else preset
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = preset,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSel) TextOnDark else InkDark
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── TASK TYPE (Quick task vs Focus task) ──
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "TASK TYPE",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.2.sp,
+                    color = MossSecondary
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .inset(RoundedCornerShape(14.dp), SurfaceSubtle, depth = 2.dp)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .then(
+                                if (!isFocusTask) {
+                                    Modifier
+                                        .raised(RoundedCornerShape(11.dp), SurfaceWhite, elevation = 2.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                } else {
+                                    Modifier
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .clickable { isFocusTask = false }
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Quick task",
+                            fontSize = 13.sp,
+                            fontWeight = if (!isFocusTask) FontWeight.Bold else FontWeight.Medium,
+                            color = if (!isFocusTask) InkDark else MossSecondary
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .then(
+                                if (isFocusTask) {
+                                    Modifier
+                                        .raised(RoundedCornerShape(11.dp), SurfaceWhite, elevation = 2.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                } else {
+                                    Modifier
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .clickable { isFocusTask = true }
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Focus task",
+                            fontSize = 13.sp,
+                            fontWeight = if (isFocusTask) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isFocusTask) InkDark else MossSecondary
+                        )
+                    }
+                }
+            }
+
+            if (isFocusTask) {
             // ── POMODOROS PLANNED STEPPER ──
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -738,6 +920,7 @@ fun TaskModalBottomSheet(
                     }
                 }
             }
+            }
 
             // ── SUBTASKS EXPANDABLE ──
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -920,7 +1103,7 @@ fun TaskModalBottomSheet(
                                         id = taskToEdit?.id ?: "task-${System.currentTimeMillis()}",
                                         title = title.trim(),
                                         projectId = selectedProject.id,
-                                        estimatedPomos = pomoTotal,
+                                        estimatedPomos = if (isFocusTask) pomoTotal.coerceAtLeast(1) else 0,
                                         completedPomos = taskToEdit?.completedPomos ?: 0,
                                         completed = taskToEdit?.completed ?: false,
                                         completedDateStr = taskToEdit?.completedDateStr,
@@ -931,7 +1114,8 @@ fun TaskModalBottomSheet(
                                         weeklyDaysCsv = if (scheduleType == "weekly") TaskEntity.serializeWeeklyDays(weeklyDays) else "",
                                         subtasksJson = TaskEntity.serializeSubtasks(subtasks),
                                         createdAt = taskToEdit?.createdAt ?: Instant.now().toString(),
-                                        durationMinutes = if (useCustomDuration) customDurationMinutes else null
+                                        durationMinutes = if (isFocusTask && useCustomDuration) customDurationMinutes else null,
+                                        reminderTime = if (scheduleType != "none") reminderTime?.takeIf { it.isNotBlank() } else null
                                     )
                                     onSave(saved)
                                     onDismiss()

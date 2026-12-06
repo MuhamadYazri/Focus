@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS: DesktopSettings = {
   soundVolume: 0.6,
   isDarkTheme: true,
   alwaysOnTop: false,
+  launchAtStartup: false,
   dailyGoalHours: 4,
   updatedAt: 0,
 };

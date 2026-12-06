@@ -666,6 +666,14 @@ export const SettingsTab = memo(function SettingsTab({
                       checked={settings.alwaysOnTop}
                       onCheckedChange={(v) => patchSettings({ alwaysOnTop: v })}
                     />
+                    <ToggleRow
+                      label="Launch at startup"
+                      description="Start Focus automatically when you log in to your computer"
+                      checked={Boolean(settings.launchAtStartup)}
+                      onCheckedChange={(v) =>
+                        patchSettings({ launchAtStartup: v })
+                      }
+                    />
                   </div>
                 </div>
               </motion.div>

@@ -57,6 +57,7 @@ export interface DesktopSettings {
   soundVolume: number;
   isDarkTheme: boolean;
   alwaysOnTop: boolean;
+  launchAtStartup?: boolean;
   dailyGoalHours: number;
   updatedAt: number;
 }

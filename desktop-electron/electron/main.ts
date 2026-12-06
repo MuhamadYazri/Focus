@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   app,
@@ -50,6 +51,42 @@ let lastTrayMode: TimerModeKey | null = null;
 
 function resolveIconPath(): string {
   return path.join(__dirname, "../assets/icon.png");
+}
+
+function applyAutoStart(enabled: boolean): void {
+  try {
+    if (process.platform === "linux") {
+      const configHome =
+        process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+      const autostartDir = path.join(configHome, "autostart");
+      const desktopFile = path.join(autostartDir, "focus.desktop");
+      if (enabled) {
+        fs.mkdirSync(autostartDir, { recursive: true });
+        const execPath = process.env.APPIMAGE || process.execPath;
+        const iconPath = resolveIconPath();
+        const entry = [
+          "[Desktop Entry]",
+          "Type=Application",
+          "Version=1.0",
+          "Name=Focus",
+          "Comment=Minimalist Pomodoro & Task Studio",
+          `Exec="${execPath}"`,
+          `Icon=${fs.existsSync(iconPath) ? iconPath : "focus"}`,
+          "Terminal=false",
+          "Categories=Utility;Office;",
+          "X-GNOME-Autostart-enabled=true",
+          "",
+        ].join("\n");
+        fs.writeFileSync(desktopFile, entry, "utf8");
+      } else if (fs.existsSync(desktopFile)) {
+        fs.unlinkSync(desktopFile);
+      }
+      return;
+    }
+    app.setLoginItemSettings({ openAtLogin: enabled });
+  } catch {
+    // Ignore OS permission/packaging edge cases
+  }
 }
 
 const storage = new FocusStorage();
@@ -236,11 +273,15 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("update_settings", (_e, args: { settings: DesktopSettings }) => {
+    const prevLaunchAtStartup = Boolean(storage.settings.launchAtStartup);
     const next: DesktopSettings = {
       ...args.settings,
       updatedAt: Date.now(),
     };
     storage.saveSettings(next);
+    if (Boolean(next.launchAtStartup) !== prevLaunchAtStartup) {
+      applyAutoStart(Boolean(next.launchAtStartup));
+    }
     timerEngine.refreshDurationIfPaused();
     syncManager.markDirtyAndSchedule(false);
     if (mainWin && !mainWin.isDestroyed()) {
@@ -709,6 +750,9 @@ app.whenReady().then(() => {
   syncManager.restartSse();
   createWindows();
   createTray();
+  if (storage.settings.launchAtStartup) {
+    applyAutoStart(true);
+  }
 
   try {
     globalShortcut.register("CommandOrControl+Shift+M", () => {

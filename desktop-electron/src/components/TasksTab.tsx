@@ -22,6 +22,7 @@ import { cn } from "../lib/utils";
 import { DatePicker } from "./DatePicker";
 import { ShredderCard } from "./ShredderCard";
 import { SwipeRow } from "./SwipeRow";
+import { TimePicker } from "./TimePicker";
 import {
   CATEGORY_COLORS,
   WEEKDAY_LABELS,
@@ -1186,16 +1187,10 @@ export const TasksTab = memo(function TasksTab({
                     )}
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="relative flex h-10 w-[132px] shrink-0 items-center rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3">
-                      <Bell className="mr-2 h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
-                      <input
-                        type="time"
-                        value={formReminderTime}
-                        onChange={(e) => setFormReminderTime(e.target.value)}
-                        aria-label="Reminder time"
-                        className="w-full bg-transparent text-[13px] font-medium tabular-nums text-[var(--fg)] focus:outline-none"
-                      />
-                    </div>
+                    <TimePicker
+                      value={formReminderTime}
+                      onChange={setFormReminderTime}
+                    />
                     <div className="grid flex-1 grid-cols-4 gap-1.5">
                       {["09:00", "13:00", "16:00", "20:00"].map((preset) => (
                         <button

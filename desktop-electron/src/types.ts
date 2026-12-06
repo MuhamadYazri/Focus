@@ -23,6 +23,7 @@ export interface TaskItem {
   subtasksJson: string;
   createdAt: number;
   durationMinutes?: number | null;
+  reminderTime?: string | null;
   updatedAt: number;
   isDeleted: boolean;
 }
@@ -58,8 +59,18 @@ export interface DesktopSettings {
   isDarkTheme: boolean;
   alwaysOnTop: boolean;
   launchAtStartup?: boolean;
+  taskRemindersEnabled?: boolean;
   dailyGoalHours: number;
   updatedAt: number;
+}
+
+export interface TaskReminderEvent {
+  taskId: string;
+  title: string;
+  categoryName?: string | null;
+  isFocusTask: boolean;
+  reminderTime: string;
+  isSnoozed?: boolean;
 }
 
 export interface SyncStateItem {
@@ -125,6 +136,7 @@ export interface TaskInput {
   weeklyDaysCsv?: string | null;
   subtasksJson: string;
   durationMinutes?: number | null;
+  reminderTime?: string | null;
 }
 
 export const CATEGORY_COLORS = [

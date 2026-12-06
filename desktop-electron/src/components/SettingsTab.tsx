@@ -674,6 +674,14 @@ export const SettingsTab = memo(function SettingsTab({
                         patchSettings({ launchAtStartup: v })
                       }
                     />
+                    <ToggleRow
+                      label="Task reminders"
+                      description="Show local notifications when scheduled task reminders are due"
+                      checked={settings.taskRemindersEnabled !== false}
+                      onCheckedChange={(v) =>
+                        patchSettings({ taskRemindersEnabled: v })
+                      }
+                    />
                   </div>
                 </div>
               </motion.div>

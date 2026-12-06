@@ -22,6 +22,7 @@ import type {
   ProjectItem,
   TaskInput,
   TaskItem,
+  TaskReminderEvent,
   TimerModeKey,
 } from "../src/types";
 import { FocusStorage } from "./storage";
@@ -313,7 +314,7 @@ function registerIpc(): void {
       id: crypto.randomUUID(),
       title: args.input.title.trim(),
       projectId: args.input.projectId,
-      estimatedPomos: Math.max(1, args.input.estimatedPomos || 1),
+      estimatedPomos: Math.max(0, args.input.estimatedPomos ?? 0),
       completedPomos: 0,
       completed: false,
       priority: args.input.priority || "NORMAL",
@@ -322,6 +323,7 @@ function registerIpc(): void {
       weeklyDaysCsv: args.input.weeklyDaysCsv,
       subtasksJson: args.input.subtasksJson || "[]",
       durationMinutes: args.input.durationMinutes,
+      reminderTime: args.input.reminderTime?.trim() || null,
       createdAt: now,
       updatedAt: now,
       isDeleted: false,
@@ -334,19 +336,21 @@ function registerIpc(): void {
 
   ipcMain.handle("update_task", (_e, args: { id: string; input: TaskInput }) => {
     const now = Date.now();
+    snoozedReminders.delete(args.id);
     const next = storage.tasks.map((t) =>
       t.id === args.id
         ? {
             ...t,
             title: args.input.title.trim(),
             projectId: args.input.projectId,
-            estimatedPomos: Math.max(1, args.input.estimatedPomos || 1),
+            estimatedPomos: Math.max(0, args.input.estimatedPomos ?? 0),
             priority: args.input.priority || "NORMAL",
             scheduleType: args.input.scheduleType || "TODAY",
             scheduledDate: args.input.scheduledDate,
             weeklyDaysCsv: args.input.weeklyDaysCsv,
             subtasksJson: args.input.subtasksJson || "[]",
             durationMinutes: args.input.durationMinutes,
+            reminderTime: args.input.reminderTime?.trim() || null,
             updatedAt: now,
           }
         : t,
@@ -360,6 +364,7 @@ function registerIpc(): void {
 
   ipcMain.handle("toggle_task_completed", (_e, args: { id: string }) => {
     const now = Date.now();
+    snoozedReminders.delete(args.id);
     const next = storage.tasks.map((t) =>
       t.id === args.id ? { ...t, completed: !t.completed, updatedAt: now } : t,
     );
@@ -398,6 +403,7 @@ function registerIpc(): void {
 
   ipcMain.handle("delete_task", (_e, args: { id: string }) => {
     const now = Date.now();
+    snoozedReminders.delete(args.id);
     const next = storage.tasks.map((t) =>
       t.id === args.id ? { ...t, isDeleted: true, updatedAt: now } : t,
     );
@@ -409,6 +415,37 @@ function registerIpc(): void {
     broadcast("data-changed", undefined);
     return buildBootstrap();
   });
+
+  ipcMain.handle(
+    "snooze_task_reminder",
+    (_e, args: { taskId: string; minutes?: number }) => {
+      const mins = Math.max(1, args.minutes || 10);
+      snoozedReminders.set(args.taskId, Date.now() + mins * 60_000);
+    },
+  );
+
+  ipcMain.handle(
+    "complete_task_from_reminder",
+    (_e, args: { taskId: string }) => {
+      const now = Date.now();
+      snoozedReminders.delete(args.taskId);
+      const next = storage.tasks.map((t) => {
+        if (t.id !== args.taskId) return t;
+        const sched = (t.scheduleType || "").toLowerCase();
+        const clearReminder = sched === "today" || sched === "date";
+        return {
+          ...t,
+          completed: true,
+          reminderTime: clearReminder ? null : t.reminderTime,
+          updatedAt: now,
+        };
+      });
+      storage.saveTasks(next);
+      syncManager.markDirtyAndSchedule(false);
+      broadcast("data-changed", undefined);
+      return buildBootstrap();
+    },
+  );
 
   // Projects / Categories CRUD
   ipcMain.handle(
@@ -745,6 +782,133 @@ function createTray(): void {
 }
 
 let rolloverTimer: NodeJS.Timeout | null = null;
+let reminderTimer: NodeJS.Timeout | null = null;
+const snoozedReminders = new Map<string, number>();
+const firedReminders = new Set<string>();
+let firedRemindersDate = "";
+
+function localTodayStr(d = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function isTaskDueToday(task: TaskItem, todayStr: string, todayDow: number): boolean {
+  const sched = (task.scheduleType || "").toLowerCase();
+  if (sched === "today" || sched === "daily") return true;
+  if (sched === "date") return task.scheduledDate === todayStr;
+  if (sched === "weekly") {
+    const days = (task.weeklyDaysCsv || "")
+      .split(",")
+      .map((s) => parseInt(s.trim(), 10))
+      .filter((n) => !Number.isNaN(n));
+    return todayDow === 0
+      ? days.includes(0) || days.includes(7)
+      : days.includes(todayDow);
+  }
+  return false;
+}
+
+function fireTaskReminder(task: TaskItem, isSnoozed: boolean): void {
+  const project = task.projectId
+    ? storage.projects.find((p) => p.id === task.projectId && !p.isDeleted)
+    : undefined;
+  const isFocusTask = (task.estimatedPomos || 0) > 0;
+  const payload: TaskReminderEvent = {
+    taskId: task.id,
+    title: task.title,
+    categoryName: project?.name ?? null,
+    isFocusTask,
+    reminderTime: task.reminderTime || "",
+    isSnoozed,
+  };
+
+  if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.webContents.send("task-reminder", payload);
+  }
+
+  if (
+    Notification.isSupported() &&
+    (!mainWin || mainWin.isDestroyed() || !mainWin.isVisible() || !mainWin.isFocused())
+  ) {
+    const iconPath = resolveIconPath();
+    const parts = [
+      isSnoozed ? "Snoozed reminder" : isFocusTask ? "Focus reminder" : "Task reminder",
+      project?.name,
+    ].filter(Boolean);
+    const notif = new Notification({
+      title: task.title,
+      body: `${parts.join(" · ")} — click to act`,
+      icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    });
+    notif.on("click", () => {
+      if (miniWin && !miniWin.isDestroyed() && miniWin.isVisible()) {
+        toggleMiniFromSystem();
+      } else if (mainWin && !mainWin.isDestroyed()) {
+        if (mainWin.isMinimized()) mainWin.restore();
+        mainWin.show();
+        mainWin.focus();
+      }
+    });
+    notif.show();
+  }
+}
+
+function checkTaskReminders(): void {
+  if (storage.settings.taskRemindersEnabled === false) return;
+
+  const nowDate = new Date();
+  const nowMs = nowDate.getTime();
+  const todayStr = localTodayStr(nowDate);
+  const todayDow = nowDate.getDay();
+
+  if (firedRemindersDate !== todayStr) {
+    firedReminders.clear();
+    firedRemindersDate = todayStr;
+  }
+
+  // 1. Check snoozed reminders
+  for (const [taskId, dueMs] of snoozedReminders.entries()) {
+    if (nowMs >= dueMs) {
+      snoozedReminders.delete(taskId);
+      const task = storage.tasks.find((t) => t.id === taskId);
+      if (task && !task.isDeleted && !task.completed) {
+        fireTaskReminder(task, true);
+      }
+    }
+  }
+
+  // 2. Check scheduled task reminders (15-min grace window)
+  for (const task of storage.tasks) {
+    if (task.isDeleted || task.completed || !task.reminderTime) continue;
+    if (!isTaskDueToday(task, todayStr, todayDow)) continue;
+
+    const match = /^(\d{1,2}):(\d{2})$/.exec(task.reminderTime.trim());
+    if (!match) continue;
+    const hh = Number(match[1]);
+    const mm = Number(match[2]);
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) continue;
+
+    const due = new Date(
+      nowDate.getFullYear(),
+      nowDate.getMonth(),
+      nowDate.getDate(),
+      hh,
+      mm,
+      0,
+      0,
+    ).getTime();
+    const diff = nowMs - due;
+    if (diff >= 0 && diff <= 15 * 60_000) {
+      const key = `${task.id}:${todayStr}:${task.reminderTime.trim()}`;
+      if (!firedReminders.has(key)) {
+        firedReminders.add(key);
+        fireTaskReminder(task, false);
+      }
+    }
+  }
+}
 
 function runDailyRollover(): void {
   const { changed, deletedIds } = storage.performDailyRolloverIfNeeded();
@@ -760,6 +924,7 @@ function runDailyRollover(): void {
 app.whenReady().then(() => {
   runDailyRollover();
   rolloverTimer = setInterval(runDailyRollover, 60_000);
+  reminderTimer = setInterval(checkTaskReminders, 15_000);
   registerIpc();
   syncManager.startLanServer();
   syncManager.restartSse();
@@ -768,6 +933,7 @@ app.whenReady().then(() => {
   if (storage.settings.launchAtStartup) {
     applyAutoStart(true);
   }
+  setTimeout(checkTaskReminders, 3_000);
 
   try {
     globalShortcut.register("CommandOrControl+Shift+M", () => {
@@ -790,6 +956,10 @@ app.on("before-quit", () => {
   if (rolloverTimer) {
     clearInterval(rolloverTimer);
     rolloverTimer = null;
+  }
+  if (reminderTimer) {
+    clearInterval(reminderTimer);
+    reminderTimer = null;
   }
   timerEngine.dispose();
   syncManager.dispose();

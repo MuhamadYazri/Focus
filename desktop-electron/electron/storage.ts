@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS: DesktopSettings = {
   isDarkTheme: true,
   alwaysOnTop: false,
   launchAtStartup: false,
+  taskRemindersEnabled: true,
   dailyGoalHours: 4,
   updatedAt: 0,
 };

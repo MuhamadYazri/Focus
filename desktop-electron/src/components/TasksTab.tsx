@@ -3,6 +3,7 @@ import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { Dialog } from "@base-ui/react/dialog";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  Bell,
   Calendar,
   Check,
   ChevronDown,
@@ -121,8 +122,10 @@ export const TasksTab = memo(function TasksTab({
   const [formDate, setFormDate] = useState(getTodayIso());
   const [formWeeklyDays, setFormWeeklyDays] = useState<number[]>([1, 3, 5]);
   const [formPriority, setFormPriority] = useState<TaskPriority>("medium");
+  const [formIsFocusTask, setFormIsFocusTask] = useState(false);
   const [formPomos, setFormPomos] = useState(1);
   const [formDuration, setFormDuration] = useState<string>("");
+  const [formReminderTime, setFormReminderTime] = useState<string>("");
   const [formSubtasks, setFormSubtasks] = useState<SubtaskItem[]>([]);
   const [newSubtaskText, setNewSubtaskText] = useState("");
 
@@ -268,8 +271,10 @@ export const TasksTab = memo(function TasksTab({
     setFormDate(todayIso);
     setFormWeeklyDays([1, 3, 5]);
     setFormPriority("medium");
+    setFormIsFocusTask(false);
     setFormPomos(1);
     setFormDuration("");
+    setFormReminderTime("");
     setFormSubtasks([]);
     setNewSubtaskText("");
     setModalOpen(true);
@@ -299,8 +304,11 @@ export const TasksTab = memo(function TasksTab({
     setFormWeeklyDays(days.length ? days : [1, 3, 5]);
     const pr = task.priority.toLowerCase();
     setFormPriority(pr === "high" || pr === "low" ? pr : "medium");
-    setFormPomos(Math.max(1, task.estimatedPomos));
+    const hasPomos = (task.estimatedPomos || 0) > 0;
+    setFormIsFocusTask(hasPomos);
+    setFormPomos(Math.max(1, task.estimatedPomos || 1));
     setFormDuration(task.durationMinutes ? String(task.durationMinutes) : "");
+    setFormReminderTime(task.reminderTime || "");
     setFormSubtasks(parseSubtasks(task.subtasksJson));
     setNewSubtaskText("");
     setModalOpen(true);
@@ -314,13 +322,14 @@ export const TasksTab = memo(function TasksTab({
     await onCreateTask({
       title,
       projectId: selectedProjectId,
-      estimatedPomos: 1,
+      estimatedPomos: 0,
       priority: "medium",
       scheduleType: filterTab === "planned" ? "daily" : "today",
       scheduledDate: null,
       weeklyDaysCsv: null,
       subtasksJson: "[]",
       durationMinutes: null,
+      reminderTime: null,
     });
   };
 
@@ -331,7 +340,7 @@ export const TasksTab = memo(function TasksTab({
     const input: TaskInput = {
       title,
       projectId: formProjectId || null,
-      estimatedPomos: Math.max(1, formPomos),
+      estimatedPomos: formIsFocusTask ? Math.max(1, formPomos) : 0,
       priority: formPriority,
       scheduleType: formSchedule,
       scheduledDate: formSchedule === "date" ? formDate || todayIso : null,
@@ -340,7 +349,12 @@ export const TasksTab = memo(function TasksTab({
           ? [...formWeeklyDays].sort((a, b) => a - b).join(",")
           : null,
       subtasksJson: JSON.stringify(formSubtasks),
-      durationMinutes: !Number.isNaN(durNum) && durNum > 0 ? durNum : null,
+      durationMinutes:
+        formIsFocusTask && !Number.isNaN(durNum) && durNum > 0 ? durNum : null,
+      reminderTime:
+        formSchedule !== "none" && formReminderTime.trim()
+          ? formReminderTime.trim()
+          : null,
     };
     if (editingTask) {
       await onUpdateTask(editingTask.id, input);
@@ -824,6 +838,12 @@ export const TasksTab = memo(function TasksTab({
                                 {scheduleBadge}
                               </span>
                             )}
+                            {task.reminderTime && (
+                              <span className="inline-flex items-center gap-1 tabular-nums">
+                                <Bell className="h-3.5 w-3.5 opacity-75" />
+                                {task.reminderTime}
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -844,20 +864,29 @@ export const TasksTab = memo(function TasksTab({
                               {subtasks.length}
                             </button>
                           )}
-                          {task.durationMinutes && (
+                          {(task.estimatedPomos || 0) > 0 && task.durationMinutes && (
                             <span className="inline-flex items-center gap-1 tabular-nums">
                               <Clock className="h-3.5 w-3.5 opacity-75" />
                               {task.durationMinutes}m
                             </span>
                           )}
-                          <span className="rounded-md bg-[var(--surface-elevated)] px-2 py-0.5 font-medium tabular-nums text-[var(--fg)]">
-                            {task.completedPomos}/{task.estimatedPomos} pomos
-                          </span>
+                          {(task.estimatedPomos || 0) > 0 && (
+                            <span className="rounded-md bg-[var(--surface-elevated)] px-2 py-0.5 font-medium tabular-nums text-[var(--fg)]">
+                              {task.completedPomos}/{task.estimatedPomos} pomos
+                            </span>
+                          )}
                         </div>
 
                         {/* Row Actions (Edit/Trash smoothly extend open on hover; zero dead gap at rest) */}
                         <div className="flex shrink-0 items-center">
-                          <div className="flex max-w-0 scale-90 items-center gap-1 overflow-hidden opacity-0 transition-[max-width,opacity,transform,margin] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:mr-2 group-hover:max-w-[72px] group-hover:scale-100 group-hover:opacity-100 group-focus-within:mr-2 group-focus-within:max-w-[72px] group-focus-within:scale-100 group-focus-within:opacity-100">
+                          <div
+                            className={cn(
+                              "flex max-w-0 scale-90 items-center gap-1 overflow-hidden opacity-0 transition-[max-width,opacity,transform,margin] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:max-w-[72px] group-hover:scale-100 group-hover:opacity-100 group-focus-within:max-w-[72px] group-focus-within:scale-100 group-focus-within:opacity-100",
+                              !task.completed &&
+                                (task.estimatedPomos || 0) > 0 &&
+                                "group-hover:mr-2 group-focus-within:mr-2",
+                            )}
+                          >
                             <motion.button
                               type="button"
                               whileTap={{ scale: 0.92 }}
@@ -879,7 +908,7 @@ export const TasksTab = memo(function TasksTab({
                               <Trash2 className="h-3.5 w-3.5 stroke-[1.75]" />
                             </motion.button>
                           </div>
-                          {!task.completed && (
+                          {!task.completed && (task.estimatedPomos || 0) > 0 && (
                             <motion.button
                               type="button"
                               whileTap={{ scale: 0.92 }}
@@ -1139,48 +1168,136 @@ export const TasksTab = memo(function TasksTab({
                 )}
               </div>
 
-              {/* Pomos + Custom Duration */}
-              <div className="grid grid-cols-2 gap-3">
+              {/* Reminder (only when scheduled) */}
+              {formSchedule !== "none" && (
                 <div>
-                  <label className="mb-1.5 block text-[12px] font-medium text-[var(--fg-muted)]">
-                    Estimated pomos
-                  </label>
-                  <div className="flex h-10 items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2">
-                    <button
-                      type="button"
-                      onClick={() => setFormPomos((p) => Math.max(1, p - 1))}
-                      className="flex h-7 w-7 items-center justify-center rounded-lg text-[15px] hover:bg-[var(--surface-elevated)]"
-                    >
-                      −
-                    </button>
-                    <span className="tabular-nums text-[14px] font-medium">
-                      {formPomos}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setFormPomos((p) => Math.min(20, p + 1))}
-                      className="flex h-7 w-7 items-center justify-center rounded-lg text-[15px] hover:bg-[var(--surface-elevated)]"
-                    >
-                      +
-                    </button>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-[12px] font-medium text-[var(--fg-muted)]">
+                      Reminder
+                    </label>
+                    {formReminderTime && (
+                      <button
+                        type="button"
+                        onClick={() => setFormReminderTime("")}
+                        className="text-[12px] text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)]"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex h-10 w-[132px] shrink-0 items-center rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3">
+                      <Bell className="mr-2 h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                      <input
+                        type="time"
+                        value={formReminderTime}
+                        onChange={(e) => setFormReminderTime(e.target.value)}
+                        aria-label="Reminder time"
+                        className="w-full bg-transparent text-[13px] font-medium tabular-nums text-[var(--fg)] focus:outline-none"
+                      />
+                    </div>
+                    <div className="grid flex-1 grid-cols-4 gap-1.5">
+                      {["09:00", "13:00", "16:00", "20:00"].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() =>
+                            setFormReminderTime(
+                              formReminderTime === preset ? "" : preset,
+                            )
+                          }
+                          className={cn(
+                            "h-10 rounded-xl border text-[12px] font-medium tabular-nums transition-colors",
+                            formReminderTime === preset
+                              ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)]"
+                              : "border-[var(--border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]",
+                          )}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
+              )}
 
-                <div>
-                  <label className="mb-1.5 block text-[12px] font-medium text-[var(--fg-muted)]">
-                    Custom duration (min)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={180}
-                    value={formDuration}
-                    onChange={(e) => setFormDuration(e.target.value)}
-                    placeholder="Default"
-                    className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[14px] focus:outline-none"
-                  />
+              {/* Task Type: Quick task vs Focus task */}
+              <div>
+                <label className="mb-1.5 block text-[12px] font-medium text-[var(--fg-muted)]">
+                  Task type
+                </label>
+                <div className="grid h-10 grid-cols-2 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setFormIsFocusTask(false)}
+                    className={cn(
+                      "rounded-lg text-[13px] font-medium transition-colors",
+                      !formIsFocusTask
+                        ? "bg-[var(--primary)] text-[var(--primary-fg)]"
+                        : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
+                    )}
+                  >
+                    Quick task
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormIsFocusTask(true)}
+                    className={cn(
+                      "rounded-lg text-[13px] font-medium transition-colors",
+                      formIsFocusTask
+                        ? "bg-[var(--primary)] text-[var(--primary-fg)]"
+                        : "text-[var(--fg-muted)] hover:text-[var(--fg)]",
+                    )}
+                  >
+                    Focus task (Pomodoro)
+                  </button>
                 </div>
               </div>
+
+              {/* Pomos + Custom Duration (Focus tasks only) */}
+              {formIsFocusTask && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1.5 block text-[12px] font-medium text-[var(--fg-muted)]">
+                      Estimated pomos
+                    </label>
+                    <div className="flex h-10 items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2">
+                      <button
+                        type="button"
+                        onClick={() => setFormPomos((p) => Math.max(1, p - 1))}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-[15px] hover:bg-[var(--surface-elevated)]"
+                      >
+                        −
+                      </button>
+                      <span className="tabular-nums text-[14px] font-medium">
+                        {formPomos}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setFormPomos((p) => Math.min(20, p + 1))}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-[15px] hover:bg-[var(--surface-elevated)]"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-[12px] font-medium text-[var(--fg-muted)]">
+                      Custom duration (min)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={180}
+                      value={formDuration}
+                      onChange={(e) => setFormDuration(e.target.value)}
+                      placeholder="Default"
+                      className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[14px] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
 
               {/* Subtasks */}
               <div>

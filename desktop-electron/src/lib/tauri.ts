@@ -2,6 +2,7 @@ import type {
   BootstrapPayload,
   DesktopSettings,
   TaskInput,
+  TaskReminderEvent,
   TimerModeKey,
   TimerSnapshot,
   UpdateCheckPayload,
@@ -116,6 +117,10 @@ export const toggleSubtask = (taskId: string, subtaskId: string) =>
   invoke<BootstrapPayload>("toggle_subtask", { taskId, subtaskId });
 export const deleteTask = (id: string) =>
   invoke<BootstrapPayload>("delete_task", { id });
+export const snoozeTaskReminder = (taskId: string, minutes = 10) =>
+  invoke<void>("snooze_task_reminder", { taskId, minutes });
+export const completeTaskFromReminder = (taskId: string) =>
+  invoke<BootstrapPayload>("complete_task_from_reminder", { taskId });
 
 export const createProject = (name: string, color: string) =>
   invoke<BootstrapPayload>("create_project", { name, color });
@@ -229,4 +234,10 @@ export async function onWindowMorph(
   cb: (payload: WindowMorphPayload) => void,
 ): Promise<UnlistenFn> {
   return listen<WindowMorphPayload>("window-morph", cb);
+}
+
+export async function onTaskReminder(
+  cb: (payload: TaskReminderEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<TaskReminderEvent>("task-reminder", cb);
 }

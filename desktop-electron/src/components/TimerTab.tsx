@@ -216,15 +216,19 @@ export const TimerTab = memo(function TimerTab({
   const candidateTasks = useMemo(() => {
     const q = taskQuery.trim().toLowerCase();
     return tasks
-      .filter((t) => !t.isDeleted && !t.completed)
+      .filter((t) => !t.isDeleted && !t.completed && (t.estimatedPomos || 0) > 0)
       .filter((t) => (!q ? true : t.title.toLowerCase().includes(q)))
       .slice(0, 30);
   }, [tasks, taskQuery]);
 
-  // Up Next queue: today's incomplete tasks first, then remaining incomplete tasks
+  // Up Next queue: today's incomplete Focus tasks first, then remaining incomplete Focus tasks
   const { upNextTasks, todayQueueCount } = useMemo(() => {
     const incomplete = tasks.filter(
-      (t) => !t.isDeleted && !t.completed && t.id !== timer.activeTaskId,
+      (t) =>
+        !t.isDeleted &&
+        !t.completed &&
+        (t.estimatedPomos || 0) > 0 &&
+        t.id !== timer.activeTaskId,
     );
     const inToday = incomplete.filter(
       (t) => classifyTaskSchedule(t, todayIso).inToday,

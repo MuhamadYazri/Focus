@@ -63,3 +63,4 @@ desktop-tauri/node_modules/
 desktop-tauri/dist/
 desktop-tauri/src-tauri/target/
 desktop-electron/release/
+*.tsbuildinfo

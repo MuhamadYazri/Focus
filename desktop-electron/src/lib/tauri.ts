@@ -83,7 +83,7 @@ export async function getBootstrap(): Promise<BootstrapPayload> {
       lanPairingUri: "",
       lanIp: "127.0.0.1",
       deviceName: "Focus Desktop",
-      appVersion: "1.0.2",
+      appVersion: "1.1.0",
       miniVisible: false,
     };
   }

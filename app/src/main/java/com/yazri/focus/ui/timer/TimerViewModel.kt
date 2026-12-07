@@ -271,7 +271,7 @@ class TimerViewModel(
             }
             val versionName = runCatching {
                 appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
-            }.getOrNull() ?: "1.0.2"
+            }.getOrNull() ?: "1.1.0"
 
             val result = UpdateChecker.checkLatestRelease(versionName)
             result.onSuccess { info ->

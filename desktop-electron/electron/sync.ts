@@ -18,7 +18,7 @@ export type CloudStatusKey =
   | "offline_queued"
   | "auth_error";
 
-export const APP_VERSION = "1.0.2";
+export const APP_VERSION = "1.1.0";
 const LAN_PORT = 54321;
 
 function mergeByIdLww<T extends { id: string; updatedAt?: number }>(

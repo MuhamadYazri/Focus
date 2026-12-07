@@ -1,1 +1,0 @@
-{"root":["./src/App.tsx","./src/MiniIsland.tsx","./src/main.tsx","./src/types.ts","./src/components/ReportsTab.tsx","./src/components/SettingsTab.tsx","./src/components/TasksTab.tsx","./src/components/TimerTab.tsx","./src/lib/audio.ts","./src/lib/tauri.ts","./src/lib/utils.ts"],"version":"5.8.3"}

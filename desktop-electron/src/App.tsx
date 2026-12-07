@@ -665,7 +665,7 @@ export function App() {
                 cloudStatus={bootstrap?.cloudStatus ?? "disabled"}
                 lanIp={bootstrap?.lanIp ?? "127.0.0.1"}
                 deviceName={bootstrap?.deviceName ?? "Focus Desktop"}
-                appVersion={bootstrap?.appVersion ?? "1.0.2"}
+                appVersion={bootstrap?.appVersion ?? "1.1.0"}
                 onUpdateSettings={handleUpdateSettings}
                 onApplyBootstrap={applyBootstrap}
               />

@@ -1363,8 +1363,8 @@ fun TimerScreen(
                         }
                     }
 
-                    // Task Options
-                    val pendingTasks = tasks.filter { !it.completed }
+                    // Task Options (Focus tasks only)
+                    val pendingTasks = tasks.filter { !it.completed && it.estimatedPomos > 0 }
                     if (pendingTasks.isNotEmpty()) {
                         Text(
                             text = "ACTIVE TASKS",

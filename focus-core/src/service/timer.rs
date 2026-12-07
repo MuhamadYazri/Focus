@@ -330,10 +330,17 @@ impl DesktopTimerEngine {
                 project_id: active_task.as_ref().and_then(|t| t.project_id.clone()),
             };
 
-            let mut storage = storage_ref.write().await;
-            let mut sessions = storage.sessions.clone();
-            sessions.push(new_session);
-            storage.save_sessions(sessions);
+            let (writes, disk_lock) = {
+                let mut storage = storage_ref.write().await;
+                storage.sessions.push(new_session);
+                let bytes = serde_json::to_vec(&storage.sessions).unwrap_or_default();
+                storage.bump_revision();
+                (
+                    vec![(storage.sessions_path(), bytes)],
+                    storage.disk_lock_handle(),
+                )
+            };
+            DesktopStorage::flush_writes_async(writes, disk_lock).await;
         }
     }
 
@@ -612,23 +619,32 @@ impl DesktopTimerEngine {
                     project_id: active_task.as_ref().and_then(|t| t.project_id.clone()),
                 };
 
-                let mut storage = storage_ref.write().await;
-                let mut sessions = storage.sessions.clone();
-                sessions.push(new_session);
-                storage.save_sessions(sessions);
+                let (writes, disk_lock) = {
+                    let mut storage = storage_ref.write().await;
+                    storage.sessions.push(new_session);
+                    let mut batch = vec![(
+                        storage.sessions_path(),
+                        serde_json::to_vec(&storage.sessions).unwrap_or_default(),
+                    )];
 
-                if let Some(ref mut task) = active_task {
-                    task.completed_pomos += 1;
-                    task.updated_at = now_ms();
-
-                    let mut tasks = storage.tasks.clone();
-                    for t in tasks.iter_mut() {
-                        if t.id == task.id {
-                            *t = task.clone();
+                    if let Some(ref mut task) = active_task {
+                        task.completed_pomos += 1;
+                        task.updated_at = now_ms();
+                        for t in storage.tasks.iter_mut() {
+                            if t.id == task.id {
+                                *t = task.clone();
+                                break;
+                            }
                         }
+                        batch.push((
+                            storage.tasks_path(),
+                            serde_json::to_vec(&storage.tasks).unwrap_or_default(),
+                        ));
                     }
-                    storage.save_tasks(tasks);
-                }
+                    storage.bump_revision();
+                    (batch, storage.disk_lock_handle())
+                };
+                DesktopStorage::flush_writes_async(writes, disk_lock).await;
 
                 let context = active_task
                     .as_ref()
@@ -693,13 +709,17 @@ impl DesktopTimerEngine {
             st.active_task = active_task;
         }
 
-        // Trigger native desktop notification
-        let _ = notify_rust::Notification::new()
-            .summary(&title)
-            .body(&message)
-            .appname("Focus")
-            .timeout(notify_rust::Timeout::Milliseconds(5000))
-            .show();
+        // Dispatch desktop D-Bus/OS notification off the async worker pool
+        let notif_title = title.clone();
+        let notif_body = message.clone();
+        tokio::task::spawn_blocking(move || {
+            let _ = notify_rust::Notification::new()
+                .summary(&notif_title)
+                .body(&notif_body)
+                .appname("Focus")
+                .timeout(notify_rust::Timeout::Milliseconds(5000))
+                .show();
+        });
 
         let current_st = state_ref.read().await.clone();
         let _ = event_tx.send(TimerEvent::StateChanged(current_st));

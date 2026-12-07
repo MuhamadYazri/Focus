@@ -9,7 +9,9 @@ use gpui_base::Root;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use tokio::sync::RwLock;
 
-use crate::data::{storage::DesktopStorage, sync_server::SyncServerState};
+use crate::data::{
+    cloud_sync::CloudSyncState, storage::DesktopStorage, sync_server::SyncServerState,
+};
 use crate::service::{audio::DesktopAudioEngine, timer::DesktopTimerEngine};
 use crate::ui::model::FocusModel;
 use crate::ui::workspace::WorkspaceView;
@@ -24,6 +26,10 @@ fn register_inter_fonts(cx: &App) {
         Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-Medium.ttf")),
         Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-SemiBold.ttf")),
         Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/clash_display_regular.ttf")),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/clash_display_medium.ttf")),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/clash_display_semibold.ttf")),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/clash_display_bold.ttf")),
     ];
     let _ = cx.text_system().add_fonts(fonts);
 }
@@ -32,6 +38,7 @@ pub fn launch_focus_app(
     storage: Arc<RwLock<DesktopStorage>>,
     timer_engine: Arc<DesktopTimerEngine>,
     sync_state: Arc<SyncServerState>,
+    cloud_sync: Arc<CloudSyncState>,
     audio_engine: Arc<DesktopAudioEngine>,
     rt_handle: tokio::runtime::Handle,
 ) {
@@ -44,6 +51,7 @@ pub fn launch_focus_app(
                 storage.clone(),
                 timer_engine.clone(),
                 sync_state.clone(),
+                cloud_sync.clone(),
                 audio_engine.clone(),
                 rt_handle.clone(),
                 cx,
@@ -265,52 +273,21 @@ pub fn is_cursor_inside_rect(window: &Window, rect: Bounds<Pixels>) -> Option<bo
                 (wh.as_raw(), dh.as_raw())
             {
                 if let Some(conn) = xcb_disp.connection {
-                    #[repr(C)]
-                    #[derive(Clone, Copy)]
-                    struct XcbQueryPointerCookie {
-                        sequence: u32,
-                    }
-                    #[repr(C)]
-                    struct XcbQueryPointerReply {
-                        response_type: u8,
-                        same_screen: u8,
-                        sequence: u16,
-                        length: u32,
-                        root: u32,
-                        child: u32,
-                        root_x: i16,
-                        root_y: i16,
-                        win_x: i16,
-                        win_y: i16,
-                        mask: u16,
-                        pad0: [u8; 2],
-                    }
-                    #[link(name = "xcb")]
-                    extern "C" {
-                        fn xcb_query_pointer(
-                            c: *mut std::ffi::c_void,
-                            window: u32,
-                        ) -> XcbQueryPointerCookie;
-                        fn xcb_query_pointer_reply(
-                            c: *mut std::ffi::c_void,
-                            cookie: XcbQueryPointerCookie,
-                            e: *mut *mut std::ffi::c_void,
-                        ) -> *mut XcbQueryPointerReply;
-                    }
-                    extern "C" {
-                        fn free(ptr: *mut std::ffi::c_void);
-                    }
                     unsafe {
-                        let cookie = xcb_query_pointer(conn.as_ptr(), xcb_win.window.get());
-                        let reply =
-                            xcb_query_pointer_reply(conn.as_ptr(), cookie, std::ptr::null_mut());
+                        let cookie =
+                            x11_randr::xcb_query_pointer(conn.as_ptr(), xcb_win.window.get());
+                        let reply = x11_randr::xcb_query_pointer_reply(
+                            conn.as_ptr(),
+                            cookie,
+                            std::ptr::null_mut(),
+                        );
                         if reply.is_null() {
                             return None;
                         }
                         let same_screen = (*reply).same_screen != 0;
                         let win_x = (*reply).win_x;
                         let win_y = (*reply).win_y;
-                        free(reply.cast());
+                        x11_randr::free(reply.cast());
                         if !same_screen {
                             return Some(false);
                         }
@@ -328,6 +305,43 @@ pub fn is_cursor_inside_rect(window: &Window, rect: Bounds<Pixels>) -> Option<bo
         }
     }
     let _ = (window, rect);
+    None
+}
+
+/// Fast single-request X11 root pointer query returning `(pointer_global, button1_pressed)` in
+/// logical pixels without querying XRandR monitor topology or window geometry.
+pub fn query_x11_pointer_state(window: &Window) -> Option<(Option<(f32, f32)>, bool)> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(dh) = HasDisplayHandle::display_handle(window) {
+            if let RawDisplayHandle::Xcb(xcb_disp) = dh.as_raw() {
+                if let Some(conn) = xcb_disp.connection {
+                    unsafe {
+                        let (root, _) =
+                            x11_randr::screen_root_and_width(conn.as_ptr(), xcb_disp.screen)?;
+                        let scale = window.scale_factor().max(0.5);
+                        let cookie = x11_randr::xcb_query_pointer(conn.as_ptr(), root);
+                        let reply = x11_randr::xcb_query_pointer_reply(
+                            conn.as_ptr(),
+                            cookie,
+                            std::ptr::null_mut(),
+                        );
+                        if reply.is_null() {
+                            return None;
+                        }
+                        let pos = (
+                            ((*reply).root_x as f32) / scale,
+                            ((*reply).root_y as f32) / scale,
+                        );
+                        let btn1 = ((*reply).mask & 0x100) != 0;
+                        x11_randr::free(reply.cast());
+                        return Some((Some(pos), btn1));
+                    }
+                }
+            }
+        }
+    }
+    let _ = window;
     None
 }
 
@@ -472,6 +486,25 @@ mod x11_randr {
     }
 
     #[repr(C)]
+    struct XcbInternAtomReply {
+        pub response_type: u8,
+        pub pad0: u8,
+        pub sequence: u16,
+        pub length: u32,
+        pub atom: u32,
+    }
+
+    #[repr(C)]
+    pub struct XcbClientMessageEvent {
+        pub response_type: u8,
+        pub format: u8,
+        pub sequence: u16,
+        pub window: u32,
+        pub type_: u32,
+        pub data: [u32; 5],
+    }
+
+    #[repr(C)]
     #[derive(Clone, Copy)]
     pub struct XcbRandrMonitorInfo {
         pub name: u32,
@@ -493,6 +526,15 @@ mod x11_randr {
         pub index: i32,
     }
 
+    #[derive(Clone, Copy)]
+    pub struct CachedWmAtoms {
+        pub wm_state: u32,
+        pub max_h: u32,
+        pub max_v: u32,
+        pub above: u32,
+        pub stays_on_top: u32,
+    }
+
     #[link(name = "xcb")]
     extern "C" {
         pub fn xcb_get_setup(c: *mut std::ffi::c_void) -> *const std::ffi::c_void;
@@ -503,11 +545,103 @@ mod x11_randr {
             cookie: XcbCookie,
             e: *mut *mut std::ffi::c_void,
         ) -> *mut XcbQueryPointerReply;
+        fn xcb_intern_atom(
+            c: *mut std::ffi::c_void,
+            only_if_exists: u8,
+            name_len: u16,
+            name: *const u8,
+        ) -> XcbCookie;
+        fn xcb_intern_atom_reply(
+            c: *mut std::ffi::c_void,
+            cookie: XcbCookie,
+            e: *mut *mut std::ffi::c_void,
+        ) -> *mut XcbInternAtomReply;
+        pub fn xcb_send_event(
+            c: *mut std::ffi::c_void,
+            propagate: u8,
+            destination: u32,
+            event_mask: u32,
+            event: *const std::ffi::c_void,
+        ) -> u32;
         pub fn xcb_flush(c: *mut std::ffi::c_void) -> i32;
     }
 
     extern "C" {
         pub fn free(ptr: *mut std::ffi::c_void);
+    }
+
+    pub unsafe fn wm_atoms(conn: *mut std::ffi::c_void) -> Option<CachedWmAtoms> {
+        static CACHE: std::sync::Mutex<Option<(usize, CachedWmAtoms)>> =
+            std::sync::Mutex::new(None);
+        let key = conn as usize;
+        if let Ok(guard) = CACHE.lock() {
+            if let Some((cached_conn, atoms)) = *guard {
+                if cached_conn == key {
+                    return Some(atoms);
+                }
+            }
+        }
+        let names: [&[u8]; 5] = [
+            b"_NET_WM_STATE",
+            b"_NET_WM_STATE_MAXIMIZED_HORZ",
+            b"_NET_WM_STATE_MAXIMIZED_VERT",
+            b"_NET_WM_STATE_ABOVE",
+            b"_NET_WM_STATE_STAYS_ON_TOP",
+        ];
+        // Pipeline all 5 X11 intern_atom requests in a single round-trip
+        let cookies: [XcbCookie; 5] = std::array::from_fn(|i| {
+            xcb_intern_atom(conn, 0, names[i].len() as u16, names[i].as_ptr())
+        });
+        let mut vals = [0u32; 5];
+        for (i, ck) in cookies.into_iter().enumerate() {
+            let reply = xcb_intern_atom_reply(conn, ck, std::ptr::null_mut());
+            if !reply.is_null() {
+                vals[i] = (*reply).atom;
+                free(reply.cast());
+            }
+        }
+        if vals[0] == 0 {
+            return None;
+        }
+        let atoms = CachedWmAtoms {
+            wm_state: vals[0],
+            max_h: vals[1],
+            max_v: vals[2],
+            above: vals[3],
+            stays_on_top: vals[4],
+        };
+        if let Ok(mut guard) = CACHE.lock() {
+            *guard = Some((key, atoms));
+        }
+        Some(atoms)
+    }
+
+    pub unsafe fn send_wm_state_event(
+        conn: *mut std::ffi::c_void,
+        root: u32,
+        window: u32,
+        wm_state: u32,
+        action: u32,
+        atom1: u32,
+        atom2: u32,
+    ) {
+        let mut ev = [0u8; 32];
+        let msg = XcbClientMessageEvent {
+            response_type: 33, // XCB_CLIENT_MESSAGE
+            format: 32,
+            sequence: 0,
+            window,
+            type_: wm_state,
+            data: [action, atom1, atom2, 1, 0],
+        };
+        std::ptr::copy_nonoverlapping(
+            (&msg as *const XcbClientMessageEvent).cast::<u8>(),
+            ev.as_mut_ptr(),
+            std::mem::size_of::<XcbClientMessageEvent>(),
+        );
+        // XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY (1<<19) | SUBSTRUCTURE_REDIRECT (1<<20)
+        xcb_send_event(conn, 0, root, (1 << 19) | (1 << 20), ev.as_ptr().cast());
+        xcb_flush(conn);
     }
 
     pub unsafe fn screen_root_and_width(
@@ -883,7 +1017,6 @@ pub fn set_x11_window_bounds(window: &Window, bounds: Bounds<Pixels>) {
                             value_mask: u16,
                             value_list: *const std::ffi::c_void,
                         ) -> u32;
-                        fn xcb_flush(c: *mut std::ffi::c_void) -> i32;
                     }
                     let scale = window.scale_factor().max(0.5);
                     let x = (f32::from(bounds.origin.x) * scale).round() as i32;
@@ -899,7 +1032,7 @@ pub fn set_x11_window_bounds(window: &Window, bounds: Bounds<Pixels>) {
                             15,
                             values.as_ptr().cast(),
                         );
-                        xcb_flush(conn.as_ptr());
+                        x11_randr::xcb_flush(conn.as_ptr());
                     }
                     return;
                 }
@@ -922,96 +1055,27 @@ pub fn set_x11_window_maximized(window: &Window, maximized: bool) {
                 (wh.as_raw(), dh.as_raw())
             {
                 if let Some(conn) = xcb_disp.connection {
-                    #[repr(C)]
-                    struct XcbInternAtomReply {
-                        response_type: u8,
-                        pad0: u8,
-                        sequence: u16,
-                        length: u32,
-                        atom: u32,
-                    }
-                    #[repr(C)]
-                    struct XcbClientMessageEvent {
-                        response_type: u8,
-                        format: u8,
-                        sequence: u16,
-                        window: u32,
-                        type_: u32,
-                        data: [u32; 5],
-                    }
-                    #[link(name = "xcb")]
-                    extern "C" {
-                        fn xcb_intern_atom(
-                            c: *mut std::ffi::c_void,
-                            only_if_exists: u8,
-                            name_len: u16,
-                            name: *const u8,
-                        ) -> x11_randr::XcbCookie;
-                        fn xcb_intern_atom_reply(
-                            c: *mut std::ffi::c_void,
-                            cookie: x11_randr::XcbCookie,
-                            e: *mut *mut std::ffi::c_void,
-                        ) -> *mut XcbInternAtomReply;
-                        fn xcb_send_event(
-                            c: *mut std::ffi::c_void,
-                            propagate: u8,
-                            destination: u32,
-                            event_mask: u32,
-                            event: *const std::ffi::c_void,
-                        ) -> u32;
-                    }
-                    unsafe fn intern_atom(conn: *mut std::ffi::c_void, name: &[u8]) -> Option<u32> {
-                        let cookie = xcb_intern_atom(conn, 0, name.len() as u16, name.as_ptr());
-                        let reply = xcb_intern_atom_reply(conn, cookie, std::ptr::null_mut());
-                        if reply.is_null() {
-                            return None;
-                        }
-                        let atom = (*reply).atom;
-                        x11_randr::free(reply.cast());
-                        (atom != 0).then_some(atom)
-                    }
                     unsafe {
                         let Some((root, _)) =
                             x11_randr::screen_root_and_width(conn.as_ptr(), xcb_disp.screen)
                         else {
                             return;
                         };
-                        let Some(wm_state) = intern_atom(conn.as_ptr(), b"_NET_WM_STATE") else {
+                        let Some(atoms) = x11_randr::wm_atoms(conn.as_ptr()) else {
                             return;
                         };
-                        let Some(max_h) =
-                            intern_atom(conn.as_ptr(), b"_NET_WM_STATE_MAXIMIZED_HORZ")
-                        else {
+                        if atoms.max_h == 0 || atoms.max_v == 0 {
                             return;
-                        };
-                        let Some(max_v) =
-                            intern_atom(conn.as_ptr(), b"_NET_WM_STATE_MAXIMIZED_VERT")
-                        else {
-                            return;
-                        };
-                        let mut ev = [0u8; 32];
-                        let msg = XcbClientMessageEvent {
-                            response_type: 33, // XCB_CLIENT_MESSAGE
-                            format: 32,
-                            sequence: 0,
-                            window: xcb_win.window.get(),
-                            type_: wm_state,
-                            data: [u32::from(maximized), max_h, max_v, 1, 0],
-                        };
-                        std::ptr::copy_nonoverlapping(
-                            (&msg as *const XcbClientMessageEvent).cast::<u8>(),
-                            ev.as_mut_ptr(),
-                            std::mem::size_of::<XcbClientMessageEvent>(),
-                        );
-                        // XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY (1<<19) | SUBSTRUCTURE_REDIRECT (1<<20)
-                        xcb_send_event(
+                        }
+                        x11_randr::send_wm_state_event(
                             conn.as_ptr(),
-                            0,
                             root,
-                            (1 << 19) | (1 << 20),
-                            ev.as_ptr().cast(),
+                            xcb_win.window.get(),
+                            atoms.wm_state,
+                            u32::from(maximized),
+                            atoms.max_h,
+                            atoms.max_v,
                         );
-                        x11_randr::xcb_flush(conn.as_ptr());
                     }
                     return;
                 }
@@ -1044,98 +1108,27 @@ pub fn set_x11_window_always_on_top(window: &Window, always_on_top: bool) {
                 (wh.as_raw(), dh.as_raw())
             {
                 if let Some(conn) = xcb_disp.connection {
-                    #[repr(C)]
-                    struct XcbInternAtomReply {
-                        response_type: u8,
-                        pad0: u8,
-                        sequence: u16,
-                        length: u32,
-                        atom: u32,
-                    }
-                    #[repr(C)]
-                    struct XcbClientMessageEvent {
-                        response_type: u8,
-                        format: u8,
-                        sequence: u16,
-                        window: u32,
-                        type_: u32,
-                        data: [u32; 5],
-                    }
-                    #[link(name = "xcb")]
-                    extern "C" {
-                        fn xcb_intern_atom(
-                            c: *mut std::ffi::c_void,
-                            only_if_exists: u8,
-                            name_len: u16,
-                            name: *const u8,
-                        ) -> x11_randr::XcbCookie;
-                        fn xcb_intern_atom_reply(
-                            c: *mut std::ffi::c_void,
-                            cookie: x11_randr::XcbCookie,
-                            e: *mut *mut std::ffi::c_void,
-                        ) -> *mut XcbInternAtomReply;
-                        fn xcb_send_event(
-                            c: *mut std::ffi::c_void,
-                            propagate: u8,
-                            destination: u32,
-                            event_mask: u32,
-                            event: *const std::ffi::c_void,
-                        ) -> u32;
-                    }
-                    unsafe fn intern_atom(conn: *mut std::ffi::c_void, name: &[u8]) -> Option<u32> {
-                        let cookie = xcb_intern_atom(conn, 0, name.len() as u16, name.as_ptr());
-                        let reply = xcb_intern_atom_reply(conn, cookie, std::ptr::null_mut());
-                        if reply.is_null() {
-                            return None;
-                        }
-                        let atom = (*reply).atom;
-                        x11_randr::free(reply.cast());
-                        (atom != 0).then_some(atom)
-                    }
                     unsafe {
                         let Some((root, _)) =
                             x11_randr::screen_root_and_width(conn.as_ptr(), xcb_disp.screen)
                         else {
                             return;
                         };
-                        let Some(wm_state) = intern_atom(conn.as_ptr(), b"_NET_WM_STATE") else {
+                        let Some(atoms) = x11_randr::wm_atoms(conn.as_ptr()) else {
                             return;
                         };
-                        let Some(above_atom) = intern_atom(conn.as_ptr(), b"_NET_WM_STATE_ABOVE")
-                        else {
+                        if atoms.above == 0 {
                             return;
-                        };
-                        let stays_on_top_atom =
-                            intern_atom(conn.as_ptr(), b"_NET_WM_STATE_STAYS_ON_TOP").unwrap_or(0);
-                        let mut ev = [0u8; 32];
-                        let msg = XcbClientMessageEvent {
-                            response_type: 33, // XCB_CLIENT_MESSAGE
-                            format: 32,
-                            sequence: 0,
-                            window: xcb_win.window.get(),
-                            type_: wm_state,
-                            data: [
-                                u32::from(always_on_top),
-                                above_atom,
-                                stays_on_top_atom,
-                                1,
-                                0,
-                            ],
-                        };
-                        std::ptr::copy_nonoverlapping(
-                            (&msg as *const XcbClientMessageEvent).cast::<u8>(),
-                            ev.as_mut_ptr(),
-                            std::mem::size_of::<XcbClientMessageEvent>(),
-                        );
-                        // XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY (1<<19) | SUBSTRUCTURE_REDIRECT (1<<20)
-                        xcb_send_event(
+                        }
+                        x11_randr::send_wm_state_event(
                             conn.as_ptr(),
-                            0,
                             root,
-                            (1 << 19) | (1 << 20),
-                            ev.as_ptr().cast(),
+                            xcb_win.window.get(),
+                            atoms.wm_state,
+                            u32::from(always_on_top),
+                            atoms.above,
+                            atoms.stays_on_top,
                         );
-                        x11_randr::xcb_flush(conn.as_ptr());
                     }
                     return;
                 }

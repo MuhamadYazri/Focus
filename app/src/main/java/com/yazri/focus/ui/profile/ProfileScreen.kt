@@ -503,6 +503,13 @@ fun ProfileScreen(
                 checked = settings.liveNotification,
                 onCheckedChange = { onUpdateSettings(settings.copy(liveNotification = it)) }
             )
+            HorizontalDivider(thickness = 1.dp, color = BorderHairline.copy(alpha = 0.5f))
+            SettingToggleRow(
+                title = "Task Reminders",
+                subtitle = "Send scheduled notifications for tasks with a reminder time",
+                checked = settings.taskRemindersEnabled,
+                onCheckedChange = { onUpdateSettings(settings.copy(taskRemindersEnabled = it)) }
+            )
         }
 
         // ── 3. SOUND & ATMOSPHERE ──
@@ -736,8 +743,277 @@ fun ProfileScreen(
             }
         }
 
-        // ── 4.5. DESKTOP SYNC (P2P) ──
-        SectionCard(title = "DESKTOP SYNC (P2P)", icon = Icons.Outlined.Devices) {
+        // ── 4.4. CLOUD SYNC ──
+        val cloudSyncState = syncClient?.cloudSyncState?.collectAsState()?.value
+            ?: com.yazri.focus.data.sync.CloudSyncStatus.DISABLED
+        val cloudUrlSaved = syncClient?.cloudServerUrl?.collectAsState()?.value ?: ""
+        val cloudTokSaved = syncClient?.cloudApiToken?.collectAsState()?.value ?: ""
+        val cloudEnabled = syncClient?.cloudSyncEnabled?.collectAsState()?.value ?: false
+        val cloudLastSync = syncClient?.cloudLastSyncTime?.collectAsState()?.value
+
+        var cloudUrlInput by remember(cloudUrlSaved) { mutableStateOf(cloudUrlSaved) }
+        var cloudTokenInput by remember(cloudTokSaved) { mutableStateOf(cloudTokSaved) }
+        var showCloudToken by remember { mutableStateOf(false) }
+
+        val (cloudBadgeText, cloudBadgeBg, cloudBadgeFg) = when (cloudSyncState) {
+            com.yazri.focus.data.sync.CloudSyncStatus.SYNCED ->
+                Triple("SYNCED", ActivityGreen.copy(alpha = 0.14f), ActivityGreen)
+            com.yazri.focus.data.sync.CloudSyncStatus.SYNCING ->
+                Triple("SYNCING", SurfaceSubtle, InkDark)
+            com.yazri.focus.data.sync.CloudSyncStatus.OFFLINE_QUEUED ->
+                Triple("OFFLINE · QUEUED", AccentAmber.copy(alpha = 0.14f), AccentAmber)
+            com.yazri.focus.data.sync.CloudSyncStatus.AUTH_ERROR ->
+                Triple("AUTH ERROR", ErrorRed.copy(alpha = 0.14f), ErrorRed)
+            com.yazri.focus.data.sync.CloudSyncStatus.DISABLED ->
+                Triple("DISABLED", SurfaceSubtle, MossSecondary)
+        }
+
+        SectionCard(title = "CLOUD SYNC", icon = Icons.Outlined.CloudSync) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(cloudBadgeBg)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = cloudBadgeText,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.5.sp,
+                            color = cloudBadgeFg
+                        )
+                    }
+                }
+
+                val cloudSub = cloudLastSync?.let { ts ->
+                    val fmt = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault())
+                    "Last synced ${fmt.format(java.util.Date(ts))}"
+                } ?: "Sync anywhere over HTTPS"
+
+                SettingToggleRow(
+                    title = if (cloudEnabled) "Home Server Sync" else "Off (Opt-in)",
+                    subtitle = cloudSub,
+                    checked = cloudEnabled,
+                    onCheckedChange = { next ->
+                        syncClient?.setCloudSyncEnabled(next, syncScope)
+                    }
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "SERVER URL",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        color = SoftSage
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .inset(RoundedCornerShape(12.dp), CanvasBg, depth = 1.5.dp)
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (cloudUrlInput.isEmpty()) {
+                            Text(
+                                text = "https://focus.example.com",
+                                fontSize = 13.sp,
+                                color = SoftSage
+                            )
+                        }
+                        BasicTextField(
+                            value = cloudUrlInput,
+                            onValueChange = { cloudUrlInput = it },
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = InkDark
+                            ),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(InkDark),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "API TOKEN",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        color = SoftSage
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .inset(RoundedCornerShape(12.dp), CanvasBg, depth = 1.5.dp)
+                            .padding(start = 12.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (cloudTokenInput.isEmpty()) {
+                                Text(
+                                    text = "Bearer token",
+                                    fontSize = 13.sp,
+                                    color = SoftSage
+                                )
+                            }
+                            BasicTextField(
+                                value = cloudTokenInput,
+                                onValueChange = { cloudTokenInput = it },
+                                singleLine = true,
+                                visualTransformation = if (showCloudToken) {
+                                    androidx.compose.ui.text.input.VisualTransformation.None
+                                } else {
+                                    androidx.compose.ui.text.input.PasswordVisualTransformation()
+                                },
+                                textStyle = androidx.compose.ui.text.TextStyle(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = InkDark
+                                ),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(InkDark),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        IconButton(
+                            onClick = { showCloudToken = !showCloudToken },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (showCloudToken) {
+                                    Icons.Outlined.VisibilityOff
+                                } else {
+                                    Icons.Outlined.Visibility
+                                },
+                                contentDescription = if (showCloudToken) "Hide token" else "Show token",
+                                tint = MossSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(InkDark)
+                            .clickable { showScannerSheet = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.QrCodeScanner,
+                                contentDescription = null,
+                                tint = TextOnDark,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Scan Cloud QR",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextOnDark
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CanvasBg)
+                            .border(1.dp, BorderHairline, RoundedCornerShape(12.dp))
+                            .clickable {
+                                syncClient?.saveCloudConfig(
+                                    cloudUrlInput,
+                                    cloudTokenInput,
+                                    enabled = true,
+                                    scope = syncScope
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Save & Sync",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = InkDark
+                        )
+                    }
+                }
+
+                if (cloudEnabled && cloudUrlSaved.isNotBlank() && cloudTokSaved.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CanvasBg)
+                            .border(1.dp, BorderHairline, RoundedCornerShape(12.dp))
+                            .clickable(enabled = cloudSyncState != com.yazri.focus.data.sync.CloudSyncStatus.SYNCING) {
+                                syncScope.launch {
+                                    syncClient?.syncWithCloud()
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (cloudSyncState == com.yazri.focus.data.sync.CloudSyncStatus.SYNCING) "Syncing..." else "Sync Now",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = InkDark
+                        )
+                    }
+                }
+
+                when (syncState) {
+                    is SyncState.Success -> {
+                        Text(
+                            text = "✓ ${syncState.message}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = ActivityGreen
+                        )
+                    }
+                    is SyncState.Error -> {
+                        Text(
+                            text = syncState.error,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = ErrorRed
+                        )
+                    }
+                    else -> {}
+                }
+            }
+        }
+
+        // ── 4.5. LAN P2P (OPTIONAL OFFLINE) ──
+        SectionCard(title = "LAN P2P (OFFLINE)", icon = Icons.Outlined.Devices) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)

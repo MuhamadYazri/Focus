@@ -1,0 +1,22 @@
+services:
+  focus-sync-server:
+    build: .
+    container_name: focus-sync-server
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8080}:8080"
+    env_file:
+      - .env
+    environment:
+      - PORT=8080
+    volumes:
+      - focus_sync_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  focus_sync_data:

@@ -1,11 +1,13 @@
 use std::time::Duration;
 
 use gpui::{
-    div, img, prelude::FluentBuilder as _, px, App, Entity, ImageSource, InteractiveElement,
-    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, img, prelude::FluentBuilder as _, px, App, AppContext as _, Entity, ImageSource,
+    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+    Styled, Window,
 };
-use gpui_base::{h_flex, spring, v_flex, Spring};
+use gpui_base::{h_flex, input::InputState, spring, v_flex, Input, Spring};
 
+use crate::data::cloud_sync::CloudSyncStatus;
 use crate::ui::components::{
     apple_switch, disabled_pill_button, mix_rgb, pill_button, ButtonSize, ButtonVariant,
 };
@@ -17,8 +19,44 @@ use crate::ui::state::{
 };
 use crate::ui::theme::{with_alpha, FocusPalette};
 
+pub struct SettingsInputs {
+    pub cloud_url: Entity<InputState>,
+    pub cloud_token: Entity<InputState>,
+}
+
+impl SettingsInputs {
+    pub fn new(
+        initial_url: Option<&str>,
+        initial_token: Option<&str>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let url_str = initial_url.unwrap_or("").to_string();
+        let tok_str = initial_token.unwrap_or("").to_string();
+        Self {
+            cloud_url: cx.new(|cx| {
+                let mut st = InputState::new(window, cx).placeholder("https://focus.example.com");
+                if !url_str.is_empty() {
+                    st = st.default_value(url_str);
+                }
+                st
+            }),
+            cloud_token: cx.new(|cx| {
+                let mut st = InputState::new(window, cx)
+                    .placeholder("Bearer API token")
+                    .masked(true);
+                if !tok_str.is_empty() {
+                    st = st.default_value(tok_str);
+                }
+                st
+            }),
+        }
+    }
+}
+
 pub fn render_settings_tab(
     model: Entity<FocusModel>,
+    inputs: &SettingsInputs,
     palette: FocusPalette,
     window: &mut Window,
     cx: &mut App,
@@ -33,13 +71,18 @@ pub fn render_settings_tab(
     let vh: f32 = viewport.height.into();
     let stack_vertical = vw < 860.0;
     let compact_h = vh < 560.0;
-    let gap = if vh < 620.0 { 12.0_f32 } else { 16.0_f32 };
+    let _gap = if vh < 620.0 { 12.0_f32 } else { 16.0_f32 };
     let card_pad = if vh < 620.0 { 16.0_f32 } else { 20.0_f32 };
 
     let (
         settings,
         sync_state,
         qr_img,
+        cloud_qr_img,
+        cloud_status,
+        cloud_show_qr,
+        cloud_lan_expanded,
+        cloud_show_token,
         pairing_token,
         lan_ip,
         pending_count,
@@ -53,6 +96,8 @@ pub fn render_settings_tab(
         custom_goal,
     ) = model.update(cx, |m, _| {
         let qr = m.get_or_build_qr();
+        let cloud_qr = m.get_or_build_cloud_qr();
+        let c_status = m.cloud_sync.status_snapshot();
         let pending = m
             .sync_server_state
             .pending_review_snapshot()
@@ -65,6 +110,11 @@ pub fn render_settings_tab(
             m.cached_settings.clone(),
             m.cached_sync_state.clone(),
             qr,
+            cloud_qr,
+            c_status,
+            m.cloud_show_qr,
+            m.cloud_lan_expanded,
+            m.cloud_show_token,
             m.sync_server_state.pairing_token.clone(),
             crate::data::sync_server::SyncServerState::get_lan_ip(),
             pending,
@@ -95,7 +145,8 @@ pub fn render_settings_tab(
         || !SHORT_BREAK_PRESETS.contains(&settings.short_break_duration)
         || !LONG_BREAK_PRESETS.contains(&settings.long_break_duration)
         || !LONG_BREAK_INTERVAL_PRESETS.contains(&settings.long_break_interval);
-    let fill_bento = !stack_vertical && !any_custom_open && vh >= 740.0;
+    let fill_bento =
+        !stack_vertical && !any_custom_open && !cloud_show_qr && !cloud_lan_expanded && vh >= 740.0;
 
     let mut goal_pills = h_flex().gap(px(5.)).flex_wrap();
     for &p in &DAILY_GOAL_PRESETS {
@@ -151,14 +202,18 @@ pub fn render_settings_tab(
     let goal_mins_total = (settings.daily_goal_hours * 60.0).round() as i32;
     let goal_at_min = settings.daily_goal_hours <= 0.51;
     let goal_at_max = settings.daily_goal_hours >= 15.99;
+    let goal_cust_target = if is_goal_custom { 1.0_f32 } else { 0.0_f32 };
     let goal_cust_t = spring(
         "set-goal-custom-open",
-        if is_goal_custom { 1.0_f32 } else { 0.0_f32 },
+        goal_cust_target,
         Spring::new(Duration::from_millis(200)).with_damping(0.88),
         window,
         cx,
     )
     .clamp(0.0, 1.0);
+    if (goal_cust_t - goal_cust_target).abs() > 0.005 {
+        window.request_animation_frame();
+    }
     let daily_goal_row = v_flex()
         .w_full()
         .py(px(if compact_h { 3. } else { 5. }))
@@ -373,14 +428,44 @@ pub fn render_settings_tab(
         );
 
     // =========================================================================
-    // Card 3 (Top-Right): Device sync (SP3 crisp 111x111 integer-scaled QR)
+    // Card 3 (Top-Right): Device sync (Cloud Server Sync + Optional LAN P2P)
     // =========================================================================
     let m_resync = model.clone();
     let m_review = model.clone();
     let m_unpair = model.clone();
+    let m_cloud_toggle = model.clone();
+    let m_cloud_save = model.clone();
+    let m_cloud_now = model.clone();
+    let m_cloud_qr = model.clone();
+    let m_cloud_tok_vis = model.clone();
+    let m_lan_toggle = model.clone();
+
+    let url_input_ent = inputs.cloud_url.clone();
+    let tok_input_ent = inputs.cloud_token.clone();
+    let url_input_sw = inputs.cloud_url.clone();
+    let tok_input_sw = inputs.cloud_token.clone();
+    let tok_input_vis = inputs.cloud_token.clone();
 
     let paired_name = sync_state.paired_device_name.clone();
-    let (status_text, status_color) = if !is_listening || last_error.is_some() {
+    let cloud_enabled = sync_state.cloud_sync_enabled;
+    let cloud_has_cfg = sync_state
+        .cloud_server_url
+        .as_deref()
+        .is_some_and(|u| !u.trim().is_empty())
+        && sync_state
+            .cloud_api_token
+            .as_deref()
+            .is_some_and(|t| !t.trim().is_empty());
+
+    let (status_text, status_color) = if cloud_enabled {
+        match cloud_status {
+            CloudSyncStatus::Synced => ("Synced · Cloud", palette.emerald),
+            CloudSyncStatus::Syncing => ("Syncing…", palette.fg_secondary),
+            CloudSyncStatus::OfflineQueued => ("Offline · Queued", palette.fg_secondary),
+            CloudSyncStatus::AuthError => ("Auth error (401)", palette.destructive),
+            CloudSyncStatus::Disabled => ("Not configured", palette.fg_muted),
+        }
+    } else if !is_listening || last_error.is_some() {
         ("Sync port 54321 unavailable", palette.destructive)
     } else if paired_name.is_some() {
         if sse_connected {
@@ -389,13 +474,25 @@ pub fn render_settings_tab(
             ("Paired · Standby on LAN", palette.fg_secondary)
         }
     } else {
-        ("Ready to pair", palette.fg_muted)
+        ("Not configured", palette.fg_muted)
     };
+
+    let cloud_last_sync_label = sync_state
+        .cloud_last_sync_time
+        .filter(|&t| t > 0)
+        .and_then(|t| {
+            chrono::DateTime::from_timestamp_millis(t).map(|dt| {
+                format!(
+                    "Cloud synced {}",
+                    dt.with_timezone(&chrono::Local).format("%b %d, %H:%M")
+                )
+            })
+        });
 
     let last_sync_label = sync_state.last_sync_time.filter(|&t| t > 0).and_then(|t| {
         chrono::DateTime::from_timestamp_millis(t).map(|dt| {
             format!(
-                "Last sync {}",
+                "Last LAN sync {}",
                 dt.with_timezone(&chrono::Local).format("%b %d, %H:%M")
             )
         })
@@ -411,7 +508,7 @@ pub fn render_settings_tab(
             .bg(palette.bg_card)
             .border_1()
             .border_color(palette.border)
-            .gap(px(if compact_h { 10. } else { 14. }))
+            .gap(px(if compact_h { 8. } else { 10. }))
             .child(
                 h_flex()
                     .w_full()
@@ -433,141 +530,447 @@ pub fn render_settings_tab(
                             .child(status_text),
                     ),
             )
+            // Primary: Cloud Server Sync
             .child(
                 v_flex()
                     .w_full()
-                    .flex_1()
-                    .justify_between()
-                    .gap(px(10.))
+                    .gap(px(7.))
                     .child(
                         h_flex()
                             .w_full()
-                            .gap(px(14.))
                             .items_center()
-                            .when_some(qr_img, |row, img_arc| {
-                                let qr_px = i32::from(img_arc.size(0).width) as f32;
-                                row.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .w(px(qr_px))
-                                        .h(px(qr_px))
-                                        .p(px(0.))
-                                        .rounded(px(10.))
-                                        .overflow_hidden()
-                                        .bg(gpui::rgb(0xffffff))
-                                        .child(img(ImageSource::Render(img_arc)).w_full().h_full()),
-                                )
-                            })
+                            .justify_between()
+                            .gap(px(8.))
                             .child(
                                 v_flex()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .gap(px(3.))
+                                    .gap(px(1.))
                                     .child(
                                         div()
-                                            .truncate()
-                                            .text_size(px(13.))
+                                            .text_size(px(12.5))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(palette.fg_primary)
-                                            .child(paired_name.clone().unwrap_or_else(|| {
-                                                "Pair Focus Android".to_string()
-                                            })),
+                                            .child("Cloud server sync"),
                                     )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(12.))
-                                            .text_color(palette.fg_secondary)
-                                            .child(format!("LAN {}:54321", lan_ip)),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(11.5))
-                                            .text_color(palette.fg_muted)
-                                            .child(format!("Token: {}", pairing_token)),
-                                    )
-                                    .when_some(last_sync_label, |col, ts| {
+                                    .when_some(cloud_last_sync_label, |col, ts| {
                                         col.child(
                                             div()
-                                                .truncate()
-                                                .text_size(px(11.))
+                                                .text_size(px(10.5))
                                                 .text_color(palette.fg_muted)
                                                 .child(ts),
                                         )
                                     }),
+                            )
+                            .child(apple_switch(
+                                "cloud-sync-enable-sw",
+                                cloud_enabled,
+                                palette,
+                                window,
+                                cx,
+                                move |_, _, _, cx| {
+                                    let typed_u = url_input_sw.read(cx).value().trim().to_string();
+                                    let typed_t = tok_input_sw.read(cx).value().trim().to_string();
+                                    m_cloud_toggle.update(cx, |m, cx| {
+                                        let next = !m.cached_sync_state.cloud_sync_enabled;
+                                        if next {
+                                            let saved_ok = m
+                                                .cached_sync_state
+                                                .cloud_server_url
+                                                .as_deref()
+                                                .is_some_and(|u| !u.trim().is_empty())
+                                                && m.cached_sync_state
+                                                    .cloud_api_token
+                                                    .as_deref()
+                                                    .is_some_and(|t| !t.trim().is_empty());
+                                            if !saved_ok && (typed_u.is_empty() || typed_t.is_empty()) {
+                                                m.show_toast(
+                                                    "Enter Server URL and API token first.",
+                                                    ToastKind::Warning,
+                                                    None,
+                                                );
+                                                cx.notify();
+                                                return;
+                                            }
+                                            if !saved_ok {
+                                                m.save_cloud_config(typed_u, typed_t, true, cx);
+                                                return;
+                                            }
+                                        }
+                                        m.toggle_cloud_sync(next, cx);
+                                    });
+                                },
+                            )),
+                    )
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .min_w(px(0.))
+                            .gap(px(3.))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(palette.fg_muted)
+                                    .child("Server URL"),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w(px(0.))
+                                    .overflow_hidden()
+                                    .h(px(30.))
+                                    .px(px(8.))
+                                    .rounded(px(7.))
+                                    .bg(palette.bg_background)
+                                    .border_1()
+                                    .border_color(palette.border)
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(12.))
+                                    .text_color(palette.fg_primary)
+                                    .child(Input::new(&inputs.cloud_url)),
                             ),
                     )
-                    .when(paired_name.is_some(), |inner| {
-                        inner.child(
-                            h_flex()
-                                .w_full()
-                                .justify_end()
-                                .gap(px(6.))
-                                .when(pending_count > 0, |r| {
-                                    r.child(pill_button(
-                                        "sync-review-btn",
-                                        SharedString::from(format!(
-                                            "Review & Apply ({})",
-                                            pending_count
-                                        )),
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .min_w(px(0.))
+                            .gap(px(3.))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(palette.fg_muted)
+                                    .child("API token"),
+                            )
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .min_w(px(0.))
+                                    .gap(px(6.))
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .overflow_hidden()
+                                            .h(px(30.))
+                                            .px(px(8.))
+                                            .rounded(px(7.))
+                                            .bg(palette.bg_background)
+                                            .border_1()
+                                            .border_color(palette.border)
+                                            .flex()
+                                            .items_center()
+                                            .text_size(px(12.))
+                                            .text_color(palette.fg_primary)
+                                            .child(Input::new(&inputs.cloud_token)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("cloud-tok-vis-btn")
+                                            .h(px(30.))
+                                            .px(px(10.))
+                                            .rounded(px(7.))
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .bg(palette.bg_background)
+                                            .border_1()
+                                            .border_color(palette.border)
+                                            .cursor_pointer()
+                                            .text_size(px(11.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(palette.fg_secondary)
+                                            .hover(|s| s.bg(palette.bg_muted))
+                                            .active(|s| s.opacity(0.78))
+                                            .on_click(move |_, window, cx| {
+                                                let next_show =
+                                                    !m_cloud_tok_vis.read(cx).cloud_show_token;
+                                                m_cloud_tok_vis.update(cx, |m, cx| {
+                                                    m.cloud_show_token = next_show;
+                                                    cx.notify();
+                                                });
+                                                tok_input_vis.update(cx, |st, cx| {
+                                                    st.set_masked(!next_show, window, cx);
+                                                });
+                                            })
+                                            .child(if cloud_show_token { "Hide" } else { "Show" }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                h_flex()
+                                    .gap(px(6.))
+                                    .child(pill_button(
+                                        "cloud-save-btn",
+                                        "Save & Sync",
                                         ButtonVariant::Primary,
                                         ButtonSize::Sm,
                                         palette,
                                         move |_, _, cx| {
-                                            m_review.update(cx, |m, cx| {
-                                                m.active_modal = Some(ActiveModal::SyncReview);
-                                                cx.notify();
+                                            let u = url_input_ent.read(cx).value().to_string();
+                                            let t = tok_input_ent.read(cx).value().to_string();
+                                            m_cloud_save.update(cx, |m, cx| {
+                                                m.save_cloud_config(u, t, true, cx);
                                             });
                                         },
                                     ))
-                                })
-                                .child(pill_button(
-                                    "sync-resync-btn",
-                                    "Resync",
+                                    .when(cloud_enabled && cloud_has_cfg, |row| {
+                                        row.child(pill_button(
+                                            "cloud-sync-now-btn",
+                                            "Sync Now",
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Sm,
+                                            palette,
+                                            move |_, _, cx| {
+                                                m_cloud_now.update(cx, |m, cx| {
+                                                    m.sync_cloud_now(cx);
+                                                });
+                                            },
+                                        ))
+                                    }),
+                            )
+                            .when(cloud_qr_img.is_some(), |row| {
+                                row.child(pill_button(
+                                    "cloud-qr-toggle-btn",
+                                    if cloud_show_qr { "Hide QR" } else { "Phone QR" },
                                     ButtonVariant::Secondary,
                                     ButtonSize::Sm,
                                     palette,
                                     move |_, _, cx| {
-                                        m_resync.update(cx, |m, cx| {
-                                            if m.sync_server_state.request_desktop_resync() {
-                                                m.show_toast(
-                                                    "Resync requested.",
-                                                    ToastKind::Info,
-                                                    None,
-                                                );
-                                            } else {
-                                                m.show_toast(
-                                                    "Phone not connected.",
-                                                    ToastKind::Warning,
-                                                    None,
-                                                );
-                                            }
+                                        m_cloud_qr.update(cx, |m, cx| {
+                                            m.cloud_show_qr = !m.cloud_show_qr;
                                             cx.notify();
                                         });
                                     },
                                 ))
-                                .child(pill_button(
-                                    "sync-unpair-btn",
-                                    "Unpair",
-                                    ButtonVariant::Destructive,
-                                    ButtonSize::Sm,
-                                    palette,
-                                    move |_, _, cx| {
-                                        m_unpair.update(cx, |m, cx| {
-                                            m.active_modal = Some(ActiveModal::Confirmation {
-                                    title: "Unpair device?".to_string(),
-                                    message: "You will need to scan the QR code again to sync."
-                                        .to_string(),
-                                    confirm_label: "Unpair".to_string(),
-                                    destructive: true,
-                                    action: ConfirmAction::UnpairDevice,
-                                });
-                                            cx.notify();
-                                        });
-                                    },
-                                )),
-                        )
+                            }),
+                    )
+                    .when(cloud_show_qr, |col| {
+                        col.when_some(cloud_qr_img, |inner, img_arc| {
+                            let qr_px = (i32::from(img_arc.size(0).width) as f32).min(112.0);
+                            inner.child(
+                                h_flex()
+                                    .w_full()
+                                    .pt(px(2.))
+                                    .gap(px(12.))
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .w(px(qr_px))
+                                            .h(px(qr_px))
+                                            .rounded(px(8.))
+                                            .border_1()
+                                            .border_color(palette.border)
+                                            .overflow_hidden()
+                                            .bg(gpui::rgb(0xffffff))
+                                            .child(
+                                                img(ImageSource::Render(img_arc)).w_full().h_full(),
+                                            ),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .gap(px(2.))
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(palette.fg_primary)
+                                                    .child("Scan on Focus Android"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.))
+                                                    .text_color(palette.fg_muted)
+                                                    .child("Settings → Cloud Sync → Scan Cloud QR"),
+                                            ),
+                                    ),
+                            )
+                        })
+                    }),
+            )
+            // Secondary: Optional LAN P2P (Offline)
+            .child(
+                v_flex()
+                    .w_full()
+                    .pt(px(6.))
+                    .border_t_1()
+                    .border_color(palette.border)
+                    .gap(px(8.))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(palette.fg_secondary)
+                                    .child("LAN P2P (Offline)"),
+                            )
+                            .child(pill_button(
+                                "lan-p2p-toggle-btn",
+                                if cloud_lan_expanded { "Hide" } else { "Show" },
+                                ButtonVariant::Ghost,
+                                ButtonSize::Sm,
+                                palette,
+                                move |_, _, cx| {
+                                    m_lan_toggle.update(cx, |m, cx| {
+                                        m.cloud_lan_expanded = !m.cloud_lan_expanded;
+                                        cx.notify();
+                                    });
+                                },
+                            )),
+                    )
+                    .when(cloud_lan_expanded, |lan_col| {
+                        lan_col
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .gap(px(12.))
+                                    .items_center()
+                                    .when_some(qr_img, |row, img_arc| {
+                                        let qr_px =
+                                            (i32::from(img_arc.size(0).width) as f32).min(96.0);
+                                        row.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .w(px(qr_px))
+                                                .h(px(qr_px))
+                                                .rounded(px(8.))
+                                                .border_1()
+                                                .border_color(palette.border)
+                                                .overflow_hidden()
+                                                .bg(gpui::rgb(0xffffff))
+                                                .child(
+                                                    img(ImageSource::Render(img_arc))
+                                                        .w_full()
+                                                        .h_full(),
+                                                ),
+                                        )
+                                    })
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .gap(px(2.))
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_size(px(12.5))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(palette.fg_primary)
+                                                    .child(paired_name.clone().unwrap_or_else(
+                                                        || "Pair Focus Android".to_string(),
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_size(px(11.5))
+                                                    .text_color(palette.fg_secondary)
+                                                    .child(format!("LAN {}:54321", lan_ip)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_size(px(11.))
+                                                    .text_color(palette.fg_muted)
+                                                    .child(format!("Token: {}", pairing_token)),
+                                            )
+                                            .when_some(last_sync_label, |col, ts| {
+                                                col.child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_size(px(10.5))
+                                                        .text_color(palette.fg_muted)
+                                                        .child(ts),
+                                                )
+                                            }),
+                                    ),
+                            )
+                            .when(paired_name.is_some(), |inner| {
+                                inner.child(
+                                    h_flex()
+                                        .w_full()
+                                        .justify_end()
+                                        .gap(px(6.))
+                                        .when(pending_count > 0, |r| {
+                                            r.child(pill_button(
+                                                "sync-review-btn",
+                                                SharedString::from(format!(
+                                                    "Review & Apply ({})",
+                                                    pending_count
+                                                )),
+                                                ButtonVariant::Primary,
+                                                ButtonSize::Sm,
+                                                palette,
+                                                move |_, _, cx| {
+                                                    m_review.update(cx, |m, cx| {
+                                                        m.active_modal =
+                                                            Some(ActiveModal::SyncReview);
+                                                        cx.notify();
+                                                    });
+                                                },
+                                            ))
+                                        })
+                                        .child(pill_button(
+                                            "sync-resync-btn",
+                                            "Resync",
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Sm,
+                                            palette,
+                                            move |_, _, cx| {
+                                                m_resync.update(cx, |m, cx| {
+                                                    if m.sync_server_state.request_desktop_resync()
+                                                    {
+                                                        m.show_toast(
+                                                            "Resync requested.",
+                                                            ToastKind::Info,
+                                                            None,
+                                                        );
+                                                    } else {
+                                                        m.show_toast(
+                                                            "Phone not connected.",
+                                                            ToastKind::Warning,
+                                                            None,
+                                                        );
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            },
+                                        ))
+                                        .child(pill_button(
+                                            "sync-unpair-btn",
+                                            "Unpair",
+                                            ButtonVariant::Destructive,
+                                            ButtonSize::Sm,
+                                            palette,
+                                            move |_, _, cx| {
+                                                m_unpair.update(cx, |m, cx| {
+                                                    m.active_modal = Some(ActiveModal::Confirmation {
+                                                        title: "Unpair LAN device?".to_string(),
+                                                        message: "You will need to scan the LAN QR code again."
+                                                            .to_string(),
+                                                        confirm_label: "Unpair".to_string(),
+                                                        destructive: true,
+                                                        action: ConfirmAction::UnpairDevice,
+                                                    });
+                                                    cx.notify();
+                                                });
+                                            },
+                                        )),
+                                )
+                            })
                     }),
             );
 
@@ -621,19 +1024,23 @@ pub fn render_settings_tab(
     for seg_idx in 1..=10 {
         let target_vol = (seg_idx as f32) * 0.1;
         let filled = settings.sound_volume + 0.01 >= target_vol;
+        let seg_target = if filled { 1.0_f32 } else { 0.0_f32 };
         let seg_t = spring(
-            SharedString::from(format!("set-vol-seg-sp-{}", seg_idx)),
-            if filled { 1.0_f32 } else { 0.0_f32 },
+            gpui::ElementId::named_usize("set-vol-seg-sp", seg_idx),
+            seg_target,
             Spring::new(Duration::from_millis(180)).with_damping(0.88),
             window,
             cx,
         )
         .clamp(0.0, 1.0);
+        if (seg_t - seg_target).abs() > 0.005 {
+            window.request_animation_frame();
+        }
         let seg_bg = mix_rgb(palette.fill_secondary, palette.primary, seg_t);
         let m_seg = model.clone();
         vol_segments = vol_segments.child(
             div()
-                .id(SharedString::from(format!("set-vol-seg-{}", seg_idx)))
+                .id(gpui::ElementId::named_usize("set-vol-seg", seg_idx))
                 .flex_1()
                 .h(px(6.))
                 .rounded_full()
@@ -948,7 +1355,7 @@ pub fn render_settings_tab(
                     "sw-dark",
                     "Dark mode",
                     settings.is_dark_theme,
-                    false,
+                    true,
                     compact_h,
                     palette,
                     window,
@@ -963,56 +1370,348 @@ pub fn render_settings_tab(
                             );
                         });
                     },
-                )),
+                ))
+                .child({
+                    use crate::data::update_checker::{
+                        current_app_version, open_url_in_browser, UpdateCheckState,
+                    };
+                    let update_state = model.read(cx).update_state.clone();
+                    let m_chk = model.clone();
+                    let installed_ver = format!("v{}", current_app_version());
+                    let (upd_status_txt, upd_status_col, download_url_opt, is_checking) =
+                        match &update_state {
+                            UpdateCheckState::Idle => {
+                                ("Ready to check".to_string(), palette.fg_muted, None, false)
+                            }
+                            UpdateCheckState::Checking => {
+                                ("Checking…".to_string(), palette.fg_secondary, None, true)
+                            }
+                            UpdateCheckState::UpToDate { .. } => {
+                                ("Up to date".to_string(), palette.emerald, None, false)
+                            }
+                            UpdateCheckState::UpdateAvailable(info) => (
+                                format!("Update available: v{}", info.version_name),
+                                palette.emerald,
+                                Some(info.download_url.clone()),
+                                false,
+                            ),
+                            UpdateCheckState::Error(err) => {
+                                (err.clone(), palette.destructive, None, false)
+                            }
+                        };
+                    h_flex()
+                        .w_full()
+                        .pt(px(if compact_h { 6. } else { 8. }))
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .gap(px(2.))
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.))
+                                                .text_color(palette.fg_primary)
+                                                .child("App updates"),
+                                        )
+                                        .child(
+                                            div()
+                                                .px(px(6.))
+                                                .py(px(1.))
+                                                .rounded(px(5.))
+                                                .bg(palette.bg_background)
+                                                .border_1()
+                                                .border_color(palette.border)
+                                                .text_size(px(10.5))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(palette.fg_secondary)
+                                                .child(installed_ver),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(11.))
+                                        .text_color(upd_status_col)
+                                        .child(upd_status_txt),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .flex_shrink_0()
+                                .when_some(download_url_opt, |row, url| {
+                                    row.child(pill_button(
+                                        "app-update-download-btn",
+                                        "Download",
+                                        ButtonVariant::Primary,
+                                        ButtonSize::Sm,
+                                        palette,
+                                        move |_, _, _| {
+                                            open_url_in_browser(&url);
+                                        },
+                                    ))
+                                })
+                                .child(if is_checking {
+                                    disabled_pill_button(
+                                        "app-update-check-disabled",
+                                        "Checking",
+                                        ButtonSize::Sm,
+                                        palette,
+                                    )
+                                    .into_any_element()
+                                } else {
+                                    pill_button(
+                                        "app-update-check-btn",
+                                        "Check",
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Sm,
+                                        palette,
+                                        move |_, _, cx| {
+                                            m_chk.update(cx, |m, cx| {
+                                                m.check_for_updates(false, cx);
+                                            });
+                                        },
+                                    )
+                                    .into_any_element()
+                                }),
+                        )
+                })
+                .child({
+                    let m_exp = model.clone();
+                    let m_imp = model.clone();
+                    let m_rst = model.clone();
+                    h_flex()
+                        .w_full()
+                        .pt(px(if compact_h { 6. } else { 8. }))
+                        .mt(px(if compact_h { 4. } else { 6. }))
+                        .border_t_1()
+                        .border_color(palette.border)
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .gap(px(1.))
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(palette.fg_primary)
+                                        .child("Data management"),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(11.))
+                                        .text_color(palette.fg_muted)
+                                        .child("Backup v1 JSON or reset local data"),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .flex_shrink_0()
+                                .child(pill_button(
+                                    "data-export-btn",
+                                    "Export",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    palette,
+                                    move |_, _, cx| {
+                                        m_exp.update(cx, |m, cx| m.prompt_export_backup(cx));
+                                    },
+                                ))
+                                .child(pill_button(
+                                    "data-import-btn",
+                                    "Import",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    palette,
+                                    move |_, _, cx| {
+                                        m_imp.update(cx, |m, cx| m.prompt_import_backup(cx));
+                                    },
+                                ))
+                                .child(pill_button(
+                                    "data-reset-btn",
+                                    "Reset",
+                                    ButtonVariant::Destructive,
+                                    ButtonSize::Sm,
+                                    palette,
+                                    move |_, _, cx| {
+                                        m_rst.update(cx, |m, cx| {
+                                            m.active_modal = Some(ActiveModal::Confirmation {
+                                                title: "Reset local data".to_string(),
+                                                message: "This will permanently wipe all local tasks, categories, and focus sessions.".to_string(),
+                                                confirm_label: "Reset".to_string(),
+                                                destructive: true,
+                                                action: ConfirmAction::ResetAllData,
+                                            });
+                                            cx.notify();
+                                        });
+                                    },
+                                )),
+                        )
+                }),
         );
 
     // =========================================================================
-    // 2x2 Bento Grid (SP1: fill_bento stretches both rows evenly)
+    // Tauri-parity 240px Left Category Sidebar + Focused Right Detail Pane
     // =========================================================================
-    v_flex()
-        .id("settings-scroll")
-        .w_full()
-        .flex_1()
-        .gap(px(gap))
-        .overflow_y_scroll()
-        .child(if stack_vertical {
-            v_flex()
-                .w_full()
-                .flex_shrink_0()
-                .gap(px(gap))
-                .child(timer_card)
-                .child(sync_card)
-                .into_any_element()
-        } else {
-            h_flex()
-                .w_full()
-                .when(fill_bento, |r| r.flex_1())
-                .when(!fill_bento, |r| r.flex_shrink_0())
-                .items_stretch()
-                .gap(px(gap))
-                .child(timer_card)
-                .child(sync_card)
-                .into_any_element()
-        })
-        .child(if stack_vertical {
-            v_flex()
-                .w_full()
-                .flex_shrink_0()
-                .gap(px(gap))
-                .child(audio_shortcuts_card)
-                .child(automation_card)
-                .into_any_element()
-        } else {
-            h_flex()
-                .w_full()
-                .when(fill_bento, |r| r.flex_1())
-                .when(!fill_bento, |r| r.flex_shrink_0())
-                .items_stretch()
-                .gap(px(gap))
-                .child(audio_shortcuts_card)
-                .child(automation_card)
-                .into_any_element()
-        })
+    let section_state =
+        window.use_keyed_state("settings-active-section", cx, |_, _| 0usize);
+    let active_section = *section_state.read(cx);
+
+    let sections = [
+        (0usize, "Timer", "Durations & daily goal"),
+        (1usize, "Sync", "Cloud & LAN device sync"),
+        (2usize, "Sound & keys", "Soundscapes & shortcuts"),
+        (3usize, "Data & system", "Automation, backup & updates"),
+    ];
+
+    let active_card = match active_section {
+        1 => sync_card.into_any_element(),
+        2 => audio_shortcuts_card.into_any_element(),
+        3 => automation_card.into_any_element(),
+        _ => timer_card.into_any_element(),
+    };
+
+    if stack_vertical {
+        let mut pills = h_flex().w_full().gap(px(6.)).flex_wrap();
+        for (idx, title, _) in sections {
+            let selected = active_section == idx;
+            let st = section_state.clone();
+            pills = pills.child(
+                div()
+                    .id(gpui::ElementId::named_usize("settings-nav-pill", idx))
+                    .h(px(34.))
+                    .px(px(14.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .flex()
+                    .items_center()
+                    .text_size(px(13.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .when(selected, |d| {
+                        d.bg(palette.primary)
+                            .border_color(palette.primary)
+                            .text_color(palette.primary_fg)
+                    })
+                    .when(!selected, |d| {
+                        d.bg(palette.bg_card)
+                            .border_color(palette.border)
+                            .text_color(palette.fg_secondary)
+                            .hover(|s| s.text_color(palette.fg_primary))
+                    })
+                    .on_click(move |_, _, cx| {
+                        st.update(cx, |v, cx| {
+                            *v = idx;
+                            cx.notify();
+                        });
+                    })
+                    .child(title),
+            );
+        }
+
+        v_flex()
+            .id("settings-scroll")
+            .w_full()
+            .max_w(px(1160.))
+            .mx_auto()
+            .flex_1()
+            .pb(px(16.))
+            .gap(px(14.))
+            .overflow_y_scroll()
+            .child(pills)
+            .child(active_card)
+            .into_any_element()
+    } else {
+        let mut sidebar = v_flex()
+            .w(px(240.))
+            .flex_shrink_0()
+            .p(px(12.))
+            .gap(px(4.))
+            .rounded(px(16.))
+            .bg(palette.bg_card)
+            .border_1()
+            .border_color(palette.border);
+
+        for (idx, title, subtitle) in sections {
+            let selected = active_section == idx;
+            let st = section_state.clone();
+            sidebar = sidebar.child(
+                v_flex()
+                    .id(gpui::ElementId::named_usize("settings-nav-item", idx))
+                    .w_full()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .gap(px(2.))
+                    .rounded(px(10.))
+                    .cursor_pointer()
+                    .when(selected, |d| d.bg(palette.primary))
+                    .when(!selected, |d| d.hover(|s| s.bg(palette.bg_muted)))
+                    .on_click(move |_, _, cx| {
+                        st.update(cx, |v, cx| {
+                            *v = idx;
+                            cx.notify();
+                        });
+                    })
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if selected {
+                                palette.primary_fg
+                            } else {
+                                palette.fg_primary
+                            })
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(if selected {
+                                with_alpha(palette.primary_fg, 0.72)
+                            } else {
+                                palette.fg_secondary
+                            })
+                            .child(subtitle),
+                    ),
+            );
+        }
+
+        h_flex()
+            .w_full()
+            .max_w(px(1060.))
+            .mx_auto()
+            .flex_1()
+            .items_start()
+            .gap(px(24.))
+            .overflow_hidden()
+            .child(sidebar)
+            .child(
+                v_flex()
+                    .id("settings-scroll")
+                    .flex_1()
+                    .min_w(px(0.))
+                    .max_w(px(760.))
+                    .h_full()
+                    .pb(px(16.))
+                    .overflow_y_scroll()
+                    .child(active_card),
+            )
+            .into_any_element()
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1036,14 +1735,18 @@ fn render_int_preset_row(
     cx: &mut App,
 ) -> impl IntoElement {
     let is_custom = custom_open || !presets.contains(&current_val);
+    let cust_target = if is_custom { 1.0_f32 } else { 0.0_f32 };
     let cust_t = spring(
         SharedString::from(format!("{}-custom-open", id_prefix)),
-        if is_custom { 1.0_f32 } else { 0.0_f32 },
+        cust_target,
         Spring::new(Duration::from_millis(200)).with_damping(0.88),
         window,
         cx,
     )
     .clamp(0.0, 1.0);
+    if (cust_t - cust_target).abs() > 0.005 {
+        window.request_animation_frame();
+    }
     let mut pills = h_flex().gap(px(5.)).flex_wrap();
     for &p in presets {
         let active = !custom_open && current_val == p;

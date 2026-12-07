@@ -111,7 +111,7 @@ fun QrScannerSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "PAIR WITH DESKTOP",
+                    text = "SCAN SYNC QR",
                     fontFamily = ClashDisplayFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
@@ -424,8 +424,11 @@ private fun CameraQrScannerView(
 
                         try {
                             val result = reader.decodeWithState(bitmap)
-                            val text = result.text
-                            if (text.startsWith("focus://pair")) {
+                            val text = result.text.trim()
+                            if (text.startsWith("focus://pair") ||
+                                text.startsWith("focus-cloud://") ||
+                                text.startsWith("focus-sync://")
+                            ) {
                                 isScanned = true
                                 onQrCodeScanned(text)
                             }

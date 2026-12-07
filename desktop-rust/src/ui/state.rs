@@ -47,7 +47,9 @@ pub enum ActiveModal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfirmAction {
     DeleteTask(String),
+    DeleteProject(String),
     UnpairDevice,
+    ResetAllData,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +89,26 @@ pub struct TasksCacheKey {
 }
 
 #[derive(Debug, Clone)]
+pub struct CachedTaskRow {
+    pub task_index: usize,
+    pub id: String,
+    pub row_id: gpui::SharedString,
+    pub chk_id: gpui::SharedString,
+    pub pin_id: gpui::SharedString,
+    pub sel_sp_id: gpui::SharedString,
+    pub hov_sp_id: gpui::SharedString,
+    pub done_sp_id: gpui::SharedString,
+    pub pin_trig_id: gpui::SharedString,
+    pub title: gpui::SharedString,
+    pub dur_label: gpui::SharedString,
+    pub meta_text: gpui::SharedString,
+    pub dot_light: Option<gpui::Hsla>,
+    pub dot_dark: Option<gpui::Hsla>,
+    pub completed: bool,
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct CachedTasksView {
     pub key: TasksCacheKey,
     pub today_count: usize,
@@ -95,9 +117,22 @@ pub struct CachedTasksView {
     pub all_count: usize,
     pub project_counts: Vec<(String, usize)>,
     pub filtered_indices: Vec<usize>,
+    pub pinned_rows: Vec<CachedTaskRow>,
+    pub unpinned_rows: Vec<CachedTaskRow>,
     pub project_lookup: HashMap<String, (String, String)>,
     pub selected_index: Option<usize>,
     pub selected_subtasks: Vec<SubtaskItem>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CachedSessionIndex {
+    pub data_revision: u64,
+    pub date_set: HashSet<NaiveDate>,
+    pub by_date: HashMap<NaiveDate, Vec<usize>>,
+    pub by_ym: HashMap<(i32, u32), Vec<(NaiveDate, usize)>>,
+    pub parsed: Vec<(NaiveDate, usize)>,
+    pub best_streak: i32,
+    pub earliest_date: Option<NaiveDate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -230,15 +265,7 @@ pub fn format_hours_compact(mins: i32) -> String {
     } else {
         let h = mins / 60;
         let m = mins % 60;
-        if h >= 100 {
-            let d = h / 24;
-            let rem_h = h % 24;
-            if rem_h == 0 {
-                format!("{}d", d)
-            } else {
-                format!("{}d {}h", d, rem_h)
-            }
-        } else if m == 0 {
+        if m == 0 {
             format!("{}h", h)
         } else {
             format!("{}h {}m", h, m)
@@ -347,20 +374,20 @@ fn parse_hex_rgb(hex: &str) -> (u8, u8, u8) {
     }
 }
 
-pub fn ensure_contrast_hex(
+pub fn ensure_contrast_rgb(
     fg_hex: &str,
     bg_rgb: (u8, u8, u8),
     min_ratio: f32,
     is_dark: bool,
-) -> String {
+) -> (u8, u8, u8) {
     let fg = parse_hex_rgb(fg_hex);
     if contrast_ratio_rgb(fg, bg_rgb) >= min_ratio {
-        return format!("#{:02X}{:02X}{:02X}", fg.0, fg.1, fg.2);
+        return fg;
     }
     let target = if is_dark {
-        (245_u8, 242_u8, 236_u8)
+        (242_u8, 242_u8, 242_u8)
     } else {
-        (23_u8, 21_u8, 19_u8)
+        (20_u8, 20_u8, 20_u8)
     };
     let mut lo = 0.0_f32;
     let mut hi = 1.0_f32;
@@ -379,7 +406,28 @@ pub fn ensure_contrast_hex(
             lo = mid;
         }
     }
-    format!("#{:02X}{:02X}{:02X}", best.0, best.1, best.2)
+    best
+}
+
+#[inline]
+pub fn ensure_contrast_hsla(
+    fg_hex: &str,
+    bg_rgb: (u8, u8, u8),
+    min_ratio: f32,
+    is_dark: bool,
+) -> gpui::Hsla {
+    let (r, g, b) = ensure_contrast_rgb(fg_hex, bg_rgb, min_ratio, is_dark);
+    crate::ui::theme::rgba_u8(r, g, b, 255)
+}
+
+pub fn ensure_contrast_hex(
+    fg_hex: &str,
+    bg_rgb: (u8, u8, u8),
+    min_ratio: f32,
+    is_dark: bool,
+) -> String {
+    let (r, g, b) = ensure_contrast_rgb(fg_hex, bg_rgb, min_ratio, is_dark);
+    format!("#{:02X}{:02X}{:02X}", r, g, b)
 }
 
 pub fn compute_report_chart_key(
@@ -462,15 +510,80 @@ pub fn timer_dropdown_candidates(tasks: &[TaskItem]) -> Vec<&TaskItem> {
     out
 }
 
+pub fn classify_task_schedule(t: &TaskItem, today: chrono::NaiveDate) -> (bool, bool) {
+    if t.completed || t.is_deleted {
+        return (false, false);
+    }
+    let st_raw = t.schedule_type.trim();
+    let st = if st_raw.is_empty() {
+        "today".to_string()
+    } else {
+        st_raw.to_ascii_lowercase()
+    };
+    match st.as_str() {
+        "today" | "none" | "daily" => (true, false),
+        "planned" => (false, true),
+        "date" => {
+            let today_iso = today.format("%Y-%m-%d").to_string();
+            match t.scheduled_date.as_deref().map(str::trim) {
+                Some(d) if !d.is_empty() => {
+                    if d <= today_iso.as_str() {
+                        (true, false)
+                    } else {
+                        (false, true)
+                    }
+                }
+                _ => (false, false),
+            }
+        }
+        "weekly" => {
+            let days: Vec<u32> = t
+                .weekly_days_csv
+                .as_deref()
+                .unwrap_or("")
+                .split(',')
+                .filter_map(|s| s.trim().parse::<u32>().ok())
+                .collect();
+            if days.is_empty() {
+                (true, false)
+            } else {
+                let today_dow = today.weekday().num_days_from_sunday();
+                if days.contains(&today_dow) {
+                    (true, false)
+                } else {
+                    (false, true)
+                }
+            }
+        }
+        _ => (false, false),
+    }
+}
+
 pub fn build_tasks_view(
     key: TasksCacheKey,
     tasks: &[TaskItem],
     projects: &[ProjectItem],
 ) -> CachedTasksView {
+    const LIGHT_CARD_RGB: (u8, u8, u8) = (250, 250, 250);
+    const DARK_CARD_RGB: (u8, u8, u8) = (26, 26, 26);
+
+    let today_date = chrono::Local::now().date_naive();
     let active_projects: Vec<&ProjectItem> = projects.iter().filter(|p| !p.is_deleted).collect();
     let project_lookup: HashMap<String, (String, String)> = active_projects
         .iter()
         .map(|p| (p.id.clone(), (p.name.clone(), p.color.clone())))
+        .collect();
+    let project_colors: HashMap<&str, (gpui::Hsla, gpui::Hsla)> = active_projects
+        .iter()
+        .map(|p| {
+            (
+                p.id.as_str(),
+                (
+                    ensure_contrast_hsla(&p.color, LIGHT_CARD_RGB, 3.0, false),
+                    ensure_contrast_hsla(&p.color, DARK_CARD_RGB, 3.0, true),
+                ),
+            )
+        })
         .collect();
 
     let mut today_count = 0usize;
@@ -479,6 +592,8 @@ pub fn build_tasks_view(
     let mut all_count = 0usize;
     let mut proj_map: HashMap<&str, usize> = HashMap::new();
     let mut filtered_indices = Vec::new();
+    let mut pinned_rows = Vec::new();
+    let mut unpinned_rows = Vec::new();
     let mut selected_index = None;
 
     for (idx, t) in tasks.iter().enumerate() {
@@ -488,13 +603,14 @@ pub fn build_tasks_view(
         if key.selected_task_id.as_deref() == Some(t.id.as_str()) {
             selected_index = Some(idx);
         }
+        let (is_today, is_planned) = classify_task_schedule(t, today_date);
         if t.completed {
             completed_count += 1;
         } else {
             all_count += 1;
-            if t.schedule_type == "today" || t.schedule_type == "none" {
+            if is_today {
                 today_count += 1;
-            } else {
+            } else if is_planned {
                 planned_count += 1;
             }
             if let Some(pid) = t.project_id.as_deref() {
@@ -503,12 +619,8 @@ pub fn build_tasks_view(
         }
 
         let matches = match key.filter {
-            TaskViewFilter::Today => {
-                !t.completed && (t.schedule_type == "today" || t.schedule_type == "none")
-            }
-            TaskViewFilter::Planned => {
-                !t.completed && t.schedule_type != "today" && t.schedule_type != "none"
-            }
+            TaskViewFilter::Today => is_today,
+            TaskViewFilter::Planned => is_planned,
             TaskViewFilter::Completed => t.completed,
             TaskViewFilter::All => !t.completed,
             TaskViewFilter::Project(p_idx) => {
@@ -520,6 +632,60 @@ pub fn build_tasks_view(
         };
         if matches {
             filtered_indices.push(idx);
+            let pinned = !t.completed && is_task_pinned(&t.priority);
+            let proj_entry = t
+                .project_id
+                .as_deref()
+                .and_then(|pid| project_lookup.get(pid));
+            let (dot_light, dot_dark) = t
+                .project_id
+                .as_deref()
+                .and_then(|pid| project_colors.get(pid).copied())
+                .map(|(l, d)| (Some(l), Some(d)))
+                .unwrap_or((None, None));
+            let meta_str = if t.completed {
+                match proj_entry {
+                    Some((pname, _)) => format!("{} · Completed", pname),
+                    None => "Completed".to_string(),
+                }
+            } else {
+                match proj_entry {
+                    Some((pname, _)) => {
+                        format!(
+                            "{} · {}/{} pomodoros",
+                            pname, t.completed_pomos, t.estimated_pomos
+                        )
+                    }
+                    None => format!("{}/{} pomodoros", t.completed_pomos, t.estimated_pomos),
+                }
+            };
+            let tid = &t.id;
+            let row = CachedTaskRow {
+                task_index: idx,
+                id: tid.clone(),
+                row_id: gpui::SharedString::from(format!("task-row-{}", tid)),
+                chk_id: gpui::SharedString::from(format!("task-chk-{}", tid)),
+                pin_id: gpui::SharedString::from(format!("task-pin-{}", tid)),
+                sel_sp_id: gpui::SharedString::from(format!("task-row-sel-sp-{}", tid)),
+                hov_sp_id: gpui::SharedString::from(format!("task-row-hov-sp-{}", tid)),
+                done_sp_id: gpui::SharedString::from(format!("task-row-done-sp-{}", tid)),
+                pin_trig_id: gpui::SharedString::from(format!("pin-trig-{}", tid)),
+                title: gpui::SharedString::from(t.title.clone()),
+                dur_label: gpui::SharedString::from(format!(
+                    "{}m",
+                    t.duration_minutes.unwrap_or(25)
+                )),
+                meta_text: gpui::SharedString::from(meta_str),
+                dot_light,
+                dot_dark,
+                completed: t.completed,
+                pinned,
+            };
+            if pinned {
+                pinned_rows.push(row);
+            } else {
+                unpinned_rows.push(row);
+            }
         }
     }
 
@@ -541,14 +707,16 @@ pub fn build_tasks_view(
         all_count,
         project_counts,
         filtered_indices,
+        pinned_rows,
+        unpinned_rows,
         project_lookup,
         selected_index,
         selected_subtasks,
     }
 }
 
-pub const GENERAL_CATEGORY_HEX: &str = "#8C867B";
-pub const OTHER_CATEGORY_HEX: &str = "#5B6B7C";
+pub const GENERAL_CATEGORY_HEX: &str = "#808080";
+pub const OTHER_CATEGORY_HEX: &str = "#666666";
 
 pub fn aggregate_category_segments_with_lookup(
     sessions: &[&SessionItem],
@@ -680,11 +848,54 @@ pub fn parse_subtasks(json: &str) -> Vec<SubtaskItem> {
     serde_json::from_str(json).unwrap_or_default()
 }
 
+pub fn build_session_index(data_revision: u64, sessions: &[SessionItem]) -> CachedSessionIndex {
+    let mut date_set = HashSet::new();
+    let mut by_date: HashMap<NaiveDate, Vec<usize>> = HashMap::new();
+    let mut by_ym: HashMap<(i32, u32), Vec<(NaiveDate, usize)>> = HashMap::new();
+    let mut parsed: Vec<(NaiveDate, usize)> = Vec::with_capacity(sessions.len());
+
+    for (idx, s) in sessions.iter().enumerate() {
+        if let Ok(d) = NaiveDate::parse_from_str(&s.date_str, "%Y-%m-%d") {
+            date_set.insert(d);
+            by_date.entry(d).or_default().push(idx);
+            by_ym
+                .entry((d.year(), d.month()))
+                .or_default()
+                .push((d, idx));
+            parsed.push((d, idx));
+        }
+    }
+
+    let best_streak = compute_best_streak_from_dates(&date_set);
+    let earliest_date = date_set.iter().copied().min();
+
+    CachedSessionIndex {
+        data_revision,
+        date_set,
+        by_date,
+        by_ym,
+        parsed,
+        best_streak,
+        earliest_date,
+    }
+}
+
 pub fn build_report_view(
     key: ReportCacheKey,
     sessions: &[SessionItem],
     projects: &[ProjectItem],
 ) -> CachedReportView {
+    let index = build_session_index(key.data_revision, sessions);
+    build_report_view_with_index(key, sessions, projects, &index)
+}
+
+pub fn build_report_view_with_index(
+    key: ReportCacheKey,
+    sessions: &[SessionItem],
+    projects: &[ProjectItem],
+    index: &CachedSessionIndex,
+) -> CachedReportView {
+    use chrono::Timelike as _;
     let today = key.today;
     let daily_goal_hours = f32::from_bits(key.daily_goal_bits);
     let project_lookup: HashMap<&str, (&str, &str)> = projects
@@ -693,23 +904,9 @@ pub fn build_report_view(
         .map(|p| (p.id.as_str(), (p.name.as_str(), p.color.as_str())))
         .collect();
 
-    let mut date_set = HashSet::new();
-    let mut by_date: HashMap<NaiveDate, Vec<&SessionItem>> = HashMap::new();
-    let mut by_ym: HashMap<(i32, u32), Vec<&SessionItem>> = HashMap::new();
-    let mut parsed_sessions: Vec<(NaiveDate, &SessionItem)> = Vec::with_capacity(sessions.len());
-
-    for s in sessions {
-        if let Ok(d) = NaiveDate::parse_from_str(&s.date_str, "%Y-%m-%d") {
-            date_set.insert(d);
-            by_date.entry(d).or_default().push(s);
-            by_ym.entry((d.year(), d.month())).or_default().push(s);
-            parsed_sessions.push((d, s));
-        }
-    }
-
-    let streak = compute_streak_from_dates(&date_set, today);
-    let best_streak = compute_best_streak_from_dates(&date_set);
-    let earliest_date = date_set.iter().copied().min();
+    let streak = compute_streak_from_dates(&index.date_set, today);
+    let best_streak = index.best_streak;
+    let earliest_date = index.earliest_date;
 
     let mut period_sessions: Vec<(NaiveDate, &SessionItem)> = Vec::new();
     let mut slots: Vec<ChartBarSlot> = Vec::new();
@@ -732,17 +929,17 @@ pub fn build_report_view(
                 .map(|e| (e - today).num_days().min(0))
                 .unwrap_or(0);
             chart_title = daily_chart_title(key.offset, target);
-            date_range_label = if key.offset == 0 {
-                format!("Today, {}", target.format("%b %d"))
-            } else if target.year() == today.year() {
-                target.format("%a, %b %d").to_string()
-            } else {
-                target.format("%a, %b %d, %Y").to_string()
-            };
+            date_range_label = target.format("%A, %B %-d %Y").to_string();
             let prev_day = target - Duration::days(1);
-            let prev_mins: i32 = by_date
+            let prev_mins: i32 = index
+                .by_date
                 .get(&prev_day)
-                .map(|v| v.iter().map(|s| s.duration).sum())
+                .map(|v| {
+                    v.iter()
+                        .filter_map(|&i| sessions.get(i))
+                        .map(|s| s.duration)
+                        .sum()
+                })
                 .unwrap_or(0);
             let prev_lbl = if key.offset == 0 {
                 "vs yesterday"
@@ -750,7 +947,11 @@ pub fn build_report_view(
                 "vs prior day"
             };
             prev_period_ctx = Some((prev_mins, prev_day, prev_lbl));
-            let day_list = by_date.get(&target).cloned().unwrap_or_default();
+            let day_list: Vec<&SessionItem> = index
+                .by_date
+                .get(&target)
+                .map(|v| v.iter().filter_map(|&i| sessions.get(i)).collect())
+                .unwrap_or_default();
             for s in &day_list {
                 period_sessions.push((target, *s));
             }
@@ -758,17 +959,12 @@ pub fn build_report_view(
             let mut buckets: [Vec<&SessionItem>; 12] = Default::default();
             for s in &day_list {
                 let hour = chrono::DateTime::from_timestamp_millis(s.completed_at)
-                    .map(|dt| dt.with_timezone(&chrono::Local).format("%H").to_string())
-                    .and_then(|h| h.parse::<usize>().ok())
+                    .map(|dt| dt.with_timezone(&chrono::Local).hour() as usize)
                     .unwrap_or(12)
                     .min(23);
                 buckets[hour / 2].push(*s);
             }
-            let now_hour = chrono::Local::now()
-                .format("%H")
-                .to_string()
-                .parse::<usize>()
-                .unwrap_or(0);
+            let now_hour = chrono::Local::now().hour() as usize;
             for (b_idx, b_list) in buckets.iter().enumerate() {
                 let start_h = b_idx * 2;
                 let lbl = match start_h {
@@ -797,7 +993,7 @@ pub fn build_report_view(
                 };
                 let segs = aggregate_category_segments_with_lookup(b_list, &project_lookup);
                 slots.push(ChartBarSlot {
-                    label: lbl.clone(),
+                    label: lbl,
                     total_mins,
                     hours_label: format_hours_compact(total_mins),
                     tooltip_text,
@@ -844,16 +1040,26 @@ pub fn build_report_view(
             };
             let prev_mins: i32 = (0..elapsed_days)
                 .map(|i| {
-                    by_date
+                    index
+                        .by_date
                         .get(&(prev_mon + Duration::days(i)))
-                        .map(|v| v.iter().map(|s| s.duration).sum::<i32>())
+                        .map(|v| {
+                            v.iter()
+                                .filter_map(|&idx| sessions.get(idx))
+                                .map(|s| s.duration)
+                                .sum::<i32>()
+                        })
                         .unwrap_or(0)
                 })
                 .sum();
             prev_period_ctx = Some((prev_mins, prev_mon + Duration::days(6), "vs last week"));
             for i in 0..7 {
                 let d = monday + Duration::days(i);
-                let day_list = by_date.get(&d).cloned().unwrap_or_default();
+                let day_list: Vec<&SessionItem> = index
+                    .by_date
+                    .get(&d)
+                    .map(|v| v.iter().filter_map(|&idx| sessions.get(idx)).collect())
+                    .unwrap_or_default();
                 for s in &day_list {
                     period_sessions.push((d, *s));
                 }
@@ -918,31 +1124,26 @@ pub fn build_report_view(
             let prev_total_m = total_m - 1;
             let prev_y = prev_total_m.div_euclid(12);
             let prev_m = (prev_total_m.rem_euclid(12) + 1) as u32;
-            let prev_first = NaiveDate::from_ymd_opt(prev_y, prev_m, 1).unwrap_or(first);
             let prev_end = first - Duration::days(1);
-            let prev_mins: i32 = by_ym
+            let prev_mins: i32 = index
+                .by_ym
                 .get(&(prev_y, prev_m))
                 .map(|v| {
                     v.iter()
-                        .filter(|s| {
-                            if key.offset == 0 {
-                                NaiveDate::parse_from_str(&s.date_str, "%Y-%m-%d")
-                                    .is_ok_and(|d| d.day() <= today.day())
-                            } else {
-                                true
-                            }
-                        })
+                        .filter(|&&(d, _)| key.offset != 0 || d.day() <= today.day())
+                        .filter_map(|&(_, idx)| sessions.get(idx))
                         .map(|s| s.duration)
                         .sum()
                 })
                 .unwrap_or(0);
-            let _ = prev_first;
             prev_period_ctx = Some((prev_mins, prev_end, "vs last month"));
 
-            let month_list = by_ym.get(&(year, month)).cloned().unwrap_or_default();
-            for s in &month_list {
-                if let Ok(d) = NaiveDate::parse_from_str(&s.date_str, "%Y-%m-%d") {
-                    period_sessions.push((d, *s));
+            if let Some(month_list) = index.by_ym.get(&(year, month)) {
+                period_sessions.reserve(month_list.len());
+                for &(d, idx) in month_list {
+                    if let Some(s) = sessions.get(idx) {
+                        period_sessions.push((d, s));
+                    }
                 }
             }
             let monday_this = today - Duration::days(today.weekday().num_days_from_monday() as i64);
@@ -1023,14 +1224,23 @@ pub fn build_report_view(
                 .map(|d| d.format("%b %-d, %Y").to_string())
                 .unwrap_or_else(|| "today".to_string());
             all_time_range_text = Some(format!("All time = {} to today", first_lbl));
-            period_sessions = parsed_sessions.clone();
+            period_sessions.reserve(index.parsed.len());
+            for &(d, idx) in &index.parsed {
+                if let Some(s) = sessions.get(idx) {
+                    period_sessions.push((d, s));
+                }
+            }
             let total_m_now = today.year() * 12 + (today.month() as i32 - 1);
             for back in (0..6).rev() {
                 let m_idx = total_m_now - back;
                 let y = m_idx.div_euclid(12);
                 let m = (m_idx.rem_euclid(12) + 1) as u32;
                 let first = NaiveDate::from_ymd_opt(y, m, 1).unwrap_or(today);
-                let m_list = by_ym.get(&(y, m)).cloned().unwrap_or_default();
+                let m_list: Vec<&SessionItem> = index
+                    .by_ym
+                    .get(&(y, m))
+                    .map(|v| v.iter().filter_map(|&(_, idx)| sessions.get(idx)).collect())
+                    .unwrap_or_default();
                 let total_mins: i32 = m_list.iter().map(|s| s.duration).sum();
                 let segs = aggregate_category_segments_with_lookup(&m_list, &project_lookup);
                 slots.push(ChartBarSlot {
@@ -1047,7 +1257,7 @@ pub fn build_report_view(
                     segments: segs,
                 });
             }
-            avg_divisor = date_set.len().max(1) as f32;
+            avg_divisor = index.date_set.len().max(1) as f32;
         }
     }
 
@@ -1117,9 +1327,15 @@ pub fn build_report_view(
         let cell_mins: i32 = if is_future {
             0
         } else {
-            by_date
+            index
+                .by_date
                 .get(&d)
-                .map(|list| list.iter().map(|s| s.duration).sum())
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|&i| sessions.get(i))
+                        .map(|s| s.duration)
+                        .sum()
+                })
                 .unwrap_or(0)
         };
         if cell_mins > max_cell_mins_in_grid {
@@ -1305,14 +1521,19 @@ pub fn build_report_view(
         }
     });
 
+    // O(N) partial selection when > 50 sessions instead of O(N log N) full-history sort
     let mut sorted_recent = period_sessions;
-    sorted_recent.sort_by(|a, b| {
+    let cmp_desc = |a: &(NaiveDate, &SessionItem), b: &(NaiveDate, &SessionItem)| {
         b.0.cmp(&a.0)
             .then_with(|| b.1.completed_at.cmp(&a.1.completed_at))
-    });
+    };
+    if sorted_recent.len() > 50 {
+        sorted_recent.select_nth_unstable_by(49, cmp_desc);
+        sorted_recent.truncate(50);
+    }
+    sorted_recent.sort_by(cmp_desc);
     let recent_sessions: Vec<(String, String, i32, String)> = sorted_recent
         .into_iter()
-        .take(50)
         .map(|(d, s)| {
             let (name, hex) = match s
                 .project_id
@@ -1756,7 +1977,57 @@ mod tests {
         }
         assert_eq!(largest_remainder_percentages(&[0, 0]), vec![0, 0]);
         assert_eq!(format_count_commas(10_727), "10,727");
-        assert_eq!(format_hours_compact(100 * 60), "4d 4h");
+        assert_eq!(format_hours_compact(100 * 60), "100h");
+    }
+
+    #[test]
+    fn test_classify_task_schedule() {
+        // 2026-11-16 is a Monday -> num_days_from_sunday() == 1
+        let today = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
+
+        for st in ["today", "none", "daily", "TODAY", ""] {
+            let mut t = mk_task("1", "t", false, false);
+            t.schedule_type = st.to_string();
+            assert_eq!(
+                classify_task_schedule(&t, today),
+                (true, false),
+                "expected Today for schedule_type={st:?}"
+            );
+        }
+
+        let mut planned = mk_task("2", "p", false, false);
+        planned.schedule_type = "planned".to_string();
+        assert_eq!(classify_task_schedule(&planned, today), (false, true));
+
+        let mut date_today = mk_task("3", "dt", false, false);
+        date_today.schedule_type = "date".to_string();
+        date_today.scheduled_date = Some("2026-11-16".to_string());
+        assert_eq!(classify_task_schedule(&date_today, today), (true, false));
+
+        let mut date_past = mk_task("4", "dp", false, false);
+        date_past.schedule_type = "date".to_string();
+        date_past.scheduled_date = Some("2026-11-15".to_string());
+        assert_eq!(classify_task_schedule(&date_past, today), (true, false));
+
+        let mut date_future = mk_task("5", "df", false, false);
+        date_future.schedule_type = "date".to_string();
+        date_future.scheduled_date = Some("2026-11-17".to_string());
+        assert_eq!(classify_task_schedule(&date_future, today), (false, true));
+
+        let mut weekly_match = mk_task("6", "wm", false, false);
+        weekly_match.schedule_type = "weekly".to_string();
+        weekly_match.weekly_days_csv = Some("1,3,5".to_string());
+        assert_eq!(classify_task_schedule(&weekly_match, today), (true, false));
+
+        let mut weekly_other = mk_task("7", "wo", false, false);
+        weekly_other.schedule_type = "weekly".to_string();
+        weekly_other.weekly_days_csv = Some("0,2".to_string());
+        assert_eq!(classify_task_schedule(&weekly_other, today), (false, true));
+
+        let mut weekly_empty = mk_task("8", "we", false, false);
+        weekly_empty.schedule_type = "weekly".to_string();
+        weekly_empty.weekly_days_csv = Some("".to_string());
+        assert_eq!(classify_task_schedule(&weekly_empty, today), (true, false));
     }
 
     #[test]

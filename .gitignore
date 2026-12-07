@@ -50,3 +50,17 @@ Thumbs.db
 
 # Agent Documentation
 flow.md
+
+# Cloud Sync Server local secrets, SQLite data & build artifacts
+sync-server/.env
+sync-server/data/
+sync-server/*.db*
+sync-server/target/
+
+# Shared Rust core & Tauri desktop build artifacts
+focus-core/target/
+desktop-tauri/node_modules/
+desktop-tauri/dist/
+desktop-tauri/src-tauri/target/
+desktop-electron/release/
+*.tsbuildinfo

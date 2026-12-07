@@ -1,5 +1,6 @@
 use focus_desktop::{
     data::{
+        cloud_sync::{start_cloud_sync_worker, CloudSyncState},
         storage::DesktopStorage,
         sync_server::{start_sync_server, SyncServerState},
     },
@@ -14,7 +15,11 @@ fn main() {
     println!("   Focus-Native Desktop (GPUI + gpui-base Native)      ");
     println!("=======================================================");
 
-    let rt = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("Failed to create Tokio runtime");
     let rt_handle = rt.handle().clone();
     let _rt_guard = rt.enter();
 
@@ -27,6 +32,11 @@ fn main() {
 
     let port = 54321;
     let sync_state = Arc::new(SyncServerState::new(storage.clone(), port));
+    let (cloud_sync, cloud_rx) = CloudSyncState::new(
+        storage.clone(),
+        sync_state.device_id.clone(),
+        sync_state.device_name.clone(),
+    );
 
     println!("• Device Name: {}", sync_state.device_name);
     println!("• Device ID:   {}", sync_state.device_id);
@@ -42,5 +52,17 @@ fn main() {
         }
     });
 
-    launch_focus_app(storage, timer_engine, sync_state, audio_engine, rt_handle);
+    let cloud_sync_clone = cloud_sync.clone();
+    rt_handle.spawn(async move {
+        start_cloud_sync_worker(cloud_sync_clone, cloud_rx).await;
+    });
+
+    launch_focus_app(
+        storage,
+        timer_engine,
+        sync_state,
+        cloud_sync,
+        audio_engine,
+        rt_handle,
+    );
 }

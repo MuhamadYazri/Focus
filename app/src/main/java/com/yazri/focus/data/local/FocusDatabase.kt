@@ -15,7 +15,7 @@ import com.yazri.focus.data.local.entities.TaskEntity
 
 @Database(
     entities = [TaskEntity::class, ProjectEntity::class, SessionEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class FocusDatabase : RoomDatabase() {
@@ -42,6 +42,12 @@ abstract class FocusDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN reminderTime TEXT DEFAULT NULL")
+            }
+        }
+
         fun getInstance(context: Context): FocusDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -49,7 +55,7 @@ abstract class FocusDatabase : RoomDatabase() {
                     FocusDatabase::class.java,
                     "focus_native.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

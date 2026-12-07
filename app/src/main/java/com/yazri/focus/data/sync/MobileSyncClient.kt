@@ -27,7 +27,9 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
+import java.net.URLDecoder
 import java.util.UUID
 
 sealed class SyncState {
@@ -42,6 +44,19 @@ sealed class SyncState {
     data class Error(val error: String) : SyncState()
 }
 
+enum class CloudSyncStatus {
+    DISABLED,
+    SYNCED,
+    SYNCING,
+    OFFLINE_QUEUED,
+    AUTH_ERROR
+}
+
+data class CloudQrConfig(
+    val serverUrl: String,
+    val token: String
+)
+
 class MobileSyncClient(
     private val context: Context,
     private val database: FocusDatabase,
@@ -55,7 +70,13 @@ class MobileSyncClient(
 
     private val syncMutex = Mutex()
     private var sseJob: Job? = null
+    private var cloudSseJob: Job? = null
+    private var cloudDebounceJob: Job? = null
     private var eventScope: CoroutineScope? = null
+
+    @Volatile
+    var isApplyingRemoteState: Boolean = false
+        private set
 
     private val _syncState = MutableStateFlow<SyncState>(SyncState.Idle)
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
@@ -77,6 +98,34 @@ class MobileSyncClient(
 
     private val _reviewPromptSeq = MutableStateFlow(0L)
     val reviewPromptSeq: StateFlow<Long> = _reviewPromptSeq.asStateFlow()
+
+    private val _cloudServerUrl = MutableStateFlow(prefs.getString("cloud_server_url", null))
+    val cloudServerUrl: StateFlow<String?> = _cloudServerUrl.asStateFlow()
+
+    private val _cloudApiToken = MutableStateFlow(prefs.getString("cloud_api_token", null))
+    val cloudApiToken: StateFlow<String?> = _cloudApiToken.asStateFlow()
+
+    private val _cloudSyncEnabled = MutableStateFlow(prefs.getBoolean("cloud_sync_enabled", false))
+    val cloudSyncEnabled: StateFlow<Boolean> = _cloudSyncEnabled.asStateFlow()
+
+    private val _cloudDirty = MutableStateFlow(prefs.getBoolean("cloud_dirty", false))
+    val cloudDirty: StateFlow<Boolean> = _cloudDirty.asStateFlow()
+
+    private val _cloudLastSyncTime = MutableStateFlow(prefs.getLong("cloud_last_sync_time", 0L).takeIf { it > 0 })
+    val cloudLastSyncTime: StateFlow<Long?> = _cloudLastSyncTime.asStateFlow()
+
+    private val _cloudSyncState = MutableStateFlow(
+        if (!prefs.getBoolean("cloud_sync_enabled", false)) {
+            CloudSyncStatus.DISABLED
+        } else if (prefs.getBoolean("cloud_dirty", false)) {
+            CloudSyncStatus.OFFLINE_QUEUED
+        } else if (prefs.getLong("cloud_last_sync_time", 0L) > 0L) {
+            CloudSyncStatus.SYNCED
+        } else {
+            CloudSyncStatus.OFFLINE_QUEUED
+        }
+    )
+    val cloudSyncState: StateFlow<CloudSyncStatus> = _cloudSyncState.asStateFlow()
 
     val myDeviceId: String by lazy {
         var id = prefs.getString("my_device_id", null)
@@ -149,6 +198,33 @@ class MobileSyncClient(
 
     suspend fun pairWithQrUri(uriString: String): Boolean = withContext(Dispatchers.IO) {
         try {
+            if (uriString.trim().startsWith("focus-cloud://")) {
+                val cfg = parseCloudQrUri(uriString)
+                if (cfg == null) {
+                    _syncState.value = SyncState.Error("Invalid Cloud QR code")
+                    return@withContext false
+                }
+                prefs.edit()
+                    .putString("cloud_server_url", cfg.serverUrl)
+                    .putString("cloud_api_token", cfg.token)
+                    .putBoolean("cloud_sync_enabled", true)
+                    .apply()
+                _cloudServerUrl.value = cfg.serverUrl
+                _cloudApiToken.value = cfg.token
+                _cloudSyncEnabled.value = true
+                _syncState.value = SyncState.Syncing
+                val ok = syncWithCloud()
+                eventScope?.let { startCloudEventListener(it) }
+                if (ok) {
+                    _syncState.value = SyncState.Success("Cloud sync connected")
+                } else if (_cloudSyncState.value == CloudSyncStatus.AUTH_ERROR) {
+                    _syncState.value = SyncState.Error("Cloud auth failed (401)")
+                } else {
+                    _syncState.value = SyncState.Success("Cloud saved (will sync online)")
+                }
+                return@withContext true
+            }
+
             val uri = Uri.parse(uriString)
             val ip = uri.getQueryParameter("ip") ?: return@withContext false
             val port = uri.getQueryParameter("port")?.toIntOrNull() ?: 54321
@@ -247,9 +323,13 @@ class MobileSyncClient(
     }
 
     suspend fun syncWithPairedDesktop(interactive: Boolean = false): Boolean = withContext(Dispatchers.IO) {
-        withPairedHostFallback { host, port ->
+        val ok = withPairedHostFallback { host, port ->
             performDiffSync(host, port, timeoutMs = 800, interactive = interactive)
         }
+        if (ok && _cloudSyncEnabled.value) {
+            eventScope?.let { markCloudDirtyAndSchedule(it) }
+        }
+        ok
     }
 
     suspend fun submitReviewResolution(
@@ -292,6 +372,7 @@ class MobileSyncClient(
             obj.put("subtasksJson", t.subtasksJson)
             obj.put("createdAt", t.createdAt)
             obj.put("durationMinutes", t.durationMinutes)
+            obj.put("reminderTime", t.reminderTime)
             obj.put("updatedAt", t.updatedAt)
             obj.put("isDeleted", t.isDeleted)
             tasksArr.put(obj)
@@ -368,7 +449,7 @@ class MobileSyncClient(
                             "proj-1"
                         },
                         completed = obj.optBoolean("completed", false),
-                        estimatedPomos = obj.optInt("estimatedPomos", 1).coerceAtLeast(1),
+                        estimatedPomos = obj.optInt("estimatedPomos", 0).coerceAtLeast(0),
                         completedPomos = obj.optInt("completedPomos", 0).coerceAtLeast(0),
                         priority = normalizeAndroidPriority(obj.optString("priority", "NONE")),
                         scheduleType = obj.optString("scheduleType", "today").lowercase().ifBlank { "today" },
@@ -382,6 +463,11 @@ class MobileSyncClient(
                         createdAt = SyncReviewStateHelper.formatEpochMsToIso(createdAtMs),
                         durationMinutes = if (obj.has("durationMinutes") && !obj.isNull("durationMinutes")) {
                             obj.getInt("durationMinutes")
+                        } else {
+                            null
+                        },
+                        reminderTime = if (obj.has("reminderTime") && !obj.isNull("reminderTime")) {
+                            obj.optString("reminderTime", "").trim().ifBlank { null }
                         } else {
                             null
                         },
@@ -754,5 +840,353 @@ class MobileSyncClient(
             .putLong("last_settings_updated_at", now)
             .apply()
         return now
+    }
+
+    private var cloudLastServerRev: Long = prefs.getLong("cloud_last_server_rev", 0L)
+    private var cloudDatasetEpoch: Long = prefs.getLong("cloud_dataset_epoch", 0L)
+    private var cloudPendingReplace: Boolean = prefs.getBoolean("cloud_pending_replace", false)
+    private val cloudMutationSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private var activeCloudSseKey: Pair<String, String>? = null
+
+    fun attachAppScope(scope: CoroutineScope) {
+        eventScope = scope
+    }
+
+    fun markCloudReplaceAndSchedule(scope: CoroutineScope) {
+        if (!_cloudSyncEnabled.value) return
+        cloudMutationSeq.incrementAndGet()
+        cloudPendingReplace = true
+        prefs.edit()
+            .putBoolean("cloud_dirty", true)
+            .putBoolean("cloud_pending_replace", true)
+            .apply()
+        _cloudDirty.value = true
+        cloudDebounceJob?.cancel()
+        cloudDebounceJob = scope.launch(Dispatchers.IO) {
+            syncWithCloud()
+        }
+    }
+
+    fun saveCloudConfig(url: String, token: String, enabled: Boolean, scope: CoroutineScope) {
+        eventScope = scope
+        val cleanUrl = url.trim().trimEnd('/')
+        val cleanTok = token.trim()
+        prefs.edit()
+            .putString("cloud_server_url", cleanUrl.ifBlank { null })
+            .putString("cloud_api_token", cleanTok.ifBlank { null })
+            .putBoolean("cloud_sync_enabled", enabled)
+            .apply()
+        _cloudServerUrl.value = cleanUrl.ifBlank { null }
+        _cloudApiToken.value = cleanTok.ifBlank { null }
+        _cloudSyncEnabled.value = enabled
+        if (!enabled || cleanUrl.isBlank() || cleanTok.isBlank()) {
+            stopCloudEventListener()
+            _cloudSyncState.value = CloudSyncStatus.DISABLED
+        } else {
+            stopCloudEventListener()
+            startCloudEventListener(scope)
+            scope.launch(Dispatchers.IO) {
+                syncWithCloud()
+            }
+        }
+    }
+
+    fun setCloudSyncEnabled(enabled: Boolean, scope: CoroutineScope) {
+        eventScope = scope
+        prefs.edit().putBoolean("cloud_sync_enabled", enabled).apply()
+        _cloudSyncEnabled.value = enabled
+        if (!enabled) {
+            stopCloudEventListener()
+            _cloudSyncState.value = CloudSyncStatus.DISABLED
+        } else {
+            startCloudEventListener(scope)
+            scope.launch(Dispatchers.IO) {
+                syncWithCloud()
+            }
+        }
+    }
+
+    fun markCloudDirtyAndSchedule(scope: CoroutineScope) {
+        if (!_cloudSyncEnabled.value || isApplyingRemoteState) return
+        cloudMutationSeq.incrementAndGet()
+        prefs.edit().putBoolean("cloud_dirty", true).apply()
+        _cloudDirty.value = true
+        cloudDebounceJob?.cancel()
+        cloudDebounceJob = scope.launch(Dispatchers.IO) {
+            delay(250L)
+            syncWithCloud()
+        }
+    }
+
+    suspend fun syncWithCloud(): Boolean = syncCloudInner(preferSnapshotIfClean = false)
+
+    /**
+     * Fast SSE/resume pull: uses read-only GET /api/sync/snapshot when no local offline
+     * edits are pending (cloud_dirty == false), or automatically upgrades to
+     * POST /api/sync/exchange (or /api/sync/replace after restore/reset) whenever dirty.
+     */
+    suspend fun pullCloudSnapshotOrExchange(): Boolean = syncCloudInner(preferSnapshotIfClean = true)
+
+    private suspend fun syncCloudInner(preferSnapshotIfClean: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (!_cloudSyncEnabled.value) {
+            _cloudSyncState.value = CloudSyncStatus.DISABLED
+            return@withContext false
+        }
+        val baseUrl = _cloudServerUrl.value?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+        val token = _cloudApiToken.value?.trim()?.takeIf { it.isNotEmpty() }
+        if (baseUrl == null || token == null) {
+            _cloudSyncState.value = CloudSyncStatus.DISABLED
+            return@withContext false
+        }
+
+        syncMutex.withLock {
+            val seqBefore = cloudMutationSeq.get()
+            val pendingReplace = cloudPendingReplace
+            val useSnapshot = preferSnapshotIfClean && !_cloudDirty.value && !pendingReplace
+            _cloudSyncState.value = CloudSyncStatus.SYNCING
+            var conn: HttpURLConnection? = null
+            try {
+                var code: Int
+                if (useSnapshot) {
+                    val snapUrl = URL("$baseUrl/api/sync/snapshot")
+                    conn = snapUrl.openConnection() as HttpURLConnection
+                    conn.connectTimeout = 8000
+                    conn.readTimeout = 15000
+                    conn.requestMethod = "GET"
+                    conn.setRequestProperty("Authorization", "Bearer $token")
+                    code = conn.responseCode
+                    if (code == 404) {
+                        try { conn.disconnect() } catch (_: Exception) {}
+                        conn = null
+                    }
+                } else {
+                    code = 404
+                }
+
+                if (!useSnapshot || code == 404) {
+                    val packet = buildLocalPacketJson()
+                    val path = if (pendingReplace) "/api/sync/replace" else "/api/sync/exchange"
+                    val exUrl = URL("$baseUrl$path")
+                    conn = exUrl.openConnection() as HttpURLConnection
+                    conn.connectTimeout = 8000
+                    conn.readTimeout = 15000
+                    conn.requestMethod = "POST"
+                    conn.doOutput = true
+                    conn.setRequestProperty("Authorization", "Bearer $token")
+                    conn.setRequestProperty("Content-Type", "application/json")
+
+                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                        it.write(packet.toString())
+                    }
+                    code = conn.responseCode
+                    if (pendingReplace && code == 404) {
+                        try { conn.disconnect() } catch (_: Exception) {}
+                        val fallbackUrl = URL("$baseUrl/api/sync/exchange")
+                        conn = fallbackUrl.openConnection() as HttpURLConnection
+                        conn.connectTimeout = 8000
+                        conn.readTimeout = 15000
+                        conn.requestMethod = "POST"
+                        conn.doOutput = true
+                        conn.setRequestProperty("Authorization", "Bearer $token")
+                        conn.setRequestProperty("Content-Type", "application/json")
+                        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                            it.write(packet.toString())
+                        }
+                        code = conn.responseCode
+                    }
+                }
+
+                if (code == 401) {
+                    _cloudSyncState.value = CloudSyncStatus.AUTH_ERROR
+                    return@withContext false
+                }
+                if (code != 200 || conn == null) {
+                    prefs.edit().putBoolean("cloud_dirty", true).apply()
+                    _cloudDirty.value = true
+                    _cloudSyncState.value = CloudSyncStatus.OFFLINE_QUEUED
+                    return@withContext false
+                }
+
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                val respJson = JSONObject(body)
+                val serverRev = respJson.optLong("serverRev", cloudLastServerRev)
+                val serverEpoch = respJson.optLong("datasetEpoch", cloudDatasetEpoch)
+                isApplyingRemoteState = true
+                try {
+                    applyResolvedPacket(respJson)
+                } finally {
+                    isApplyingRemoteState = false
+                }
+                val editedMidFlight = cloudMutationSeq.get() != seqBefore
+                val now = System.currentTimeMillis()
+                cloudLastServerRev = serverRev
+                if (serverEpoch > 0L) {
+                    cloudDatasetEpoch = serverEpoch
+                }
+                cloudPendingReplace = false
+                prefs.edit()
+                    .putBoolean("cloud_dirty", editedMidFlight)
+                    .putBoolean("cloud_pending_replace", false)
+                    .putLong("cloud_last_sync_time", now)
+                    .putLong("cloud_last_server_rev", serverRev)
+                    .putLong("cloud_dataset_epoch", cloudDatasetEpoch)
+                    .apply()
+                _cloudDirty.value = editedMidFlight
+                _cloudLastSyncTime.value = now
+                _cloudSyncState.value = CloudSyncStatus.SYNCED
+                if (editedMidFlight) {
+                    eventScope?.let { markCloudDirtyAndSchedule(it) }
+                }
+                true
+            } catch (_: Exception) {
+                if (!useSnapshot || _cloudDirty.value) {
+                    prefs.edit().putBoolean("cloud_dirty", true).apply()
+                    _cloudDirty.value = true
+                }
+                _cloudSyncState.value = CloudSyncStatus.OFFLINE_QUEUED
+                false
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    fun startCloudEventListener(scope: CoroutineScope) {
+        eventScope = scope
+        if (!_cloudSyncEnabled.value) {
+            stopCloudEventListener()
+            return
+        }
+        val curUrl = _cloudServerUrl.value?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return
+        val curTok = _cloudApiToken.value?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val key = curUrl to curTok
+        if (cloudSseJob?.isActive == true && activeCloudSseKey == key) {
+            return
+        }
+        stopCloudEventListener()
+        activeCloudSseKey = key
+
+        cloudSseJob = scope.launch(Dispatchers.IO) {
+            val backoffs = longArrayOf(3000L, 10000L, 30000L)
+            var attempt = 0
+            while (isActive) {
+                if (!_cloudSyncEnabled.value) break
+                val baseUrl = _cloudServerUrl.value?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: break
+                val token = _cloudApiToken.value?.trim()?.takeIf { it.isNotEmpty() } ?: break
+                var conn: HttpURLConnection? = null
+                try {
+                    val url = URL("$baseUrl/api/sync/events")
+                    conn = url.openConnection() as HttpURLConnection
+                    conn.connectTimeout = 10000
+                    conn.readTimeout = 0
+                    conn.requestMethod = "GET"
+                    conn.setRequestProperty("Authorization", "Bearer $token")
+                    conn.setRequestProperty("Accept", "text/event-stream")
+
+                    val code = conn.responseCode
+                    if (code == 401) {
+                        _cloudSyncState.value = CloudSyncStatus.AUTH_ERROR
+                        break
+                    }
+                    if (code == 200) {
+                        attempt = 0
+                        val reader = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8))
+                        var curEvent = ""
+                        val curData = StringBuilder()
+                        var line: String? = reader.readLine()
+                        while (isActive && line != null) {
+                            when {
+                                line.isEmpty() -> {
+                                    if (curEvent == "ready" && curData.isNotEmpty()) {
+                                        val (readyRev, readyEpoch) = try {
+                                            val j = JSONObject(curData.toString())
+                                            j.optLong("serverRev", 0L) to j.optLong("datasetEpoch", 0L)
+                                        } catch (_: Exception) {
+                                            0L to 0L
+                                        }
+                                        if (_cloudDirty.value ||
+                                            cloudPendingReplace ||
+                                            readyRev > cloudLastServerRev ||
+                                            readyEpoch > cloudDatasetEpoch
+                                        ) {
+                                            scope.launch(Dispatchers.IO) {
+                                                pullCloudSnapshotOrExchange()
+                                            }
+                                        }
+                                    } else if (curEvent == "change" && curData.isNotEmpty()) {
+                                        if (shouldHandleCloudChangeEvent(curData.toString(), myDeviceId)) {
+                                            scope.launch(Dispatchers.IO) {
+                                                pullCloudSnapshotOrExchange()
+                                            }
+                                        }
+                                    }
+                                    curEvent = ""
+                                    curData.setLength(0)
+                                }
+                                line.startsWith("event:") -> {
+                                    curEvent = line.removePrefix("event:").trim()
+                                }
+                                line.startsWith("data:") -> {
+                                    if (curData.isNotEmpty()) curData.append('\n')
+                                    curData.append(line.removePrefix("data:").trim())
+                                }
+                            }
+                            line = reader.readLine()
+                        }
+                    } else {
+                        attempt++
+                    }
+                } catch (_: Exception) {
+                    attempt++
+                } finally {
+                    try { conn?.disconnect() } catch (_: Exception) {}
+                }
+                val delayMs = backoffs[(attempt - 1).coerceIn(0, backoffs.lastIndex)]
+                delay(delayMs)
+            }
+        }
+    }
+
+    fun stopCloudEventListener() {
+        cloudSseJob?.cancel()
+        cloudSseJob = null
+        activeCloudSseKey = null
+    }
+
+    companion object {
+        fun parseCloudQrUri(uriString: String): CloudQrConfig? {
+            return try {
+                val trimmed = uriString.trim()
+                if (!trimmed.startsWith("focus-cloud://")) return null
+                val qIdx = trimmed.indexOf('?')
+                if (qIdx < 0 || qIdx + 1 >= trimmed.length) return null
+                val query = trimmed.substring(qIdx + 1)
+                var serverUrl: String? = null
+                var token: String? = null
+                for (pair in query.split("&")) {
+                    val idx = pair.indexOf('=')
+                    if (idx <= 0) continue
+                    val key = URLDecoder.decode(pair.substring(0, idx), "UTF-8")
+                    val value = URLDecoder.decode(pair.substring(idx + 1), "UTF-8").trim()
+                    when (key) {
+                        "url" -> serverUrl = value.trimEnd('/')
+                        "token" -> token = value
+                    }
+                }
+                val u = serverUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return null
+                val t = token?.takeIf { it.isNotEmpty() } ?: return null
+                CloudQrConfig(u, t)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun shouldHandleCloudChangeEvent(dataJson: String, myDeviceId: String): Boolean {
+            val trimmed = dataJson.trim()
+            if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return false
+            val match = Regex(""""originDeviceId"\s*:\s*"([^"]*)"""").find(trimmed)
+            val origin = match?.groupValues?.getOrNull(1).orEmpty()
+            return origin.isEmpty() || origin != myDeviceId
+        }
     }
 }

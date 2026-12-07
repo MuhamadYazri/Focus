@@ -143,10 +143,31 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    private fun handleReminderIntent(intent: Intent?) {
+        val runTaskId = intent?.getStringExtra(com.yazri.focus.service.TaskReminderScheduler.EXTRA_RUN_TASK_ID)
+            ?.takeIf { it.isNotBlank() } ?: return
+        intent.removeExtra(com.yazri.focus.service.TaskReminderScheduler.EXTRA_RUN_TASK_ID)
+        val app = application as FocusApp
+        app.appScope.launch {
+            val task = app.database.taskDao().getAllTasksOnce().firstOrNull { it.id == runTaskId && !it.isDeleted }
+            if (task != null) {
+                viewModel.selectActiveTask(task)
+                viewModel.selectTab("timer")
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleReminderIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        handleReminderIntent(intent)
 
         val cachedTheme = SettingsDataStore.getCachedThemeMode(this)
         val isSystemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -235,20 +256,37 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Lifecycle observer: Strict Mode, foreground resume, and SSE desktop sync
+                // Lifecycle observer: Strict Mode system effects
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner, settings.strictMode) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            applyStrictModeSystemEffects(
+                                strictEnabled = settings.strictMode,
+                                promptIfNoPermission = false
+                            )
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                    }
+                }
+
+                // Lifecycle observer: foreground resume and Cloud/LAN SSE sync (independent of strictMode)
+                DisposableEffect(lifecycleOwner) {
                     val focusApp = application as FocusApp
                     val syncClient = focusApp.syncClient
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
                             Lifecycle.Event.ON_RESUME -> {
                                 viewModel.syncOnResume()
-                                applyStrictModeSystemEffects(
-                                    strictEnabled = settings.strictMode,
-                                    promptIfNoPermission = false
-                                )
-                                if (syncClient.pairedHost.value != null) {
+                                if (syncClient.cloudSyncEnabled.value) {
+                                    syncClient.startCloudEventListener(focusApp.appScope)
+                                    focusApp.appScope.launch {
+                                        syncClient.pullCloudSnapshotOrExchange()
+                                    }
+                                } else if (syncClient.pairedHost.value != null) {
                                     syncClient.startEventListener(focusApp.appScope)
                                     focusApp.appScope.launch {
                                         syncClient.syncWithPairedDesktop()
@@ -258,6 +296,12 @@ class MainActivity : ComponentActivity() {
                             Lifecycle.Event.ON_STOP -> {
                                 viewModel.onAppBackgrounded()
                                 syncClient.stopEventListener()
+                                syncClient.stopCloudEventListener()
+                                if (syncClient.cloudSyncEnabled.value && syncClient.cloudDirty.value) {
+                                    focusApp.appScope.launch {
+                                        syncClient.syncWithCloud()
+                                    }
+                                }
                             }
                             else -> {}
                         }
@@ -266,6 +310,7 @@ class MainActivity : ComponentActivity() {
                     onDispose {
                         lifecycleOwner.lifecycle.removeObserver(observer)
                         syncClient.stopEventListener()
+                        syncClient.stopCloudEventListener()
                     }
                 }
 
@@ -279,6 +324,8 @@ class MainActivity : ComponentActivity() {
                                 val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                                 if (!text.isNullOrBlank()) {
                                     viewModel.importBackupJson(text)
+                                    val focusApp = application as FocusApp
+                                    focusApp.syncClient.markCloudReplaceAndSchedule(focusApp.appScope)
                                     backupStatusMessage = "Backup restored successfully"
                                 }
                             } catch (e: Exception) {

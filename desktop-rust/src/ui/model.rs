@@ -8,22 +8,31 @@ use gpui::{Context, RenderImage};
 use tokio::sync::RwLock;
 
 use crate::data::{
+    cloud_sync::CloudSyncState,
     models::{
-        now_ms, DesktopSettings, ProjectItem, SessionItem, SyncChoice, SyncStateItem, TaskItem,
+        now_ms, DesktopSettings, ProjectItem, SessionItem, SubtaskItem, SyncChoice, SyncStateItem,
+        TaskItem,
     },
     storage::DesktopStorage,
     sync_server::SyncServerState,
 };
 use crate::service::{
     audio::DesktopAudioEngine,
-    timer::{DesktopTimerEngine, TimerMode, TimerState},
+    timer::{DesktopTimerEngine, TimerEvent, TimerMode, TimerState},
 };
 use crate::ui::state::{
-    build_qr_render_image, build_report_view, build_tasks_view, compute_report_chart_key,
-    is_task_pinned, timer_dropdown_candidates, ActiveModal, CachedReportView, CachedTasksView,
+    build_qr_render_image, build_report_view_with_index, build_session_index, build_tasks_view,
+    compute_report_chart_key, ensure_contrast_hsla, is_task_pinned, parse_subtasks,
+    timer_dropdown_candidates, ActiveModal, CachedReportView, CachedSessionIndex, CachedTasksView,
     DesktopTab, ReportCacheKey, ReportChartKey, ReportPeriod, TaskViewFilter, TasksCacheKey,
     ToastKind, ToastState, UndoAction,
 };
+
+enum UiWakeSignal {
+    Tick { time_left: u32, mode: TimerMode },
+    StateChanged(Box<TimerState>),
+    Backend,
+}
 
 #[derive(Clone)]
 pub struct CachedComboboxCandidate {
@@ -40,28 +49,39 @@ pub struct CachedComboboxCandidate {
 }
 
 type ComboboxCacheEntry = ((u64, bool), Arc<Vec<CachedComboboxCandidate>>);
+type ActiveSubtasksCache = ((String, i64), Arc<Vec<SubtaskItem>>);
 
 pub struct FocusModel {
     pub storage: Arc<RwLock<DesktopStorage>>,
     pub timer_engine: Arc<DesktopTimerEngine>,
     pub sync_server_state: Arc<SyncServerState>,
+    pub cloud_sync: Arc<CloudSyncState>,
     pub audio_engine: Arc<DesktopAudioEngine>,
     pub rt_handle: tokio::runtime::Handle,
     pub storage_revision: Arc<AtomicU64>,
     pub seen_storage_revision: u64,
     pub data_revision: u64,
+    wake_tx: tokio::sync::mpsc::UnboundedSender<UiWakeSignal>,
+    storage_retry_pending: bool,
 
     pub timer_state: TimerState,
-    pub cached_tasks: Vec<TaskItem>,
+    pub cached_tasks: Arc<Vec<TaskItem>>,
     pub cached_projects: Vec<ProjectItem>,
     pub cached_sessions: Vec<SessionItem>,
     pub cached_settings: DesktopSettings,
     pub cached_sync_state: SyncStateItem,
 
     pub cached_tasks_view: Option<Arc<CachedTasksView>>,
+    pub cached_session_index: Option<Arc<CachedSessionIndex>>,
     pub cached_report_view: Option<Arc<CachedReportView>>,
     pub cached_combobox: Option<ComboboxCacheEntry>,
+    pub cached_active_subtasks: Option<ActiveSubtasksCache>,
     pub cached_qr: Option<(String, Arc<RenderImage>)>,
+    pub cached_cloud_qr: Option<(String, Arc<RenderImage>)>,
+    pub cloud_show_qr: bool,
+    pub cloud_lan_expanded: bool,
+    pub cloud_show_token: bool,
+    pub update_state: crate::data::update_checker::UpdateCheckState,
 
     pub current_tab: DesktopTab,
     pub prev_tab: DesktopTab,
@@ -129,6 +149,7 @@ impl FocusModel {
         storage: Arc<RwLock<DesktopStorage>>,
         timer_engine: Arc<DesktopTimerEngine>,
         sync_server_state: Arc<SyncServerState>,
+        cloud_sync: Arc<CloudSyncState>,
         audio_engine: Arc<DesktopAudioEngine>,
         rt_handle: tokio::runtime::Handle,
         cx: &mut Context<Self>,
@@ -146,7 +167,7 @@ impl FocusModel {
             let st = storage.read().await;
             let rev_h = st.revision_handle();
             let rev = st.revision();
-            let tasks = st.tasks.clone();
+            let tasks = Arc::new(st.tasks.clone());
             let projects = st.projects.clone();
             let sessions = st.sessions.clone();
             let settings = st.settings.clone();
@@ -164,28 +185,43 @@ impl FocusModel {
         let initial_chart_key = compute_report_chart_key(ReportPeriod::Weekly, 0, today);
         let last_known_paired_id = cached_sync_state.paired_device_id.clone();
 
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<UiWakeSignal>();
+        let wake_tx = tx.clone();
         let sync_tx = tx.clone();
         sync_server_state.set_ui_waker(Arc::new(move || {
-            let _ = sync_tx.send(());
+            let _ = sync_tx.send(UiWakeSignal::Backend);
+        }));
+        let cloud_tx = tx.clone();
+        cloud_sync.set_ui_waker(Arc::new(move || {
+            let _ = cloud_tx.send(UiWakeSignal::Backend);
         }));
         let mut timer_rx = timer_engine.subscribe();
         let timer_tx = tx.clone();
+        let engine_for_rx = timer_engine.clone();
+        let cloud_for_timer = cloud_sync.clone();
         rt_handle.spawn(async move {
             loop {
                 match timer_rx.recv().await {
-                    Ok(_) => {
-                        let _ = timer_tx.send(());
+                    Ok(TimerEvent::Tick { time_left, mode }) => {
+                        let _ = timer_tx.send(UiWakeSignal::Tick { time_left, mode });
+                    }
+                    Ok(TimerEvent::StateChanged(st)) => {
+                        let _ = timer_tx.send(UiWakeSignal::StateChanged(Box::new(st)));
+                    }
+                    Ok(TimerEvent::SessionFinished { .. }) => {
+                        cloud_for_timer.trigger_sync();
+                        let _ = timer_tx.send(UiWakeSignal::Backend);
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        let _ = timer_tx.send(());
+                        let st = engine_for_rx.get_state().await;
+                        let _ = timer_tx.send(UiWakeSignal::StateChanged(Box::new(st)));
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
         });
 
-        let date_tx = tx.clone();
+        let date_tx = tx;
         rt_handle.spawn(async move {
             let mut last_day = Local::now().date_naive();
             loop {
@@ -193,16 +229,22 @@ impl FocusModel {
                 let cur_day = Local::now().date_naive();
                 if cur_day != last_day {
                     last_day = cur_day;
-                    let _ = date_tx.send(());
+                    let _ = date_tx.send(UiWakeSignal::Backend);
                 }
             }
         });
 
         cx.spawn(async move |this, cx| {
-            while let Some(()) = rx.recv().await {
-                while rx.try_recv().is_ok() {}
+            while let Some(first) = rx.recv().await {
+                let mut batch = vec![first];
+                while let Ok(next) = rx.try_recv() {
+                    batch.push(next);
+                }
                 let ok = this
                     .update(cx, |model, cx| {
+                        for sig in batch {
+                            model.apply_wake_signal(sig);
+                        }
                         model.sync_from_backend(cx);
                     })
                     .is_ok();
@@ -213,15 +255,18 @@ impl FocusModel {
         })
         .detach();
 
-        Self {
+        let mut model = Self {
             storage,
             timer_engine,
             sync_server_state,
+            cloud_sync,
             audio_engine,
             rt_handle,
             storage_revision,
             seen_storage_revision,
             data_revision: 1,
+            wake_tx,
+            storage_retry_pending: false,
             timer_state,
             cached_tasks,
             cached_projects,
@@ -229,9 +274,16 @@ impl FocusModel {
             cached_settings,
             cached_sync_state,
             cached_tasks_view: None,
+            cached_session_index: None,
             cached_report_view: None,
             cached_combobox: None,
+            cached_active_subtasks: None,
             cached_qr: None,
+            cached_cloud_qr: None,
+            cloud_show_qr: false,
+            cloud_lan_expanded: false,
+            cloud_show_token: false,
+            update_state: crate::data::update_checker::UpdateCheckState::Idle,
             current_tab: DesktopTab::Timer,
             prev_tab: DesktopTab::Timer,
             tab_switch_gen: 0,
@@ -282,20 +334,76 @@ impl FocusModel {
             seen_sync_error_seq: 0,
             seen_desktop_prompt_seq: 0,
             seen_review_changed_seq: 0,
-            seen_desktop_sync_ok_seq: 0,
+            seen_desktop_sync_ok_seq: u64::default(),
             sync_review_choices: HashMap::new(),
             workspace_window: None,
+        };
+        model.check_for_updates(true, cx);
+        model
+    }
+
+    pub fn check_for_updates(&mut self, silent: bool, cx: &mut Context<Self>) {
+        if matches!(
+            self.update_state,
+            crate::data::update_checker::UpdateCheckState::Checking
+        ) {
+            return;
+        }
+        if !silent {
+            self.update_state = crate::data::update_checker::UpdateCheckState::Checking;
+            cx.notify();
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.rt_handle.spawn(async move {
+            let res = crate::data::update_checker::check_latest_release().await;
+            let _ = tx.send(res);
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.await {
+                let _ = this.update(cx, |m, cx| {
+                    match res {
+                        Ok(Some(info)) => {
+                            m.update_state =
+                                crate::data::update_checker::UpdateCheckState::UpdateAvailable(
+                                    info,
+                                );
+                        }
+                        Ok(None) => {
+                            m.update_state =
+                                crate::data::update_checker::UpdateCheckState::UpToDate {
+                                    current_version:
+                                        crate::data::update_checker::current_app_version()
+                                            .to_string(),
+                                };
+                        }
+                        Err(err) => {
+                            if !silent {
+                                m.update_state =
+                                    crate::data::update_checker::UpdateCheckState::Error(err);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn apply_wake_signal(&mut self, sig: UiWakeSignal) {
+        match sig {
+            UiWakeSignal::Tick { time_left, mode } => {
+                self.timer_state.time_left = time_left;
+                self.timer_state.mode = mode;
+            }
+            UiWakeSignal::StateChanged(st) => {
+                self.timer_state = *st;
+            }
+            UiWakeSignal::Backend => {}
         }
     }
 
     pub fn sync_from_backend(&mut self, cx: &mut Context<Self>) {
-        if let Ok(ts) = self
-            .rt_handle
-            .block_on(async { Ok::<_, ()>(self.timer_engine.get_state().await) })
-        {
-            self.timer_state = ts;
-        }
-
         let rev = self.storage_revision.load(Ordering::Acquire);
         if rev != self.seen_storage_revision {
             let snapshot = self.storage.try_read().ok().map(|st| {
@@ -309,7 +417,8 @@ impl FocusModel {
             });
             if let Some((tasks, projects, sessions, settings, sync)) = snapshot {
                 self.seen_storage_revision = rev;
-                self.cached_tasks = tasks;
+                self.storage_retry_pending = false;
+                self.cached_tasks = Arc::new(tasks);
                 self.cached_projects = projects;
                 self.cached_sessions = sessions;
                 if settings.updated_at >= self.cached_settings.updated_at {
@@ -324,7 +433,18 @@ impl FocusModel {
                         self.show_toast(format!("Paired with {}.", name), ToastKind::Success, None);
                     }
                 }
+            } else if !self.storage_retry_pending {
+                self.storage_retry_pending = true;
+                let storage = self.storage.clone();
+                let wake_tx = self.wake_tx.clone();
+                self.rt_handle.spawn(async move {
+                    let _guard = storage.read().await;
+                    drop(_guard);
+                    let _ = wake_tx.send(UiWakeSignal::Backend);
+                });
             }
+        } else {
+            self.storage_retry_pending = false;
         }
 
         if let Some(ref cur_active) = self.timer_state.active_task {
@@ -358,6 +478,20 @@ impl FocusModel {
         }
 
         cx.notify();
+    }
+
+    pub fn get_or_parse_active_subtasks(&mut self) -> Option<(String, Arc<Vec<SubtaskItem>>)> {
+        let t = self.timer_state.active_task.as_ref()?;
+        if let Some(((cid, cupd), subs)) = &self.cached_active_subtasks {
+            if *cid == t.id && *cupd == t.updated_at {
+                return Some((cid.clone(), Arc::clone(subs)));
+            }
+        }
+        let parsed = Arc::new(parse_subtasks(&t.subtasks_json));
+        let id = t.id.clone();
+        let upd = t.updated_at;
+        self.cached_active_subtasks = Some(((id.clone(), upd), Arc::clone(&parsed)));
+        Some((id, parsed))
     }
 
     pub fn show_toast(
@@ -403,6 +537,16 @@ impl FocusModel {
             self.report_anim_gen = self.report_anim_gen.wrapping_add(1);
             self.report_anim_started_at = Some(Instant::now());
         }
+        if self
+            .cached_session_index
+            .as_ref()
+            .is_none_or(|idx| idx.data_revision != self.data_revision)
+        {
+            self.cached_session_index = Some(Arc::new(build_session_index(
+                self.data_revision,
+                &self.cached_sessions,
+            )));
+        }
         let key = ReportCacheKey {
             data_revision: self.data_revision,
             period: self.report_period,
@@ -415,10 +559,12 @@ impl FocusModel {
             .as_ref()
             .is_none_or(|c| c.key != key)
         {
-            self.cached_report_view = Some(Arc::new(build_report_view(
+            let idx = self.cached_session_index.as_ref().unwrap();
+            self.cached_report_view = Some(Arc::new(build_report_view_with_index(
                 key,
                 &self.cached_sessions,
                 &self.cached_projects,
+                idx,
             )));
         }
         Arc::clone(self.cached_report_view.as_ref().unwrap())
@@ -430,6 +576,20 @@ impl FocusModel {
         self.report_hover_color = None;
         self.report_cursor_pos = None;
         self.report_other_open = false;
+    }
+
+    pub fn clear_report_hover_and_notify(&mut self, cx: &mut Context<Self>) {
+        if self.report_hover_bar.is_some()
+            || self.report_hover_cell.is_some()
+            || self.report_hover_color.is_some()
+            || self.report_cursor_pos.is_some()
+        {
+            self.report_hover_bar = None;
+            self.report_hover_cell = None;
+            self.report_hover_color = None;
+            self.report_cursor_pos = None;
+            cx.notify();
+        }
     }
 
     pub fn set_report_bar_hover(&mut self, next: Option<String>, cx: &mut Context<Self>) {
@@ -445,6 +605,7 @@ impl FocusModel {
         if self.report_hover_bar != next || self.report_hover_color != color {
             self.report_hover_bar = next;
             if self.report_hover_bar.is_some() {
+                self.report_hover_cell = None;
                 self.report_hover_color = color;
             } else if self.report_hover_cell.is_none() {
                 self.report_hover_color = None;
@@ -453,13 +614,36 @@ impl FocusModel {
         }
     }
 
+    pub fn set_report_bar_hover_for(
+        &mut self,
+        hovered: bool,
+        tip: &str,
+        color: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if hovered {
+            self.set_report_bar_hover_with_color(Some(tip.to_string()), color, cx);
+        } else if self.report_hover_bar.as_deref() == Some(tip) {
+            self.set_report_bar_hover_with_color(None, None, cx);
+        }
+    }
+
     pub fn set_report_cell_hover(&mut self, next: Option<String>, cx: &mut Context<Self>) {
         if self.report_hover_cell != next {
             self.report_hover_cell = next;
             if self.report_hover_cell.is_some() {
+                self.report_hover_bar = None;
                 self.report_hover_color = None;
             }
             cx.notify();
+        }
+    }
+
+    pub fn set_report_cell_hover_for(&mut self, hovered: bool, tip: &str, cx: &mut Context<Self>) {
+        if hovered {
+            self.set_report_cell_hover(Some(tip.to_string()), cx);
+        } else if self.report_hover_cell.as_deref() == Some(tip) {
+            self.set_report_cell_hover(None, cx);
         }
     }
 
@@ -571,6 +755,103 @@ impl FocusModel {
         Some(img)
     }
 
+    pub fn get_or_build_cloud_qr(&mut self) -> Option<Arc<RenderImage>> {
+        let url = self.cached_sync_state.cloud_server_url.as_deref()?.trim();
+        let tok = self.cached_sync_state.cloud_api_token.as_deref()?.trim();
+        if url.is_empty() || tok.is_empty() {
+            return None;
+        }
+        let payload = CloudSyncState::get_cloud_qr_payload(url, tok);
+        if let Some((cached_p, img)) = &self.cached_cloud_qr {
+            if cached_p == &payload {
+                return Some(img.clone());
+            }
+        }
+        let img = build_qr_render_image(&payload)?;
+        self.cached_cloud_qr = Some((payload, img.clone()));
+        Some(img)
+    }
+
+    pub fn save_cloud_config(
+        &mut self,
+        url: String,
+        token: String,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let clean_url = url.trim().trim_end_matches('/').to_string();
+        let clean_tok = token.trim().to_string();
+        if enabled && (clean_url.is_empty() || clean_tok.is_empty()) {
+            self.show_toast(
+                "Enter both Server URL and API Token.",
+                ToastKind::Warning,
+                None,
+            );
+            cx.notify();
+            return;
+        }
+        self.cached_sync_state.cloud_server_url = if clean_url.is_empty() {
+            None
+        } else {
+            Some(clean_url)
+        };
+        self.cached_sync_state.cloud_api_token = if clean_tok.is_empty() {
+            None
+        } else {
+            Some(clean_tok)
+        };
+        self.cached_sync_state.cloud_sync_enabled = enabled;
+        self.cached_cloud_qr = None;
+        let next_sync = self.cached_sync_state.clone();
+        let storage = self.storage.clone();
+        let cloud = self.cloud_sync.clone();
+        self.rt_handle.spawn(async move {
+            let (path, bytes, disk_lock) = {
+                let mut st = storage.write().await;
+                st.stage_sync_state(next_sync)
+            };
+            DesktopStorage::flush_writes_async(vec![(path, bytes)], disk_lock).await;
+            cloud.notify_config_changed();
+        });
+        self.show_toast(
+            if enabled {
+                "Cloud sync saved & syncing..."
+            } else {
+                "Cloud sync saved."
+            },
+            ToastKind::Info,
+            None,
+        );
+        cx.notify();
+    }
+
+    pub fn toggle_cloud_sync(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.cached_sync_state.cloud_sync_enabled = enabled;
+        let next_sync = self.cached_sync_state.clone();
+        let storage = self.storage.clone();
+        let cloud = self.cloud_sync.clone();
+        self.rt_handle.spawn(async move {
+            let (path, bytes, disk_lock) = {
+                let mut st = storage.write().await;
+                st.stage_sync_state(next_sync)
+            };
+            DesktopStorage::flush_writes_async(vec![(path, bytes)], disk_lock).await;
+            cloud.notify_config_changed();
+        });
+        cx.notify();
+    }
+
+    pub fn sync_cloud_now(&mut self, cx: &mut Context<Self>) {
+        let cloud = self.cloud_sync.clone();
+        let wake_tx = self.wake_tx.clone();
+        self.rt_handle.spawn(async move {
+            let _ = cloud.sync_now_async().await;
+            let _ = wake_tx.send(UiWakeSignal::Backend);
+        });
+        self.show_toast("Cloud sync requested.", ToastKind::Info, None);
+        cx.notify();
+    }
+
     pub fn set_tab(&mut self, tab: DesktopTab, cx: &mut Context<Self>) {
         if self.current_tab != tab {
             self.prev_tab = self.current_tab;
@@ -620,9 +901,9 @@ impl FocusModel {
             }
         }
         let card_bg_rgb = if is_dark {
-            (28, 26, 24)
+            (26, 26, 26)
         } else {
-            (245, 242, 236)
+            (250, 250, 250)
         };
         let list = timer_dropdown_candidates(&self.cached_tasks)
             .into_iter()
@@ -642,9 +923,7 @@ impl FocusModel {
                             crate::ui::state::GENERAL_CATEGORY_HEX.to_string(),
                         )
                     });
-                let guarded =
-                    crate::ui::state::ensure_contrast_hex(&hex, card_bg_rgb, 3.0, is_dark);
-                let dot_color = crate::ui::theme::parse_hex_color(&guarded);
+                let dot_color = ensure_contrast_hsla(&hex, card_bg_rgb, 3.0, is_dark);
                 let title_lower = t.title.to_lowercase();
                 let proj_name_lower = proj_name.to_lowercase();
                 let pinned = is_task_pinned(&t.priority);
@@ -818,7 +1097,7 @@ impl FocusModel {
             is_deleted: false,
         };
         self.selected_task_id = Some(new_task.id.clone());
-        self.cached_tasks.insert(0, new_task);
+        Arc::make_mut(&mut self.cached_tasks).insert(0, new_task);
         self.persist_tasks_async();
         self.show_toast("Task added.", ToastKind::Success, None);
         cx.notify();
@@ -844,14 +1123,89 @@ impl FocusModel {
         let projects = self.cached_projects.clone();
         let storage = self.storage.clone();
         let sync = self.sync_server_state.clone();
+        let cloud = self.cloud_sync.clone();
         self.data_revision = self.data_revision.wrapping_add(1);
         self.rt_handle.spawn(async move {
-            let mut st = storage.write().await;
-            st.save_projects(projects);
-            drop(st);
+            let (path, bytes, disk_lock) = {
+                let mut st = storage.write().await;
+                st.stage_projects(projects)
+            };
+            DesktopStorage::flush_writes_async(vec![(path, bytes)], disk_lock).await;
             sync.broadcast_change();
+            cloud.trigger_sync();
         });
         self.show_toast("Project added.", ToastKind::Success, None);
+        cx.notify();
+    }
+
+    pub fn execute_delete_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        let now = now_ms();
+        let mut deleted_any = false;
+        for p in &mut self.cached_projects {
+            if p.id == project_id && !p.is_deleted {
+                p.is_deleted = true;
+                p.updated_at = now;
+                deleted_any = true;
+            }
+        }
+        if !deleted_any {
+            return;
+        }
+
+        let mut tasks_changed = false;
+        for t in Arc::make_mut(&mut self.cached_tasks).iter_mut() {
+            if t.project_id.as_deref() == Some(project_id) {
+                t.project_id = None;
+                t.updated_at = now;
+                tasks_changed = true;
+            }
+        }
+
+        let updated_active_task = self.timer_state.active_task.as_mut().and_then(|active| {
+            if active.project_id.as_deref() == Some(project_id) {
+                active.project_id = None;
+                active.updated_at = now;
+                Some(active.clone())
+            } else {
+                None
+            }
+        });
+
+        if matches!(self.task_view_filter, TaskViewFilter::Project(_)) {
+            self.task_view_filter = TaskViewFilter::Today;
+        }
+
+        self.data_revision = self.data_revision.wrapping_add(1);
+        let projects = self.cached_projects.clone();
+        let tasks_opt = if tasks_changed {
+            Some((*self.cached_tasks).clone())
+        } else {
+            None
+        };
+        let storage = self.storage.clone();
+        let sync = self.sync_server_state.clone();
+        let cloud = self.cloud_sync.clone();
+        let engine = self.timer_engine.clone();
+        self.rt_handle.spawn(async move {
+            let (writes, disk_lock) = {
+                let mut st = storage.write().await;
+                let mut batch = Vec::with_capacity(2);
+                let (p_path, p_bytes, lock) = st.stage_projects(projects);
+                batch.push((p_path, p_bytes));
+                if let Some(tasks) = tasks_opt {
+                    let (t_path, t_bytes, _) = st.stage_tasks(tasks);
+                    batch.push((t_path, t_bytes));
+                }
+                (batch, lock)
+            };
+            DesktopStorage::flush_writes_async(writes, disk_lock).await;
+            if let Some(active) = updated_active_task {
+                engine.sync_active_task_metadata(active).await;
+            }
+            sync.broadcast_change();
+            cloud.trigger_sync();
+        });
+        self.show_toast("Category deleted.", ToastKind::Success, None);
         cx.notify();
     }
 
@@ -861,7 +1215,10 @@ impl FocusModel {
         completed: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Some(t) = self.cached_tasks.iter_mut().find(|t| t.id == task_id) {
+        if let Some(t) = Arc::make_mut(&mut self.cached_tasks)
+            .iter_mut()
+            .find(|t| t.id == task_id)
+        {
             t.completed = completed;
             t.updated_at = now_ms();
         }
@@ -881,7 +1238,10 @@ impl FocusModel {
         F: FnOnce(&mut TaskItem),
     {
         let mut updated_clone = None;
-        if let Some(t) = self.cached_tasks.iter_mut().find(|t| t.id == task_id) {
+        if let Some(t) = Arc::make_mut(&mut self.cached_tasks)
+            .iter_mut()
+            .find(|t| t.id == task_id)
+        {
             mutate(t);
             t.updated_at = now_ms();
             updated_clone = Some(t.clone());
@@ -992,7 +1352,10 @@ impl FocusModel {
     }
 
     pub fn execute_delete_task(&mut self, task_id: &str, cx: &mut Context<Self>) {
-        if let Some(t) = self.cached_tasks.iter_mut().find(|t| t.id == task_id) {
+        if let Some(t) = Arc::make_mut(&mut self.cached_tasks)
+            .iter_mut()
+            .find(|t| t.id == task_id)
+        {
             t.is_deleted = true;
             t.updated_at = now_ms();
         }
@@ -1010,14 +1373,18 @@ impl FocusModel {
 
     pub fn persist_tasks_async(&mut self) {
         self.data_revision = self.data_revision.wrapping_add(1);
-        let tasks = self.cached_tasks.clone();
+        let tasks = (*self.cached_tasks).clone();
         let storage = self.storage.clone();
         let sync = self.sync_server_state.clone();
+        let cloud = self.cloud_sync.clone();
         self.rt_handle.spawn(async move {
-            let mut st = storage.write().await;
-            st.save_tasks(tasks);
-            drop(st);
+            let (path, bytes, disk_lock) = {
+                let mut st = storage.write().await;
+                st.stage_tasks(tasks)
+            };
+            DesktopStorage::flush_writes_async(vec![(path, bytes)], disk_lock).await;
             sync.broadcast_change();
+            cloud.trigger_sync();
         });
     }
 
@@ -1036,15 +1403,19 @@ impl FocusModel {
         let storage = self.storage.clone();
         let engine = self.timer_engine.clone();
         let sync = self.sync_server_state.clone();
+        let cloud = self.cloud_sync.clone();
         self.rt_handle.spawn(async move {
-            let mut st = storage.write().await;
-            st.update_settings(|s| mutate(s));
-            drop(st);
+            let (path, bytes, disk_lock) = {
+                let mut st = storage.write().await;
+                st.stage_settings_update(|s| mutate(s))
+            };
             if refresh_timer {
                 engine.refresh_duration_if_paused().await;
             }
+            DesktopStorage::flush_writes_async(vec![(path, bytes)], disk_lock).await;
             if broadcast_sync {
                 sync.broadcast_change();
+                cloud.trigger_sync();
             }
         });
         cx.notify();
@@ -1059,17 +1430,23 @@ impl FocusModel {
     }
 
     pub fn unpair_device(&mut self, cx: &mut Context<Self>) {
-        self.cached_sync_state = SyncStateItem::default();
+        self.cached_sync_state.paired_device_name = None;
+        self.cached_sync_state.paired_device_id = None;
+        self.cached_sync_state.paired_client_ip = None;
+        self.cached_sync_state.last_sync_time = None;
         self.last_known_paired_id = None;
         self.sync_review_choices.clear();
         self.sync_server_state.clear_pending_review();
         self.data_revision = self.data_revision.wrapping_add(1);
         let storage = self.storage.clone();
         self.rt_handle.spawn(async move {
-            let mut st = storage.write().await;
-            st.clear_sync_state();
+            let (writes, disk_lock) = {
+                let mut st = storage.write().await;
+                st.stage_clear_sync_state()
+            };
+            DesktopStorage::flush_writes_async(writes, disk_lock).await;
         });
-        self.show_toast("Device unpaired.", ToastKind::Info, None);
+        self.show_toast("LAN device unpaired.", ToastKind::Info, None);
         cx.notify();
     }
 
@@ -1109,12 +1486,14 @@ impl FocusModel {
         }
         let review_id = snap.review_id;
         let sync = self.sync_server_state.clone();
+        let cloud = self.cloud_sync.clone();
         self.sync_review_choices.clear();
         self.active_modal = None;
         self.rt_handle.spawn(async move {
             let _ = sync
                 .commit_sync_review(Some(&review_id), choices, true)
                 .await;
+            cloud.trigger_sync();
         });
         self.show_toast("Sync review applied.", ToastKind::Success, None);
         cx.notify();
@@ -1125,7 +1504,7 @@ impl FocusModel {
             TimerMode::Work => self
                 .timer_state
                 .active_work_total_secs
-                .unwrap_or(1500)
+                .unwrap_or_else(|| (self.cached_settings.work_duration.max(1) as u32) * 60)
                 .max(60),
             TimerMode::ShortBreak => (self.cached_settings.short_break_duration.max(1) as u32) * 60,
             TimerMode::LongBreak => (self.cached_settings.long_break_duration.max(1) as u32) * 60,
@@ -1138,6 +1517,174 @@ impl FocusModel {
         }
         self.is_mini_mode = mini;
         self.mini_drag_anchor = None;
+        cx.notify();
+    }
+
+    pub fn prompt_export_backup(&mut self, cx: &mut Context<Self>) {
+        let home_dir = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        let default_name = format!(
+            "focus-backup-{}.json",
+            chrono::Local::now().format("%Y-%m-%d")
+        );
+        let rx = cx.prompt_for_new_path(&home_dir, Some(&default_name));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = rx.await {
+                let _ = this.update(cx, |m, cx| {
+                    m.export_backup_to_path(path, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn prompt_import_backup(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = this.update(cx, |m, cx| {
+                        m.import_backup_from_path(path, cx);
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn export_backup_to_path(&self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let storage = self.storage.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.rt_handle.spawn(async move {
+            let res = {
+                let st = storage.read().await;
+                crate::data::backup::export_backup_json(&st)
+            };
+            let write_res = match res {
+                Ok(json_str) => tokio::fs::write(&path, json_str)
+                    .await
+                    .map_err(|e| format!("Failed to write backup: {}", e)),
+                Err(e) => Err(e),
+            };
+            let _ = tx.send(write_res);
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.await {
+                let _ = this.update(cx, |m, cx| {
+                    match res {
+                        Ok(()) => m.show_toast("Backup exported.", ToastKind::Success, None),
+                        Err(err) => m.show_toast(err, ToastKind::Warning, None),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn import_backup_from_path(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let current_settings = self.cached_settings.clone();
+        let storage = self.storage.clone();
+        let sync = self.sync_server_state.clone();
+        let cloud = self.cloud_sync.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.rt_handle.spawn(async move {
+            let res: Result<crate::data::backup::ImportedBackup, String> = async {
+                let raw = tokio::fs::read_to_string(&path)
+                    .await
+                    .map_err(|e| format!("Failed to read backup: {}", e))?;
+                let imported = crate::data::backup::import_backup_json(&raw, &current_settings)?;
+                let (writes, disk_lock) = {
+                    let mut st = storage.write().await;
+                    if st.sync_state.cloud_sync_enabled {
+                        st.sync_state.cloud_dirty = true;
+                        st.sync_state.cloud_pending_replace = true;
+                    }
+                    let sync_state = st.sync_state.clone();
+                    st.stage_resolved_sync(
+                        imported.tasks.clone(),
+                        imported.projects.clone(),
+                        imported.sessions.clone(),
+                        imported.settings.clone(),
+                        crate::data::models::SyncBaseline::default(),
+                        sync_state,
+                    )
+                };
+                DesktopStorage::flush_writes_async(writes, disk_lock).await;
+                sync.broadcast_change();
+                cloud.trigger_sync();
+                Ok(imported)
+            }
+            .await;
+            let _ = tx.send(res);
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.await {
+                let _ = this.update(cx, |m, cx| {
+                    match res {
+                        Ok(imported) => {
+                            m.cached_tasks = Arc::new(imported.tasks);
+                            m.cached_projects = imported.projects;
+                            m.cached_sessions = imported.sessions;
+                            m.cached_settings = imported.settings;
+                            m.selected_task_id = None;
+                            m.task_view_filter = TaskViewFilter::Today;
+                            m.data_revision = m.data_revision.wrapping_add(1);
+                            m.show_toast("Backup restored.", ToastKind::Success, None);
+                        }
+                        Err(err) => {
+                            m.show_toast(err, ToastKind::Warning, None);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn execute_reset_all_data(&mut self, cx: &mut Context<Self>) {
+        self.cached_tasks = Arc::new(Vec::new());
+        self.cached_projects = Vec::new();
+        self.cached_sessions = Vec::new();
+        self.selected_task_id = None;
+        self.task_view_filter = TaskViewFilter::Today;
+        self.data_revision = self.data_revision.wrapping_add(1);
+
+        let settings = self.cached_settings.clone();
+        let storage = self.storage.clone();
+        let sync = self.sync_server_state.clone();
+        let cloud = self.cloud_sync.clone();
+        let engine = self.timer_engine.clone();
+        self.rt_handle.spawn(async move {
+            let (writes, disk_lock) = {
+                let mut st = storage.write().await;
+                if st.sync_state.cloud_sync_enabled {
+                    st.sync_state.cloud_dirty = true;
+                    st.sync_state.cloud_pending_replace = true;
+                }
+                let sync_state = st.sync_state.clone();
+                st.stage_resolved_sync(
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    settings,
+                    crate::data::models::SyncBaseline::default(),
+                    sync_state,
+                )
+            };
+            DesktopStorage::flush_writes_async(writes, disk_lock).await;
+            engine.set_active_task(None).await;
+            sync.broadcast_change();
+            cloud.trigger_sync();
+        });
+        self.show_toast("Local data cleared.", ToastKind::Success, None);
         cx.notify();
     }
 }

@@ -189,74 +189,85 @@ fun TaskItemRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+
+                if (!task.reminderTime.isNullOrBlank()) {
+                    Text(
+                        text = "Reminder · ${task.reminderTime}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MossSecondary
+                    )
+                }
             }
 
-            // Right: Oversized Tabular Session Readout + Play/Pause Trigger
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.Center
+            // Right: Oversized Tabular Session Readout + Play/Pause Trigger (Focus tasks only)
+            if (task.estimatedPomos > 0) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "${task.completedPomos}/${task.estimatedPomos.coerceAtLeast(1)}",
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Normal,
-                        letterSpacing = (-1).sp,
-                        color = primaryTextColor
-                    )
-                    if (task.durationMinutes != null && task.durationMinutes > 0) {
-                        Text(
-                            text = "${task.durationMinutes}m",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MossSecondary,
-                            modifier = Modifier.offset(y = (-3).dp)
-                        )
-                    }
-                }
-
-                if (!isDone) {
-                    val playIconTint = if (isCurrentFocus) TextOnDark else InkDark
-                    val playButtonModifier = if (isCurrentFocus) {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(primaryTextColor.copy(alpha = 0.08f))
-                    } else {
-                        Modifier.inset(CircleShape, SurfaceSubtle, depth = 3.dp)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .then(playButtonModifier)
-                            .clickable { onStartPomodoro() },
-                        contentAlignment = Alignment.Center
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        Canvas(modifier = Modifier.size(12.dp)) {
-                            val sx = size.width / 24f
-                            val sy = size.height / 24f
-                            val iconTint = playIconTint
-                            if (isPlaying) {
-                                drawRect(
-                                    color = iconTint,
-                                    topLeft = Offset(6f * sx, 4f * sy),
-                                    size = Size(4f * sx, 16f * sy)
-                                )
-                                drawRect(
-                                    color = iconTint,
-                                    topLeft = Offset(14f * sx, 4f * sy),
-                                    size = Size(4f * sx, 16f * sy)
-                                )
-                            } else {
-                                val playPath = Path().apply {
-                                    moveTo(7f * sx, 4f * sy)
-                                    lineTo(20f * sx, 12f * sy)
-                                    lineTo(7f * sx, 20f * sy)
-                                    close()
+                        Text(
+                            text = "${task.completedPomos}/${task.estimatedPomos}",
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Normal,
+                            letterSpacing = (-1).sp,
+                            color = primaryTextColor
+                        )
+                        if (task.durationMinutes != null && task.durationMinutes > 0) {
+                            Text(
+                                text = "${task.durationMinutes}m",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MossSecondary,
+                                modifier = Modifier.offset(y = (-3).dp)
+                            )
+                        }
+                    }
+
+                    if (!isDone) {
+                        val playIconTint = if (isCurrentFocus) TextOnDark else InkDark
+                        val playButtonModifier = if (isCurrentFocus) {
+                            Modifier
+                                .clip(CircleShape)
+                                .background(primaryTextColor.copy(alpha = 0.08f))
+                        } else {
+                            Modifier.inset(CircleShape, SurfaceSubtle, depth = 3.dp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .then(playButtonModifier)
+                                .clickable { onStartPomodoro() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.size(12.dp)) {
+                                val sx = size.width / 24f
+                                val sy = size.height / 24f
+                                val iconTint = playIconTint
+                                if (isPlaying) {
+                                    drawRect(
+                                        color = iconTint,
+                                        topLeft = Offset(6f * sx, 4f * sy),
+                                        size = Size(4f * sx, 16f * sy)
+                                    )
+                                    drawRect(
+                                        color = iconTint,
+                                        topLeft = Offset(14f * sx, 4f * sy),
+                                        size = Size(4f * sx, 16f * sy)
+                                    )
+                                } else {
+                                    val playPath = Path().apply {
+                                        moveTo(7f * sx, 4f * sy)
+                                        lineTo(20f * sx, 12f * sy)
+                                        lineTo(7f * sx, 20f * sy)
+                                        close()
+                                    }
+                                    drawPath(path = playPath, color = iconTint)
                                 }
-                                drawPath(path = playPath, color = iconTint)
                             }
                         }
                     }

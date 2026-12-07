@@ -16,31 +16,31 @@ pub struct ThemeColors {
 }
 
 pub const LIGHT_THEME: ThemeColors = ThemeColors {
-    bg: "#EAE6DF",
-    surface: "#F5F2EC",
-    surface_elevated: "#FAF8F4",
-    ink_primary: "#171513",
-    ink_secondary: "#5E584F",
-    ink_tertiary: "#857E73",
-    border: "#DDD7CD",
-    apple_green: "#2D6A4F",
-    apple_blue: "#2B5B84",
-    apple_orange: "#C86D1E",
-    apple_gray: "#8C867B",
+    bg: "#F4F4F4",
+    surface: "#FFFFFF",
+    surface_elevated: "#EBEBEB",
+    ink_primary: "#111111",
+    ink_secondary: "#6B6B6B",
+    ink_tertiary: "#8A8A8A",
+    border: "#E4E4E4",
+    apple_green: "#059669",
+    apple_blue: "#2563EB",
+    apple_orange: "#EA580C",
+    apple_gray: "#8A8A8A",
 };
 
 pub const DARK_THEME: ThemeColors = ThemeColors {
-    bg: "#141311",
-    surface: "#1C1A18",
-    surface_elevated: "#262421",
-    ink_primary: "#EFECE6",
-    ink_secondary: "#A6A096",
-    ink_tertiary: "#7E786E",
-    border: "#2C2925",
-    apple_green: "#4CA976",
-    apple_blue: "#5890C4",
-    apple_orange: "#E89242",
-    apple_gray: "#6E6960",
+    bg: "#0A0A0A",
+    surface: "#141414",
+    surface_elevated: "#1C1C1C",
+    ink_primary: "#F5F5F5",
+    ink_secondary: "#9A9A9A",
+    ink_tertiary: "#737373",
+    border: "#262626",
+    apple_green: "#10B981",
+    apple_blue: "#3B82F6",
+    apple_orange: "#F97316",
+    apple_gray: "#6B6B6B",
 };
 
 #[inline]
@@ -73,7 +73,7 @@ pub fn parse_hex_color(hex: &str) -> Hsla {
             return rgba_u8(r, g, b, 255);
         }
     }
-    rgba_u8(23, 21, 19, 255)
+    rgba_u8(17, 17, 17, 255)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -111,60 +111,60 @@ impl FocusPalette {
         if is_dark {
             Self {
                 is_dark: true,
-                bg_background: rgba_u8(20, 19, 17, 255), // #141311
-                bg_card: rgba_u8(28, 26, 24, 255),       // #1C1A18
-                bg_muted: rgba_u8(38, 36, 33, 255),      // #262421
-                fg_primary: rgba_u8(239, 236, 230, 255), // #EFECE6
-                fg_secondary: rgba_u8(166, 160, 150, 255), // #A6A096
-                fg_muted: rgba_u8(126, 120, 110, 255),   // #7E786E
-                minutes_stone: rgba_u8(110, 105, 96, 255), // #6E6960
-                border: rgba_u8(44, 41, 37, 255),        // #2C2925
-                primary: rgba_u8(239, 236, 230, 255),    // #EFECE6
-                primary_hover: rgba_u8(224, 220, 212, 255), // #E0DCD4
-                primary_fg: rgba_u8(20, 19, 17, 255),    // #141311
-                emerald: rgba_u8(76, 169, 118, 255),     // #4CA976
-                orange: rgba_u8(232, 146, 66, 255),      // #E89242
-                destructive: rgba_u8(224, 106, 80, 255), // #E06A50
-                link_blue: rgba_u8(88, 144, 196, 255),   // #5890C4
-                fill_primary: rgba_u8(239, 236, 230, 38),
-                fill_secondary: rgba_u8(239, 236, 230, 24),
-                fill_tertiary: rgba_u8(239, 236, 230, 14),
-                fill_quaternary: rgba_u8(239, 236, 230, 8),
-                pill_secondary_bg: rgba_u8(28, 26, 24, 255),
-                pill_secondary_hover: rgba_u8(38, 36, 33, 255),
-                surface_active: rgba_u8(239, 236, 230, 24),
-                glass_thin: rgba_u8(28, 26, 24, 240),
-                glass_thick: rgba_u8(28, 26, 24, 252),
-                glass_rim: rgba_u8(44, 41, 37, 255),
+                bg_background: rgba_u8(10, 10, 10, 255),    // #0A0A0A
+                bg_card: rgba_u8(20, 20, 20, 255),          // #141414
+                bg_muted: rgba_u8(28, 28, 28, 255),         // #1C1C1C
+                fg_primary: rgba_u8(245, 245, 245, 255),    // #F5F5F5
+                fg_secondary: rgba_u8(154, 154, 154, 255),  // #9A9A9A
+                fg_muted: rgba_u8(115, 115, 115, 255),      // #737373
+                minutes_stone: rgba_u8(120, 120, 120, 255), // #787878
+                border: rgba_u8(38, 38, 38, 255),           // #262626
+                primary: rgba_u8(245, 245, 245, 255),       // #F5F5F5
+                primary_hover: rgba_u8(224, 224, 224, 255), // #E0E0E0
+                primary_fg: rgba_u8(10, 10, 10, 255),       // #0A0A0A
+                emerald: rgba_u8(16, 185, 129, 255),        // #10B981
+                orange: rgba_u8(249, 115, 22, 255),         // #F97316
+                destructive: rgba_u8(239, 68, 68, 255),     // #EF4444
+                link_blue: rgba_u8(59, 130, 246, 255),      // #3B82F6
+                fill_primary: rgba_u8(245, 245, 245, 38),
+                fill_secondary: rgba_u8(245, 245, 245, 24),
+                fill_tertiary: rgba_u8(245, 245, 245, 14),
+                fill_quaternary: rgba_u8(245, 245, 245, 8),
+                pill_secondary_bg: rgba_u8(20, 20, 20, 255),
+                pill_secondary_hover: rgba_u8(28, 28, 28, 255),
+                surface_active: rgba_u8(245, 245, 245, 24),
+                glass_thin: rgba_u8(20, 20, 20, 242),
+                glass_thick: rgba_u8(20, 20, 20, 252),
+                glass_rim: rgba_u8(38, 38, 38, 255),
             }
         } else {
             Self {
                 is_dark: false,
-                bg_background: rgba_u8(234, 230, 223, 255), // #EAE6DF
-                bg_card: rgba_u8(245, 242, 236, 255),       // #F5F2EC
-                bg_muted: rgba_u8(226, 221, 212, 255),      // #E2DDD4
-                fg_primary: rgba_u8(23, 21, 19, 255),       // #171513
-                fg_secondary: rgba_u8(94, 88, 79, 255),     // #5E584F
-                fg_muted: rgba_u8(133, 126, 115, 255),      // #857E73
-                minutes_stone: rgba_u8(140, 134, 123, 255), // #8C867B
-                border: rgba_u8(221, 215, 205, 255),        // #DDD7CD
-                primary: rgba_u8(23, 21, 19, 255),          // #171513
-                primary_hover: rgba_u8(46, 42, 38, 255),    // #2E2A26
+                bg_background: rgba_u8(244, 244, 244, 255), // #F4F4F4
+                bg_card: rgba_u8(255, 255, 255, 255),       // #FFFFFF (closer = brighter)
+                bg_muted: rgba_u8(235, 235, 235, 255),      // #EBEBEB
+                fg_primary: rgba_u8(17, 17, 17, 255),       // #111111
+                fg_secondary: rgba_u8(107, 107, 107, 255),  // #6B6B6B
+                fg_muted: rgba_u8(138, 138, 138, 255),      // #8A8A8A
+                minutes_stone: rgba_u8(138, 138, 138, 255), // #8A8A8A
+                border: rgba_u8(228, 228, 228, 255),        // #E4E4E4
+                primary: rgba_u8(17, 17, 17, 255),          // #111111
+                primary_hover: rgba_u8(38, 38, 38, 255),    // #262626
                 primary_fg: rgba_u8(255, 255, 255, 255),    // #FFFFFF
-                emerald: rgba_u8(45, 106, 79, 255),         // #2D6A4F
-                orange: rgba_u8(200, 109, 30, 255),         // #C86D1E
-                destructive: rgba_u8(184, 74, 50, 255),     // #B84A32
-                link_blue: rgba_u8(43, 91, 132, 255),       // #2B5B84
-                fill_primary: rgba_u8(23, 21, 19, 32),
-                fill_secondary: rgba_u8(23, 21, 19, 20),
-                fill_tertiary: rgba_u8(23, 21, 19, 12),
-                fill_quaternary: rgba_u8(23, 21, 19, 6),
-                pill_secondary_bg: rgba_u8(245, 242, 236, 255),
-                pill_secondary_hover: rgba_u8(234, 230, 223, 255),
-                surface_active: rgba_u8(23, 21, 19, 16),
-                glass_thin: rgba_u8(245, 242, 236, 240),
-                glass_thick: rgba_u8(245, 242, 236, 252),
-                glass_rim: rgba_u8(221, 215, 205, 255),
+                emerald: rgba_u8(5, 150, 105, 255),         // #059669
+                orange: rgba_u8(234, 88, 12, 255),          // #EA580C
+                destructive: rgba_u8(220, 38, 38, 255),     // #DC2626
+                link_blue: rgba_u8(37, 99, 235, 255),       // #2563EB
+                fill_primary: rgba_u8(17, 17, 17, 32),
+                fill_secondary: rgba_u8(17, 17, 17, 20),
+                fill_tertiary: rgba_u8(17, 17, 17, 12),
+                fill_quaternary: rgba_u8(17, 17, 17, 6),
+                pill_secondary_bg: rgba_u8(255, 255, 255, 255),
+                pill_secondary_hover: rgba_u8(235, 235, 235, 255),
+                surface_active: rgba_u8(17, 17, 17, 16),
+                glass_thin: rgba_u8(255, 255, 255, 242),
+                glass_thick: rgba_u8(255, 255, 255, 252),
+                glass_rim: rgba_u8(228, 228, 228, 255),
             }
         }
     }

@@ -1,0 +1,78 @@
+{
+  "name": "focus-desktop-electron",
+  "private": true,
+  "version": "1.1.0",
+  "description": "Minimalist Pomodoro & Task Studio",
+  "homepage": "https://github.com/MuhamadYazri/Focus",
+  "desktopName": "focus.desktop",
+  "author": {
+    "name": "Muhamad Yazri",
+    "email": "yazri@focus.local"
+  },
+  "main": "dist-electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist-electron --out-extension:.js=.cjs",
+    "dev:vite": "vite",
+    "dev": "npm run build:electron && concurrently -k \"npm:dev:vite\" \"wait-on http://localhost:1420 && VITE_DEV_SERVER_URL=http://localhost:1420 electron --no-sandbox .\"",
+    "build": "tsc -b && vite build && npm run build:electron",
+    "start": "npm run build && electron --no-sandbox .",
+    "dist:linux": "npm run build && electron-builder --linux",
+    "preview": "vite preview"
+  },
+  "build": {
+    "appId": "com.yazri.focus",
+    "productName": "Focus",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "assets/icon.png",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility",
+      "icon": "assets/icon.png",
+      "desktop": {
+        "entry": {
+          "Name": "Focus",
+          "Comment": "Minimalist Pomodoro & Task Studio",
+          "Categories": "Utility;Office;"
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.0.0",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.511.0",
+    "motion": "^12.15.0",
+    "qrcode": "^1.5.4",
+    "recharts": "^2.15.3",
+    "tailwind-merge": "^3.3.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/node": "^22.15.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.4",
+    "@vitejs/plugin-react": "^4.5.0",
+    "concurrently": "^9.1.2",
+    "electron": "^35.2.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tailwindcss": "^4.1.7",
+    "typescript": "~5.8.3",
+    "vite": "^6.3.5",
+    "wait-on": "^8.0.3"
+  }
+}

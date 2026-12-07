@@ -83,7 +83,7 @@ pub fn liquid_glass_card(palette: FocusPalette, radius: f32) -> Div {
         base
     } else {
         base.shadow(vec![BoxShadow {
-            color: rgba_u8(23, 21, 19, 14),
+            color: rgba_u8(0, 0, 0, 14),
             offset: point(px(0.), px(4.)),
             blur_radius: px(14.),
             spread_radius: px(0.),
@@ -131,8 +131,22 @@ pub struct SpicyLigerButton {
     variant: ButtonVariant,
     size: ButtonSize,
     palette: FocusPalette,
+    embedded: bool,
+    custom_radius: Option<f32>,
     style: gpui::StyleRefinement,
     on_click: ButtonClickHandler,
+}
+
+impl SpicyLigerButton {
+    pub fn embedded(mut self) -> Self {
+        self.embedded = true;
+        self
+    }
+
+    pub fn with_radius(mut self, radius: f32) -> Self {
+        self.custom_radius = Some(radius);
+        self
+    }
 }
 
 impl gpui::Styled for SpicyLigerButton {
@@ -170,18 +184,18 @@ pub fn neumorphic_button_shadows(
 ) -> Vec<BoxShadow> {
     let lip_color = if is_dark_surface {
         if palette.is_dark && matches!(variant, ButtonVariant::Primary) {
-            rgba_u8(184, 176, 163, 255) // #B8B0A3
+            rgba_u8(181, 181, 181, 255) // #B5B5B5
         } else if matches!(variant, ButtonVariant::DangerFilled) {
             rgba_u8(122, 36, 23, 255) // #7A2417
         } else if palette.is_dark {
-            rgba_u8(16, 15, 13, 255) // #100F0D
+            rgba_u8(12, 12, 12, 255) // #0C0C0C
         } else {
-            rgba_u8(15, 13, 12, 255) // #0F0D0C crisp pitch-black bottom lip
+            rgba_u8(10, 10, 10, 255) // #0A0A0A crisp pitch-black bottom lip
         }
     } else if palette.is_dark {
-        rgba_u8(16, 15, 13, 255) // #100F0D
+        rgba_u8(12, 12, 12, 255) // #0C0C0C
     } else {
-        rgba_u8(207, 200, 188, 255) // #CFC8BC
+        rgba_u8(207, 207, 207, 255) // #CFCFCF
     };
     button_shadows_with_lip(size, variant, palette, inset, lip_color)
 }
@@ -302,7 +316,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let icon_opt = glyph_to_lucide(self.label.as_ref());
         let is_single_char = icon_opt.is_some() || self.label.chars().count() <= 1;
-        let (h, px_pad, font_sz, icon_sz, radius) = match self.size {
+        let (h, px_pad, font_sz, icon_sz, default_radius) = match self.size {
             ButtonSize::Sm => (
                 28.0_f32,
                 if is_single_char { 0.0 } else { 12.0 },
@@ -325,16 +339,17 @@ impl gpui::RenderOnce for SpicyLigerButton {
                 8.0_f32,
             ),
         };
+        let radius = self.custom_radius.unwrap_or(default_radius);
 
-        let hover_state_id = gpui::ElementId::NamedChild(
-            std::sync::Arc::new(self.id.clone()),
-            SharedString::from("spicy-hover"),
-        );
+        let arc_id = std::sync::Arc::new(self.id.clone());
+        let hover_state_id =
+            ElementId::NamedChild(arc_id.clone(), SharedString::new_static("spicy-hover"));
         let hovered_entity = window.use_keyed_state(hover_state_id, cx, |_, _| false);
         let is_hovered = *hovered_entity.read(cx);
 
         let wave_target = if is_hovered { 1.0_f32 } else { 0.0_f32 };
-        let wave_spring_id = SharedString::from(format!("{:?}-spicy-wave", self.id));
+        let wave_spring_id =
+            ElementId::NamedChild(arc_id.clone(), SharedString::new_static("spicy-wave"));
         let wave_t = spring(
             wave_spring_id,
             wave_target,
@@ -351,7 +366,7 @@ impl gpui::RenderOnce for SpicyLigerButton {
             ButtonVariant::Primary | ButtonVariant::Secondary
         );
         let sel_target = if is_primary { 1.0_f32 } else { 0.0_f32 };
-        let sel_spring_id = SharedString::from(format!("{:?}-spicy-sel", self.id));
+        let sel_spring_id = ElementId::NamedChild(arc_id, SharedString::new_static("spicy-sel"));
         let sel_t = spring(
             sel_spring_id,
             sel_target,
@@ -371,12 +386,12 @@ impl gpui::RenderOnce for SpicyLigerButton {
         let pri_face = if palette.is_dark {
             palette.primary
         } else {
-            rgba_u8(46, 42, 38, 255) // #2E2A26 warm charcoal face
+            rgba_u8(36, 36, 36, 255) // #242424 monochrome charcoal face
         };
         let pri_border = if palette.is_dark {
             palette.primary
         } else {
-            rgba_u8(64, 58, 53, 255) // #403A35 lighter keycap rim
+            rgba_u8(56, 56, 56, 255) // #383838 monochrome keycap rim
         };
 
         let (base_bg, base_fg, base_border, wave_col, hover_fg, hover_border) = if is_primary_or_sec
@@ -384,12 +399,12 @@ impl gpui::RenderOnce for SpicyLigerButton {
             let pri_wave = if palette.is_dark {
                 rgba_u8(214, 122, 46, 255)
             } else {
-                rgba_u8(200, 109, 30, 255) // #C86D1E warm terracotta
+                rgba_u8(200, 109, 30, 255) // #C86D1E action accent
             };
             let (sec_wave, sec_hover_fg) = if palette.is_dark {
-                (rgba_u8(62, 57, 51, 255), palette.fg_primary)
+                (rgba_u8(58, 58, 58, 255), palette.fg_primary)
             } else {
-                (rgba_u8(74, 68, 61, 255), rgba_u8(250, 248, 244, 255))
+                (rgba_u8(68, 68, 68, 255), rgba_u8(250, 250, 250, 255))
             };
             let locking_from_hover =
                 is_primary && !is_hovered && norm_t > 0.01 && sel_norm_t < 0.999;
@@ -462,22 +477,39 @@ impl gpui::RenderOnce for SpicyLigerButton {
                 ButtonVariant::Primary | ButtonVariant::DangerFilled
             );
         let is_dark_active = is_dark_rest || norm_t > 0.25;
-        let (rest_shadows, active_shadows) = if !palette.is_dark && is_primary_or_sec {
+        let (rest_shadows, active_shadows) = if self.embedded {
+            (
+                vec![BoxShadow {
+                    color: rgba_u8(0, 0, 0, if palette.is_dark { 80 } else { 26 }),
+                    offset: point(px(0.), px(1.)),
+                    blur_radius: px(2.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }],
+                vec![BoxShadow {
+                    color: rgba_u8(0, 0, 0, if palette.is_dark { 60 } else { 16 }),
+                    offset: point(px(0.), px(0.5)),
+                    blur_radius: px(1.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }],
+            )
+        } else if !palette.is_dark && is_primary_or_sec {
             let unhov_lip = mix_rgb(
-                rgba_u8(207, 200, 188, 255), // #CFC8BC Secondary lip
-                rgba_u8(15, 13, 12, 255),    // #0F0D0C Primary pitch-black lip
+                rgba_u8(207, 207, 207, 255), // #CFCFCF Secondary lip
+                rgba_u8(12, 12, 12, 255),    // #0C0C0C Primary pitch-black lip
                 sel_norm_t,
             );
             let hov_target_lip = if is_hovered && sel_t > 0.85 {
-                rgba_u8(142, 72, 14, 255) // #8E480E burnt-sienna lip under terracotta hover
+                rgba_u8(142, 72, 14, 255) // #8E480E burnt-sienna lip under action hover
             } else {
-                rgba_u8(15, 13, 12, 255) // #0F0D0C dark lip under Secondary hover
+                rgba_u8(12, 12, 12, 255) // #0C0C0C dark lip under Secondary hover
             };
             let lip = mix_rgb(unhov_lip, hov_target_lip, norm_t);
             let active_lip = if is_dark_active {
                 lip
             } else {
-                rgba_u8(207, 200, 188, 255)
+                rgba_u8(207, 207, 207, 255)
             };
             (
                 button_shadows_with_lip(self.size, self.variant, palette, false, lip),
@@ -503,7 +535,11 @@ impl gpui::RenderOnce for SpicyLigerButton {
         let hovered_for_cb = hovered_entity.clone();
         let hovered_for_click = hovered_entity;
 
-        let press_dy = (tactile_3d_lip_height(self.size) - 1.0).max(0.0);
+        let press_dy = if self.embedded {
+            0.5_f32
+        } else {
+            (tactile_3d_lip_height(self.size) - 1.0).max(0.0)
+        };
         let mut btn = Button::new(self.id)
             .relative()
             .overflow_hidden()
@@ -634,6 +670,8 @@ pub fn pill_button(
         variant,
         size,
         palette,
+        embedded: false,
+        custom_radius: None,
         style: gpui::StyleRefinement::default(),
         on_click: std::rc::Rc::new(on_click),
     }
@@ -677,18 +715,10 @@ pub fn disabled_pill_button(
         .when(is_single_char, |b| b.min_w(px(h)).w(px(h)))
         .px(px(px_pad))
         .rounded(px(radius))
-        .bg(palette.bg_card)
+        .bg(with_alpha(palette.bg_card, 0.65))
         .border_1()
-        .border_color(palette.border)
-        .shadow(neumorphic_button_shadows(
-            size,
-            ButtonVariant::Secondary,
-            palette,
-            false,
-            palette.is_dark,
-        ))
-        .opacity(0.38)
-        .text_color(palette.fg_muted)
+        .border_color(with_alpha(palette.border, 0.75))
+        .text_color(with_alpha(palette.fg_muted, 0.55))
         .text_size(px(font_sz))
         .font_weight(gpui::FontWeight::MEDIUM)
         .flex()
@@ -696,10 +726,25 @@ pub fn disabled_pill_button(
         .justify_center()
         .cursor_default();
     if let Some(icon) = icon_opt {
-        base.child(lucide_icon(icon, icon_sz, palette.fg_muted))
+        base.child(lucide_icon(
+            icon,
+            icon_sz,
+            with_alpha(palette.fg_muted, 0.55),
+        ))
     } else {
         base.child(label)
     }
+}
+
+fn static_slot_suffix(idx: usize) -> SharedString {
+    const SLOTS: [&str; 8] = [
+        "slot-0", "slot-1", "slot-2", "slot-3", "slot-4", "slot-5", "slot-6", "slot-7",
+    ];
+    SLOTS
+        .get(idx)
+        .copied()
+        .map(SharedString::new_static)
+        .unwrap_or_else(|| SharedString::from(format!("slot-{}", idx)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -714,23 +759,100 @@ pub fn segmented_pills(
     cx: &mut App,
     on_select: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
-    const PILL_GAP: f32 = 4.0;
+    const TRACK_PAD: f32 = 3.0;
+    const PILL_GAP: f32 = 2.0;
+    const R_OUTER: f32 = 10.0;
+    const R_INNER: f32 = 7.0; // Concentric: R_OUTER (10) - TRACK_PAD (3) = 7
+
     let base_id: SharedString = id.into();
-    let n = labels.len();
-    let target_idx = selected_idx as f32;
-    let spring_idx = spring(
-        SharedString::from(format!("{}-spring-idx", base_id)),
-        target_idx,
-        Spring::new(Duration::from_millis(200)).with_damping(0.84),
+    let arc_base = std::sync::Arc::new(ElementId::Name(base_id.clone()));
+    let n = labels.len().max(1);
+    let clamped_sel = selected_idx.min(n - 1);
+    let pad_key = item_width.round() as u32;
+
+    let widths_state_id =
+        ElementId::NamedChild(arc_base.clone(), SharedString::new_static("seg-widths"));
+    let widths_ent = window.use_keyed_state(widths_state_id, cx, |_, _| (0u32, Vec::<f32>::new()));
+    let widths: Vec<f32> = {
+        let cached = widths_ent.read(cx);
+        if cached.0 == pad_key && cached.1.len() == labels.len() {
+            cached.1.clone()
+        } else {
+            let h_pad = if item_width < 60.0 {
+                12.0_f32
+            } else {
+                15.0_f32
+            };
+            let mut font = window.text_style().font();
+            font.family = SharedString::new_static("Inter");
+            font.weight = gpui::FontWeight::MEDIUM;
+            let mut raw: Vec<f32> = Vec::with_capacity(labels.len());
+            let mut min_w = f32::MAX;
+            let mut max_w = 0.0_f32;
+            for &lbl in labels {
+                let run = gpui::TextRun {
+                    len: lbl.len(),
+                    font: font.clone(),
+                    color: palette.fg_primary,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let text_w: f32 = window
+                    .text_system()
+                    .shape_line(SharedString::new_static(lbl), px(12.5), &[run], None)
+                    .width
+                    .into();
+                let w = ((text_w + h_pad * 2.0) * 0.5).ceil() * 2.0;
+                let w_clamped = w.max(48.0);
+                min_w = min_w.min(w_clamped);
+                max_w = max_w.max(w_clamped);
+                raw.push(w_clamped);
+            }
+            // Equal-width segments when words have near-identical lengths (e.g. Focus/Short/Long);
+            // optical content-padded widths when words vary widely (e.g. Daily/Weekly/Monthly/All).
+            let computed = if (max_w - min_w) <= 10.0 {
+                let uniform = max_w.max(item_width);
+                vec![uniform; labels.len()]
+            } else {
+                raw
+            };
+            widths_ent.update(cx, |st, _| *st = (pad_key, computed.clone()));
+            computed
+        }
+    };
+
+    let mut x_offsets: Vec<f32> = Vec::with_capacity(n);
+    let mut acc_x = TRACK_PAD;
+    for (i, &w) in widths.iter().enumerate() {
+        x_offsets.push(acc_x);
+        acc_x += w;
+        if i + 1 < n {
+            acc_x += PILL_GAP;
+        }
+    }
+    let total_w = acc_x + TRACK_PAD;
+    let thumb_h = (height - TRACK_PAD * 2.0).max(18.0);
+
+    let target_x = x_offsets.get(clamped_sel).copied().unwrap_or(TRACK_PAD);
+    let target_w = widths.get(clamped_sel).copied().unwrap_or(item_width);
+    let anim_x = spring(
+        ElementId::NamedChild(arc_base.clone(), SharedString::new_static("spring-x")),
+        target_x,
+        Spring::new(Duration::from_millis(200)).with_damping(0.88),
         window,
         cx,
     );
-    if (spring_idx - target_idx).abs() > 0.005 {
+    let anim_w = spring(
+        ElementId::NamedChild(arc_base.clone(), SharedString::new_static("spring-w")),
+        target_w,
+        Spring::new(Duration::from_millis(200)).with_damping(0.88),
+        window,
+        cx,
+    );
+    if (anim_x - target_x).abs() > 0.05 || (anim_w - target_w).abs() > 0.05 {
         window.request_animation_frame();
     }
-    // 1px left border + 2px left pad + items + gaps + 2px right pad + 1px right border
-    let total_w = 6.0 + (n as f32) * item_width + ((n.saturating_sub(1)) as f32) * PILL_GAP;
-    let thumb_h = (height - 6.0).max(16.0);
 
     let mut row = h_flex()
         .relative()
@@ -739,36 +861,48 @@ pub fn segmented_pills(
         .items_center();
 
     for (idx, &lbl) in labels.iter().enumerate() {
-        let is_sel = idx == selected_idx;
+        let is_sel = idx == clamped_sel;
+        let item_x = x_offsets[idx];
+        let item_w = widths[idx];
         let cb = on_select.clone();
-        let btn_id = SharedString::from(format!("{}-item-{}", base_id, idx));
-        let hov_state_id = SharedString::from(format!("{}-item-hov-{}", base_id, idx));
+        let btn_id = ElementId::NamedChild(arc_base.clone(), static_slot_suffix(idx));
+        let arc_item = std::sync::Arc::new(btn_id.clone());
+        let hov_state_id = ElementId::NamedChild(arc_item.clone(), SharedString::new_static("hov"));
         let hov_ent = window.use_keyed_state(hov_state_id, cx, |_, _| false);
         let is_hov = *hov_ent.read(cx);
+        let hov_target = if is_hov && !is_sel { 1.0_f32 } else { 0.0_f32 };
         let hov_t = spring(
-            SharedString::from(format!("{}-item-hov-sp-{}", base_id, idx)),
-            if is_hov && !is_sel { 1.0_f32 } else { 0.0_f32 },
-            Spring::new(Duration::from_millis(180)).with_damping(0.86),
+            ElementId::NamedChild(arc_item, SharedString::new_static("hov-sp")),
+            hov_target,
+            Spring::new(Duration::from_millis(170)).with_damping(0.88),
             window,
             cx,
         )
         .clamp(0.0, 1.0);
-        if (hov_t - if is_hov && !is_sel { 1.0_f32 } else { 0.0_f32 }).abs() > 0.005 {
+        if (hov_t - hov_target).abs() > 0.005 {
             window.request_animation_frame();
         }
-        let sel_prox = (1.0 - (spring_idx - idx as f32).abs()).clamp(0.0, 1.0);
-        let base_txt_col = mix_rgb(palette.fg_secondary, palette.fg_primary, hov_t * 0.85);
+        let overlap = ((anim_x + anim_w).min(item_x + item_w) - anim_x.max(item_x)).max(0.0);
+        let sel_prox = (overlap / item_w.max(1.0)).clamp(0.0, 1.0);
+        let base_txt_col = mix_rgb(palette.fg_secondary, palette.fg_primary, hov_t * 0.90);
         let txt_col = mix_rgb(base_txt_col, palette.primary_fg, sel_prox);
-        let item_bg = with_alpha(palette.fill_secondary, hov_t * 0.62 * (1.0 - sel_prox));
+        let item_bg = with_alpha(
+            if palette.is_dark {
+                palette.fill_secondary
+            } else {
+                palette.bg_card
+            },
+            hov_t * 0.65 * (1.0 - sel_prox),
+        );
         let hov_for_cb = hov_ent.clone();
 
         row = row.child(
             div()
                 .id(btn_id)
-                .w(px(item_width))
+                .w(px(item_w))
                 .h(px(thumb_h))
                 .flex_shrink_0()
-                .rounded(px(6.))
+                .rounded(px(R_INNER))
                 .bg(item_bg)
                 .flex()
                 .items_center()
@@ -791,15 +925,20 @@ pub fn segmented_pills(
         );
     }
 
-    let thumb_face = if palette.is_dark {
-        rgba_u8(245, 242, 236, 255) // #F5F2EC
+    let track_bg = if palette.is_dark {
+        palette.bg_card
     } else {
-        rgba_u8(46, 42, 38, 255) // #2E2A26 warm charcoal face
+        mix_rgb(palette.bg_background, palette.bg_muted, 0.72)
     };
-    let thumb_lip = if palette.is_dark {
-        rgba_u8(184, 176, 163, 255) // #B8B0A3
+    let track_border = if palette.is_dark {
+        palette.border
     } else {
-        rgba_u8(15, 13, 12, 255) // #0F0D0C pitch-black 3D bottom lip
+        with_alpha(palette.fg_primary, 0.09)
+    };
+    let thumb_face = if palette.is_dark {
+        rgba_u8(242, 242, 242, 255) // #F2F2F2
+    } else {
+        rgba_u8(36, 36, 36, 255) // #242424 monochrome charcoal face
     };
 
     div()
@@ -807,35 +946,36 @@ pub fn segmented_pills(
         .relative()
         .w(px(total_w))
         .h(px(height))
-        .px(px(2.))
-        .pt(px(2.))
-        .pb(px(4.))
-        .rounded(px(8.))
-        .bg(palette.bg_card)
-        .border_1()
-        .border_color(palette.border)
+        .p(px(TRACK_PAD))
+        .rounded(px(R_OUTER))
+        .bg(track_bg)
         .child(
-            // Sliding GPU-animated 6px 3D keycap thumb (nested inside 8px outer track)
+            // Sliding concentric floating pill (R_inner = 7px inside R_outer = 10px with uniform 3px 4-sided inset)
             div()
                 .absolute()
-                .left(px(2.0 + spring_idx * (item_width + PILL_GAP)))
-                .top(px(2.0))
-                .w(px(item_width))
+                .left(px(anim_x))
+                .top(px(TRACK_PAD))
+                .w(px(anim_w))
                 .h(px(thumb_h))
-                .rounded(px(6.))
+                .rounded(px(R_INNER))
                 .bg(thumb_face)
-                .when(!palette.is_dark, |t| {
-                    t.border_1().border_color(rgba_u8(64, 58, 53, 255))
-                })
                 .shadow(vec![BoxShadow {
-                    color: thumb_lip,
-                    offset: point(px(0.), px(2.)),
-                    blur_radius: px(0.5),
+                    color: rgba_u8(0, 0, 0, if palette.is_dark { 96 } else { 32 }),
+                    offset: point(px(0.), px(1.)),
+                    blur_radius: px(2.5),
                     spread_radius: px(0.),
                     inset: false,
                 }]),
         )
         .child(row)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(R_OUTER))
+                .border_1()
+                .border_color(track_border),
+        )
 }
 
 pub fn apple_switch(
@@ -847,25 +987,31 @@ pub fn apple_switch(
     on_change: impl Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let base_id: SharedString = id.into();
+    let arc_base = std::sync::Arc::new(ElementId::Name(base_id.clone()));
+    let knob_target = if checked { 21.0_f32 } else { 3.0_f32 };
     let knob_x = spring(
-        SharedString::from(format!("{}-knob", base_id)),
-        if checked { 21.0_f32 } else { 3.0_f32 },
+        ElementId::NamedChild(arc_base.clone(), SharedString::new_static("knob")),
+        knob_target,
         Spring::new(Duration::from_millis(180)).with_damping(0.82),
         window,
         cx,
     );
     let check_t = ((knob_x - 3.0) / 18.0).clamp(0.0, 1.0);
-    let hov_id = SharedString::from(format!("{}-sw-hov", base_id));
+    let hov_id = ElementId::NamedChild(arc_base.clone(), SharedString::new_static("sw-hov"));
     let hov_ent = window.use_keyed_state(hov_id, cx, |_, _| false);
     let is_hov = *hov_ent.read(cx);
+    let hov_target = if is_hov { 1.0_f32 } else { 0.0_f32 };
     let hov_t = spring(
-        SharedString::from(format!("{}-sw-hov-sp", base_id)),
-        if is_hov { 1.0_f32 } else { 0.0_f32 },
+        ElementId::NamedChild(arc_base, SharedString::new_static("sw-hov-sp")),
+        hov_target,
         Spring::new(Duration::from_millis(180)).with_damping(0.86),
         window,
         cx,
     )
     .clamp(0.0, 1.0);
+    if (knob_x - knob_target).abs() > 0.02 || (hov_t - hov_target).abs() > 0.005 {
+        window.request_animation_frame();
+    }
 
     let off_track = mix_rgb(palette.bg_muted, palette.fill_secondary, hov_t * 0.65);
     let on_track = mix_rgb(palette.primary, palette.primary_hover, hov_t * 0.45);
@@ -932,30 +1078,33 @@ pub struct AnimatedCheckbox {
 
 impl gpui::RenderOnce for AnimatedCheckbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let chk_sp_id = SharedString::from(format!("{:?}-chk-sp", self.id));
+        let arc_id = std::sync::Arc::new(self.id.clone());
+        let chk_target = if self.checked { 1.0_f32 } else { 0.0_f32 };
         let chk_t = spring(
-            chk_sp_id,
-            if self.checked { 1.0_f32 } else { 0.0_f32 },
+            ElementId::NamedChild(arc_id.clone(), SharedString::new_static("chk-sp")),
+            chk_target,
             Spring::new(Duration::from_millis(180)).with_damping(0.80),
             window,
             cx,
         )
         .clamp(0.0, 1.0);
 
-        let hov_state_id = gpui::ElementId::NamedChild(
-            std::sync::Arc::new(self.id.clone()),
-            SharedString::from("chk-hov"),
-        );
+        let hov_state_id =
+            ElementId::NamedChild(arc_id.clone(), SharedString::new_static("chk-hov"));
         let hov_ent = window.use_keyed_state(hov_state_id, cx, |_, _| false);
         let is_hov = *hov_ent.read(cx);
+        let hov_target = if is_hov { 1.0_f32 } else { 0.0_f32 };
         let hov_t = spring(
-            SharedString::from(format!("{:?}-chk-hov-sp", self.id)),
-            if is_hov { 1.0_f32 } else { 0.0_f32 },
+            ElementId::NamedChild(arc_id, SharedString::new_static("chk-hov-sp")),
+            hov_target,
             Spring::new(Duration::from_millis(160)).with_damping(0.86),
             window,
             cx,
         )
         .clamp(0.0, 1.0);
+        if (chk_t - chk_target).abs() > 0.005 || (hov_t - hov_target).abs() > 0.005 {
+            window.request_animation_frame();
+        }
 
         let palette = self.palette;
         let off_bg = with_alpha(palette.fill_secondary, hov_t * 0.55);

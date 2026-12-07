@@ -40,6 +40,11 @@ app.commandLine.appendSwitch("ignore-gpu-blocklist");
 app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("enable-zero-copy");
 
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+}
+
 const MINI_WIN_W = 296;
 const MINI_WIN_H = 80;
 const REMINDER_WIN_W = 368;
@@ -1017,28 +1022,42 @@ function runDailyRollover(): void {
   broadcast("data-changed", undefined);
 }
 
-app.whenReady().then(() => {
-  runDailyRollover();
-  rolloverTimer = setInterval(runDailyRollover, 60_000);
-  reminderTimer = setInterval(checkTaskReminders, 15_000);
-  registerIpc();
-  syncManager.startLanServer();
-  syncManager.restartSse();
-  createWindows();
-  createTray();
-  if (storage.settings.launchAtStartup) {
-    applyAutoStart(true);
-  }
-  setTimeout(checkTaskReminders, 3_000);
-
-  try {
-    globalShortcut.register("CommandOrControl+Shift+M", () => {
+if (gotSingleInstanceLock) {
+  app.on("second-instance", () => {
+    if (miniWin && !miniWin.isDestroyed() && miniWin.isVisible()) {
       toggleMiniFromSystem();
-    });
-  } catch {
-    // Ignore if desktop environment already bound Ctrl+Shift+M
-  }
-});
+      return;
+    }
+    if (mainWin && !mainWin.isDestroyed()) {
+      if (mainWin.isMinimized()) mainWin.restore();
+      mainWin.show();
+      mainWin.focus();
+    }
+  });
+
+  app.whenReady().then(() => {
+    runDailyRollover();
+    rolloverTimer = setInterval(runDailyRollover, 60_000);
+    reminderTimer = setInterval(checkTaskReminders, 15_000);
+    registerIpc();
+    syncManager.startLanServer();
+    syncManager.restartSse();
+    createWindows();
+    createTray();
+    if (storage.settings.launchAtStartup) {
+      applyAutoStart(true);
+    }
+    setTimeout(checkTaskReminders, 3_000);
+
+    try {
+      globalShortcut.register("CommandOrControl+Shift+M", () => {
+        toggleMiniFromSystem();
+      });
+    } catch {
+      // Ignore if desktop environment already bound Ctrl+Shift+M
+    }
+  });
+}
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
